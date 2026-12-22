@@ -1,7 +1,6 @@
 package workflow
 
 import (
-	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -9,7 +8,6 @@ import (
 
 	"github.com/javinizer/javinizer-go/internal/downloader"
 	"github.com/javinizer/javinizer-go/internal/fsutil"
-	"github.com/javinizer/javinizer-go/internal/models"
 	"github.com/javinizer/javinizer-go/internal/organizer"
 )
 
@@ -98,14 +96,10 @@ func (s *artifactStage) publishStagedVideo(source, target string, allowReplace b
 	if s.publishBatch == nil {
 		return fmt.Errorf("staged video publication requires an armed batch")
 	}
-	info, err := lstatArtifactSource(s.fs, source)
+	info, admitted, err := inspectStagedRegularFile(s.fs, source, "video")
 	if err != nil {
-		return fmt.Errorf("inspect staged video %s: %w", source, err)
+		return err
 	}
-	if !info.Mode().IsRegular() {
-		return fmt.Errorf("staged video is not a regular file: %s", source)
-	}
-	admitted := captureArtifactSourceIdentity(s.fs, source, info)
 	var replaced bool
 	if s.reviewedPrimaryTarget(target) {
 		decision := s.original.Organize.VideoCollisionDecisions[filepath.Clean(s.sourcePath)]
@@ -121,15 +115,8 @@ func (s *artifactStage) publishStagedVideo(source, target string, allowReplace b
 	durable := !replaced && s.publishVideoLog != nil && s.publishVideoOpID != ""
 	digest := ""
 	if durable {
-		pinned, partial, err := stagedVideoPartialDigest(s.fs, source)
-		if err != nil {
-			return fmt.Errorf("pin staged video: %w", err)
-		}
-		if !admitted.matches(s.fs, source, pinned) {
-			return fmt.Errorf("%w: staged video %s", errArtifactSourceChanged, source)
-		}
-		if err := s.publishVideoLog.RecordDeleteIntent(s.publishCtx, s.publishVideoOpID, []models.DeleteEntry{{Path: target, CopySize: pinned.Size(), CopyPartialSHA256: partial}}); err != nil {
-			return fmt.Errorf("journal staged video intent: %w", err)
+		if err := pinAndJournalStagedIntent(s.publishCtx, s.fs, s.publishVideoLog, s.publishVideoOpID, source, target, "video", admitted, stagedVideoPartialDigest, true); err != nil {
+			return err
 		}
 		digest, err = stagedVideoDigest(s.fs, source)
 		if err != nil {
@@ -158,14 +145,5 @@ func (s *artifactStage) publishStagedVideo(source, target string, allowReplace b
 	if err := stagedVideoConfirmPublish(s.publishBatch, s.publishCtx, target); err != nil {
 		return err
 	}
-	observed, observeErr := fsutil.ObserveVerifiedInstall(s.fs, target, installed)
-	if observed == nil || observeErr != nil {
-		return errors.Join(fmt.Errorf("confirm bound staged video %s", target), observeErr)
-	}
-	if durable {
-		if err := s.publishVideoLog.FinalizeDeleteIntentCopyDigest(s.publishCtx, s.publishVideoOpID, target, digest); err != nil {
-			return fmt.Errorf("seal staged video intent: %w", err)
-		}
-	}
-	return nil
+	return observeAndSealStagedPublish(s.publishCtx, s.fs, s.publishVideoLog, s.publishVideoOpID, target, "video", installed, durable, digest)
 }

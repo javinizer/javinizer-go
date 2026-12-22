@@ -5,7 +5,6 @@ import (
 	"errors"
 	"fmt"
 	"path/filepath"
-	"strings"
 	"time"
 
 	"github.com/javinizer/javinizer-go/internal/database"
@@ -41,26 +40,13 @@ type applyOrchImpl struct {
 var _ applyOrchestrator = (*applyOrchImpl)(nil)
 
 func newApplyOrchestrator(
-	fs afero.Fs,
-	org organizer.OrganizerInterface,
-	dl downloader.DownloaderInterface,
-	nfoGen nfo.GeneratorInterface,
-	applyCfg ApplyConfig,
-	templateEngine template.EngineInterface,
-	revertLog RevertLog,
-	tagRepo database.MovieTagRepositoryInterface,
-	logger logging.Logger,
+	fs afero.Fs, org organizer.OrganizerInterface, dl downloader.DownloaderInterface,
+	nfoGen nfo.GeneratorInterface, applyCfg ApplyConfig, templateEngine template.EngineInterface,
+	revertLog RevertLog, tagRepo database.MovieTagRepositoryInterface, logger logging.Logger,
 ) *applyOrchImpl {
 	return &applyOrchImpl{
-		fs:             fs,
-		organizer:      org,
-		downloader:     dl,
-		nfoGen:         nfoGen,
-		applyCfg:       applyCfg,
-		templateEngine: templateEngine,
-		revertLog:      revertLog,
-		tagRepo:        tagRepo,
-		logger:         logger,
+		fs: fs, organizer: org, downloader: dl, nfoGen: nfoGen, applyCfg: applyCfg,
+		templateEngine: templateEngine, revertLog: revertLog, tagRepo: tagRepo, logger: logger,
 	}
 }
 
@@ -145,11 +131,7 @@ func (o *applyOrchImpl) Execute(ctx context.Context, cmd ApplyCmd) (*ApplyResult
 
 	opID, beginErr := o.beginRevertLog(ctx, cmd)
 	if beginErr != nil {
-		return &ApplyResult{
-			Movie:       cmd.Movie,
-			OperationID: opID,
-			FailedStep:  "revert_begin",
-		}, beginErr
+		return &ApplyResult{Movie: cmd.Movie, OperationID: opID, FailedStep: "revert_begin"}, beginErr
 	}
 
 	artifact, stagedCmd, artifactErr := o.prepareArtifact(ctx, cmd)
@@ -165,23 +147,10 @@ func (o *applyOrchImpl) Execute(ctx context.Context, cmd ApplyCmd) (*ApplyResult
 		cmd = stagedCmd
 	}
 
-	movie := cmd.Movie
-	targetDir := cmd.DestPath
-
 	var steps stepCompletion
-
 	state := &applyPipelineState{
-		movie:          movie,
-		preflightMerge: preflightMerge,
-		targetDir:      targetDir,
-		finalDir:       targetDir,
-		artifact:       artifact,
-		operationID:    opID,
-		organizeResult: nil,
-		merged:         false,
-		foundNFOPath:   "",
-		downloadPaths:  nil,
-		nfoPath:        "",
+		movie: cmd.Movie, preflightMerge: preflightMerge, targetDir: cmd.DestPath,
+		finalDir: cmd.DestPath, artifact: artifact, operationID: opID,
 	}
 
 	onStepFail := func(stepName string, failMsg string, stepErr error, stepsSoFar stepCompletion) onStepFailResult {
@@ -190,76 +159,25 @@ func (o *applyOrchImpl) Execute(ctx context.Context, cmd ApplyCmd) (*ApplyResult
 			markArtifactDirty(artifact.original)
 		}
 		o.completeRevertLogWithState(ctx, opID, state, prePub)
-		return onStepFailResult{
-			result: &ApplyResult{
-				OrganizeResult: state.organizeResult,
-				Movie:          state.movie,
-				DownloadPaths:  state.downloadPaths,
-				NFOPath:        state.nfoPath,
-				FoundNFOPath:   state.foundNFOPath,
-				Merged:         state.merged,
-				OperationID:    opID,
-				Steps:          stepsSoFar,
-				FailedStep:     stepName,
-				PrePublication: prePub,
-			},
-			err: fmt.Errorf("%s failed: %w", failMsg, stepErr),
-		}
+		res := state.toApplyResult(opID, stepsSoFar, stepName, prePub)
+		return onStepFailResult{result: res, err: fmt.Errorf("%s failed: %w", failMsg, stepErr)}
 	}
 
-	var stepOrganize applyStep
+	stepOrganize := applyStep{name: string(progress.ProgressStepOrganize), execute: func() error { return nil }}
 	if !cmd.Organize.Skip && o.organizer != nil {
 		stepOrganize = applyStep{
-			name:         string(progress.ProgressStepOrganize),
-			failMsg:      "organization",
-			progressMsg:  "Planning organization...",
-			progressPct:  0.3,
-			progressStep: progress.ProgressStepOrganize,
-			execute:      func() error { return o.stepOrganize(ctx, cmd, state, &steps) },
+			name: string(progress.ProgressStepOrganize), failMsg: "organization",
+			progressMsg: "Planning organization...", progressPct: 0.3, progressStep: progress.ProgressStepOrganize,
+			execute: func() error { return o.stepOrganize(ctx, cmd, state, &steps) },
 		}
-	} else {
-		stepOrganize = applyStep{
-			name:    string(progress.ProgressStepOrganize),
-			execute: func() error { return nil },
-		}
-	}
-
-	stepMerge := applyStep{
-		name:    "merge",
-		failMsg: "merge",
-		execute: func() error { return o.stepMerge(cmd, state, &steps) },
-	}
-
-	stepDisplayTitle := applyStep{
-		name:    "display_title",
-		failMsg: "display title",
-		execute: func() error { return o.stepDisplayTitle(ctx, cmd, state, &steps) },
-	}
-
-	stepDownload := applyStep{
-		name:         "download",
-		failMsg:      "download",
-		progressMsg:  "Downloading media...",
-		progressPct:  0.5,
-		progressStep: progress.ProgressStepDownload,
-		execute:      func() error { return o.stepDownload(ctx, cmd, opID, state, &steps) },
-	}
-
-	stepNFO := applyStep{
-		name:         "nfo_generation",
-		failMsg:      "NFO generation",
-		progressMsg:  "Generating NFO...",
-		progressPct:  0.5,
-		progressStep: progress.ProgressStepNFO,
-		execute:      func() error { return o.stepNFO(ctx, cmd, state, &steps) },
 	}
 
 	pipelineSteps := []applyStep{
 		stepOrganize,
-		stepMerge,
-		stepDisplayTitle,
-		stepDownload,
-		stepNFO,
+		{name: "merge", failMsg: "merge", execute: func() error { return o.stepMerge(cmd, state, &steps) }},
+		{name: "display_title", failMsg: "display title", execute: func() error { return o.stepDisplayTitle(ctx, cmd, state, &steps) }},
+		{name: "download", failMsg: "download", progressMsg: "Downloading media...", progressPct: 0.5, progressStep: progress.ProgressStepDownload, execute: func() error { return o.stepDownload(ctx, cmd, opID, state, &steps) }},
+		{name: "nfo_generation", failMsg: "NFO generation", progressMsg: "Generating NFO...", progressPct: 0.5, progressStep: progress.ProgressStepNFO, execute: func() error { return o.stepNFO(ctx, cmd, state, &steps) }},
 	}
 
 	dupGate := func() bool {
@@ -280,33 +198,18 @@ func (o *applyOrchImpl) Execute(ctx context.Context, cmd ApplyCmd) (*ApplyResult
 			markArtifactDirty(artifact.original)
 			prePublication := !artifact.sourceCleanupArmed && !artifact.residentSidecarMutation && (state.publicationRecovery == nil || !state.publicationRecovery.Unresolved) && (artifact.directoryMove == nil || artifact.directoryMove.currentDir == artifact.directoryMove.oldDir)
 			reconcileErr := o.completeRevertLogWithStateErr(ctx, opID, state, prePublication)
-			return &ApplyResult{
-				OrganizeResult: state.organizeResult,
-				Movie:          state.movie,
-				DownloadPaths:  state.downloadPaths,
-				NFOPath:        state.nfoPath,
-				OperationID:    opID,
-				Steps:          steps,
-				FailedStep:     "artifact_publication",
-				PrePublication: prePublication,
-			}, fmt.Errorf("artifact publication failed: %w", errors.Join(err, reconcileErr))
+			res := state.toApplyResult(opID, steps, "artifact_publication", prePublication)
+			res.FoundNFOPath = ""
+			res.Merged = false
+			return res, fmt.Errorf("artifact publication failed: %w", errors.Join(err, reconcileErr))
 		}
 	}
 
 	var recoveryWarning string
 	var publicationFinalized bool
 	if o.revertLog != nil && opID != "" {
-		applyResult := &ApplyResult{
-			PublicationFinalized: true,
-			OrganizeResult:       state.organizeResult,
-			Movie:                state.movie,
-			DownloadPaths:        state.downloadPaths,
-			NFOPath:              state.nfoPath,
-			FoundNFOPath:         state.foundNFOPath,
-			Merged:               state.merged,
-			OperationID:          opID,
-			Steps:                steps,
-		}
+		applyResult := state.toApplyResult(opID, steps, "", false)
+		applyResult.PublicationFinalized = true
 		if completeErr := o.revertLog.Complete(ctx, opID, applyResult); completeErr != nil {
 			publicationFinalized = errors.Is(completeErr, ErrBackupCleanupPending)
 			if artifact != nil && artifact.residentPrimary && !errors.Is(completeErr, ErrBackupCleanupPending) {
@@ -338,36 +241,20 @@ func (o *applyOrchImpl) Execute(ctx context.Context, cmd ApplyCmd) (*ApplyResult
 		}
 	}
 	progress.FromContext(ctx).Report(progress.ProgressStepApply, 1.0, "Completed")
-	return &ApplyResult{
-		RecoveryWarning:      recoveryWarning,
-		PublicationFinalized: publicationFinalized,
-		VideoOutcome:         videoOutcome,
-		OrganizeResult:       state.organizeResult,
-		Movie:                state.movie,
-		DownloadPaths:        state.downloadPaths,
-		NFOPath:              state.nfoPath,
-		FoundNFOPath:         state.foundNFOPath,
-		Merged:               state.merged,
-		OperationID:          opID,
-		Steps:                steps,
-	}, nil
+	res := state.toApplyResult(opID, steps, "", false)
+	res.RecoveryWarning = recoveryWarning
+	res.PublicationFinalized = publicationFinalized
+	res.VideoOutcome = videoOutcome
+	return res, nil
 }
 
 func (o *applyOrchImpl) planDuplicatePriming(ctx context.Context, cmd ApplyCmd) (organizer.DuplicatePriming, error) {
 	if cmd.Organize.Skip || o.organizer == nil {
 		return organizer.DuplicatePriming{}, nil
 	}
-	plan, err := o.organizer.PlanOrganize(ctx, organizer.OrganizeCmd{
-		Match:           cmd.Match,
-		Movie:           cmd.Movie,
-		DestDir:         cmd.DestPath,
-		ForceUpdate:     cmd.Organize.ForceUpdate,
-		MoveFiles:       cmd.Organize.MoveFiles,
-		LinkMode:        cmd.Organize.LinkMode,
-		DryRun:          cmd.DryRun,
-		OperationMode:   cmd.OperationMode,
-		ForceRenameFile: cmd.Organize.ForceRenameFile,
-	})
+	planCmd := cmd.toOrganizeCmd(cmd.Match, cmd.Movie, cmd.DestPath)
+	planCmd.DryRun = cmd.DryRun
+	plan, err := o.organizer.PlanOrganize(ctx, planCmd)
 	if err != nil {
 		return organizer.DuplicatePriming{}, err
 	}
@@ -388,18 +275,9 @@ func (o *applyOrchImpl) stepOrganize(ctx context.Context, cmd ApplyCmd, state *a
 	if o.organizer == nil {
 		return fmt.Errorf("organize requires an organizer")
 	}
-	organizeCmd := organizer.OrganizeCmd{
-		Match:            cmd.Match,
-		Movie:            state.movie,
-		DestDir:          cmd.DestPath,
-		ForceUpdate:      cmd.Organize.ForceUpdate,
-		MoveFiles:        cmd.Organize.MoveFiles,
-		LinkMode:         cmd.Organize.LinkMode,
-		DryRun:           cmd.DryRun,
-		OperationMode:    cmd.OperationMode,
-		ForceRenameFile:  cmd.Organize.ForceRenameFile,
-		DuplicateTracker: cmd.Organize.DuplicateTracker,
-	}
+	organizeCmd := cmd.toOrganizeCmd(cmd.Match, state.movie, cmd.DestPath)
+	organizeCmd.DryRun = cmd.DryRun
+	organizeCmd.DuplicateTracker = cmd.Organize.DuplicateTracker
 	if state.artifact != nil && state.artifact.videoStagingDeferred() {
 		organizeToDestination := cmd.OperationMode == "" || cmd.OperationMode == operationmode.OperationModeOrganize
 		if state.artifact.inPlace || organizeToDestination {
@@ -419,54 +297,44 @@ func (o *applyOrchImpl) stepOrganize(ctx context.Context, cmd ApplyCmd, state *a
 			targetDir = state.artifact.root
 			targetPath = filepath.Join(targetDir, filepath.Base(plan.TargetPath))
 		} else if organizeToDestination {
-			rel, relErr := filepath.Rel(state.artifact.finalRoot, plan.TargetDir)
-			if relErr != nil || rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
+			rel, ok := relWithinRoot(state.artifact.finalRoot, plan.TargetDir)
+			if !ok {
 				return fmt.Errorf("planned artifact path escapes destination: %s", plan.TargetDir)
 			}
 			targetDir = filepath.Join(state.artifact.root, rel)
 			targetPath = filepath.Join(targetDir, filepath.Base(plan.TargetPath))
 		}
-		state.organizeResult = &organizer.OrganizeResult{
-			NewPath:    targetPath,
-			FolderPath: targetDir,
-			FileName:   filepath.Base(targetPath),
-		}
-		if state.organizeResult.FolderPath != "" {
-			state.targetDir = state.organizeResult.FolderPath
-			state.finalDir = state.organizeResult.FolderPath
-		}
-		steps.Organized = true
-		return nil
-	}
-	if state.artifact != nil && state.artifact.inPlace {
-		finalCmd := organizeCmd
-		finalCmd.Match = state.artifact.original.Match
-		finalCmd.Match.Path = state.artifact.sourcePath
-		finalCmd.DestDir = state.artifact.original.DestPath
-		plan, err := o.organizer.PlanOrganize(ctx, finalCmd)
-		if err != nil {
-			return err
-		}
-		if err := state.artifact.setInPlaceFinalRoot(plan.TargetDir); err != nil {
-			return err
-		}
-		for _, conflict := range plan.Conflicts {
-			if conflict.Kind == organizer.ConflictFile && filepath.Clean(conflict.Path) == filepath.Clean(plan.TargetPath) && state.artifact.reviewedPrimaryTarget(plan.TargetPath) {
-				continue
+		state.organizeResult = &organizer.OrganizeResult{NewPath: targetPath, FolderPath: targetDir, FileName: filepath.Base(targetPath)}
+	} else {
+		if state.artifact != nil && state.artifact.inPlace {
+			finalCmd := organizeCmd
+			finalCmd.Match = state.artifact.original.Match
+			finalCmd.Match.Path = state.artifact.sourcePath
+			finalCmd.DestDir = state.artifact.original.DestPath
+			plan, err := o.organizer.PlanOrganize(ctx, finalCmd)
+			if err != nil {
+				return err
 			}
-			return fmt.Errorf("in-place staged organize destination conflict: %s", conflict.Path)
+			if err := state.artifact.setInPlaceFinalRoot(plan.TargetDir); err != nil {
+				return err
+			}
+			for _, conflict := range plan.Conflicts {
+				if conflict.Kind == organizer.ConflictFile && filepath.Clean(conflict.Path) == filepath.Clean(plan.TargetPath) && state.artifact.reviewedPrimaryTarget(plan.TargetPath) {
+					continue
+				}
+				return fmt.Errorf("in-place staged organize destination conflict: %s", conflict.Path)
+			}
+			organizeCmd.OperationMode = operationmode.OperationModeInPlaceNoRenameFolder
+			organizeCmd.StagingFinalDir = state.artifact.finalRoot
 		}
-		organizeCmd.OperationMode = operationmode.OperationModeInPlaceNoRenameFolder
-		organizeCmd.StagingFinalDir = state.artifact.finalRoot
-	}
-	var organizeErr error
-	state.organizeResult, organizeErr = o.organizer.Organize(ctx, organizeCmd)
-	if organizeErr != nil {
-		return organizeErr
+		var organizeErr error
+		state.organizeResult, organizeErr = o.organizer.Organize(ctx, organizeCmd)
+		if organizeErr != nil {
+			return organizeErr
+		}
 	}
 	if state.organizeResult != nil && state.organizeResult.FolderPath != "" {
-		state.targetDir = state.organizeResult.FolderPath
-		state.finalDir = state.organizeResult.FolderPath
+		state.targetDir, state.finalDir = state.organizeResult.FolderPath, state.organizeResult.FolderPath
 	}
 	steps.Organized = true
 	return nil
@@ -675,6 +543,21 @@ type applyPipelineState struct {
 	operationID      OperationID
 }
 
+func (s *applyPipelineState) toApplyResult(opID OperationID, steps stepCompletion, failedStep string, prePublication bool) *ApplyResult {
+	return &ApplyResult{
+		OrganizeResult: s.organizeResult,
+		Movie:          s.movie,
+		DownloadPaths:  s.downloadPaths,
+		NFOPath:        s.nfoPath,
+		FoundNFOPath:   s.foundNFOPath,
+		Merged:         s.merged,
+		OperationID:    opID,
+		Steps:          steps,
+		FailedStep:     failedStep,
+		PrePublication: prePublication,
+	}
+}
+
 func (o *applyOrchImpl) completeRevertLogWithState(ctx context.Context, opID OperationID, state *applyPipelineState, prePublication bool) {
 	if err := o.completeRevertLogWithStateErr(ctx, opID, state, prePublication); err != nil {
 		resolveLogger(o.logger).Warnf("[workflow] RevertLog.CompleteFailed error for %s: %v", opID, err)
@@ -685,17 +568,7 @@ func (o *applyOrchImpl) completeRevertLogWithStateErr(ctx context.Context, opID 
 	if o.revertLog == nil || opID == "" {
 		return nil
 	}
-	partial := &ApplyResult{
-		OrganizeResult: state.organizeResult,
-		Movie:          state.movie,
-		DownloadPaths:  state.downloadPaths,
-		NFOPath:        state.nfoPath,
-		FoundNFOPath:   state.foundNFOPath,
-		Merged:         state.merged,
-		OperationID:    opID,
-		Steps:          stepCompletion{},
-		PrePublication: prePublication,
-	}
+	partial := state.toApplyResult(opID, stepCompletion{}, "", prePublication)
 	partial.PublicationRecovery = state.publicationRecovery
 	return o.completeFailedRevertLog(ctx, opID, partial)
 }

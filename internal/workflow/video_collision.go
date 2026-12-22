@@ -134,27 +134,13 @@ func captureVideoReviewFile(ctx context.Context, fs afero.Fs, path string) (vide
 func captureVideoReviewFileCached(ctx context.Context, fs afero.Fs, path string) (videoReviewFile, error) {
 	info, err := lstatReviewedVideo(fs, path)
 	if err == nil && info.Mode().IsRegular() && info.Size() >= previewVideoDigestCacheMinSize {
-		dev, ino, strong := fsutil.BoundObjectIdentity(fs, path, info)
-		if strong {
-			key := videoReviewDigestKey{
-				path:     filepath.Clean(path),
-				device:   dev,
-				inode:    ino,
-				size:     info.Size(),
-				modified: info.ModTime().UnixNano(),
-			}
+		if dev, ino, strong := fsutil.BoundObjectIdentity(fs, path, info); strong {
+			key := videoReviewDigestKey{path: filepath.Clean(path), device: dev, inode: ino, size: info.Size(), modified: info.ModTime().UnixNano()}
 			previewVideoDigestCacheMu.Lock()
 			digest, ok := previewVideoDigestCache[key]
 			previewVideoDigestCacheMu.Unlock()
 			if ok {
-				return videoReviewFile{
-					Device:   dev,
-					Inode:    ino,
-					Strong:   true,
-					Size:     info.Size(),
-					Modified: info.ModTime().UnixNano(),
-					Digest:   digest,
-				}, nil
+				return videoReviewFile{Device: dev, Inode: ino, Strong: true, Size: info.Size(), Modified: key.modified, Digest: digest}, nil
 			}
 			captured, capErr := captureVideoReviewFile(ctx, fs, path)
 			if capErr != nil {
@@ -165,13 +151,7 @@ func captureVideoReviewFileCached(ctx context.Context, fs afero.Fs, path string)
 				if len(previewVideoDigestCache) >= previewVideoDigestCacheMaxEntries {
 					clear(previewVideoDigestCache)
 				}
-				previewVideoDigestCache[videoReviewDigestKey{
-					path:     filepath.Clean(path),
-					device:   captured.Device,
-					inode:    captured.Inode,
-					size:     captured.Size,
-					modified: captured.Modified,
-				}] = captured.Digest
+				previewVideoDigestCache[videoReviewDigestKey{path: key.path, device: captured.Device, inode: captured.Inode, size: captured.Size, modified: captured.Modified}] = captured.Digest
 				previewVideoDigestCacheMu.Unlock()
 			}
 			return captured, nil
@@ -293,22 +273,20 @@ func verifyVideoReview(ctx context.Context, fs afero.Fs, decision videocollision
 	if err != nil || receipt.Scope != scope || receipt.Source != filepath.Clean(source) || receipt.Destination != filepath.Clean(destination) || filepath.Clean(decision.Source) != receipt.Source || filepath.Clean(decision.Destination) != receipt.Destination {
 		return stale
 	}
-	src, err := captureVideoReviewFile(ctx, fs, source)
-	if err != nil || src != receipt.SourceFile {
-		if ctx.Err() != nil {
-			return ctx.Err()
+	for _, check := range []struct {
+		p    string
+		want videoReviewFile
+	}{{source, receipt.SourceFile}, {currentDestination, receipt.DestinationFile}} {
+		got, err := captureVideoReviewFile(ctx, fs, check.p)
+		if err != nil || got != check.want {
+			if ctx.Err() != nil {
+				return ctx.Err()
+			}
+			return stale
 		}
-		return stale
-	}
-	dst, err := captureVideoReviewFile(ctx, fs, currentDestination)
-	if err != nil || dst != receipt.DestinationFile {
-		if ctx.Err() != nil {
-			return ctx.Err()
+		if !got.Strong {
+			return fmt.Errorf("video replacement requires provable filesystem identities")
 		}
-		return stale
-	}
-	if !src.Strong || !dst.Strong {
-		return fmt.Errorf("video replacement requires provable filesystem identities")
 	}
 	return nil
 }
@@ -330,7 +308,9 @@ func (o *applyOrchImpl) preflightVideoCollision(ctx context.Context, cmd *ApplyC
 		}
 		return false, nil
 	}
-	plan, err := o.organizer.PlanOrganize(ctx, organizer.OrganizeCmd{Match: cmd.Match, Movie: cmd.Movie, DestDir: cmd.DestPath, MoveFiles: cmd.Organize.MoveFiles, LinkMode: cmd.Organize.LinkMode, OperationMode: cmd.OperationMode, ForceRenameFile: cmd.Organize.ForceRenameFile})
+	planCmd := cmd.toOrganizeCmd(cmd.Match, cmd.Movie, cmd.DestPath)
+	planCmd.ForceUpdate = false
+	plan, err := o.organizer.PlanOrganize(ctx, planCmd)
 	if err != nil {
 		return false, err
 	}
@@ -482,22 +462,26 @@ func inspectMultipartVideoCollisions(ctx context.Context, fs afero.Fs, source, t
 	return collisions, nil
 }
 
-func (s *artifactStage) reviewedPrimaryTarget(target string) bool {
+func (s *artifactStage) replaceDecision() (videocollision.Decision, bool) {
 	decision, ok := s.original.Organize.VideoCollisionDecisions[filepath.Clean(s.sourcePath)]
-	return ok && decision.Policy == videocollision.Replace && filepath.Clean(decision.Destination) == filepath.Clean(target) && filepath.Clean(s.original.Organize.videoReviewTarget) == filepath.Clean(target)
+	return decision, ok && decision.Policy == videocollision.Replace
+}
+
+func (s *artifactStage) reviewedPrimaryTarget(target string) bool {
+	decision, ok := s.replaceDecision()
+	return ok && filepath.Clean(decision.Destination) == filepath.Clean(target) && filepath.Clean(s.original.Organize.videoReviewTarget) == filepath.Clean(target)
 }
 
 func (s *artifactStage) reviewedResidentError(target string, primary bool) error {
-	decision, ok := s.original.Organize.VideoCollisionDecisions[filepath.Clean(s.sourcePath)]
-	if primary && ok && decision.Policy == videocollision.Replace {
+	if _, ok := s.replaceDecision(); primary && ok {
 		return &videocollision.ConflictError{Code: videoCollisionStaleCode, Collision: videocollision.Collision{Source: s.sourcePath, Destination: target, Kind: videoCollisionKindSameFile}}
 	}
 	return nil
 }
 
 func (s *artifactStage) verifyReviewedPayload(path string, info os.FileInfo) error {
-	decision, ok := s.original.Organize.VideoCollisionDecisions[filepath.Clean(s.sourcePath)]
-	if !ok || decision.Policy != videocollision.Replace {
+	decision, ok := s.replaceDecision()
+	if !ok {
 		return nil
 	}
 	stale := &videocollision.ConflictError{Code: videoCollisionStaleCode, Collision: videocollision.Collision{Source: s.sourcePath, Destination: decision.Destination, Kind: "source-changed"}}
@@ -532,16 +516,16 @@ func (s *artifactStage) refreshedVideoCollision(ctx context.Context, publication
 		return publicationErr
 	}
 	target := s.original.Organize.videoReviewTarget
-	decision, explicit := s.original.Organize.VideoCollisionDecisions[filepath.Clean(s.sourcePath)]
+	decision, isReplace := s.replaceDecision()
 	collision, err := inspectVideoCollision(ctx, s.fs, s.sourcePath, target, s.original.Organize.videoReviewScope)
 	if err != nil {
-		if explicit && decision.Policy == videocollision.Replace {
+		if isReplace {
 			return errors.Join(publicationErr, &videocollision.ConflictError{Code: videoCollisionStaleCode, Collision: videocollision.Collision{Source: s.sourcePath, Destination: target, Kind: "stale"}})
 		}
 		return publicationErr
 	}
 	code := "VIDEO_COLLISION_REFRESHED"
-	if explicit && decision.Policy == videocollision.Replace {
+	if isReplace {
 		if collision != nil && collision.ReviewToken == decision.ReviewToken {
 			return publicationErr
 		}
@@ -557,8 +541,8 @@ func (s *artifactStage) refreshedVideoCollision(ctx context.Context, publication
 }
 
 func (s *artifactStage) armReviewedVideo(ctx context.Context, batch *downloader.ReplacementBatch, plan *organizer.OrganizePlan) (bool, error) {
-	decision, ok := s.original.Organize.VideoCollisionDecisions[filepath.Clean(s.sourcePath)]
-	if !ok || decision.Policy != videocollision.Replace {
+	decision, ok := s.replaceDecision()
+	if !ok {
 		return batch.BeforePublish(ctx, plan.TargetPath, s.original.Organize.ForceUpdate)
 	}
 	scope := videoReviewScope(s.original.Organize.VideoCollisionScope, s.original.Movie.RenderGeneration, s.original.Organize.VideoCollisionGeneration, plan)

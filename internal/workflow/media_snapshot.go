@@ -104,20 +104,18 @@ func overlayActressThumbs(merged, scraped []models.Actress) []models.Actress {
 }
 
 func findScrapedActress(merged models.Actress, scraped []models.Actress, used []bool) int {
-	matches := make([]int, 0, len(scraped))
-	for i := range scraped {
-		if used[i] || !actressJapaneseNameMatch(merged, scraped[i]) {
-			continue
-		}
-		matches = append(matches, i)
-	}
-	if len(matches) == 0 {
+	collect := func(match func(models.Actress, models.Actress) bool) []int {
+		var matches []int
 		for i := range scraped {
-			if used[i] || !actressRomanizedNameMatch(merged, scraped[i]) {
-				continue
+			if !used[i] && match(merged, scraped[i]) {
+				matches = append(matches, i)
 			}
-			matches = append(matches, i)
 		}
+		return matches
+	}
+	matches := collect(actressJapaneseNameMatch)
+	if len(matches) == 0 {
+		matches = collect(actressRomanizedNameMatch)
 	}
 	if len(matches) == 0 {
 		return -1

@@ -16,27 +16,25 @@ func CopyFileFs(fs afero.Fs, src, dst string) error {
 	return err
 }
 
-// CopyFileFsDestReplaced is CopyFileFs extended with the PUBLISH-BOUND replacement signal (PR #249 codex P2): destReplaced reports whether the staged replace-publish actually displaced an OCCUPIED destination whose object does not alias the source's own inode — an alias entry (hardlink twin of the source) names no foreign bytes, so displacing it is deliberately NOT a replacement.
-func CopyFileFsDestReplaced(fs afero.Fs, src, dst string) (destReplaced bool, err error) {
+func prepareCopyOrMoveDest(fs afero.Fs, src, dst string) (bool, error) {
 	if err := fs.MkdirAll(filepath.Dir(dst), config.DirPerm); err != nil {
 		return false, fmt.Errorf("failed to create destination directory: %w", err)
 	}
+	return filepath.Clean(src) == filepath.Clean(dst), nil
+}
 
-	if filepath.Clean(src) == filepath.Clean(dst) {
-		return false, nil
+// CopyFileFsDestReplaced is CopyFileFs extended with the PUBLISH-BOUND replacement signal (PR #249 codex P2): destReplaced reports whether the staged replace-publish actually displaced an OCCUPIED destination whose object does not alias the source's own inode — an alias entry (hardlink twin of the source) names no foreign bytes, so displacing it is deliberately NOT a replacement.
+func CopyFileFsDestReplaced(fs afero.Fs, src, dst string) (destReplaced bool, err error) {
+	if same, err := prepareCopyOrMoveDest(fs, src, dst); err != nil || same {
+		return false, err
 	}
-
 	return copyFileDataFsDestReplaced(fs, src, dst)
 }
 
 // MoveFileFsDestReplaced moves src to dst and reports whether an existing destination was replaced.
 func MoveFileFsDestReplaced(fs afero.Fs, src, dst string) (destReplaced bool, err error) {
-	if err := fs.MkdirAll(filepath.Dir(dst), config.DirPerm); err != nil {
-		return false, fmt.Errorf("failed to create destination directory: %w", err)
-	}
-
-	if filepath.Clean(src) == filepath.Clean(dst) {
-		return false, nil
+	if same, err := prepareCopyOrMoveDest(fs, src, dst); err != nil || same {
+		return false, err
 	}
 
 	srcInfo := publishProbeIdentity(fs, src)

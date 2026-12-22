@@ -57,46 +57,43 @@ type SeamStringsInput struct {
 // ResolveSeamStrings resolves all non-empty seam string inputs to their typed equivalents and returns the result.
 func ResolveSeamStrings(in SeamStringsInput) (*ResolvedSeamStrings, error) {
 	var errs []string
+	addErr := func(err error, format string, args ...any) {
+		if err != nil {
+			if format != "" {
+				errs = append(errs, fmt.Errorf(format, append(args, err)...).Error())
+			} else {
+				errs = append(errs, err.Error())
+			}
+		}
+	}
 
 	resolvedOpMode, err := ResolveOperationMode(in.OperationMode)
-	if err != nil {
-		errs = append(errs, err.Error())
-	}
+	addErr(err, "")
 
 	resolvedLinkMode, err := ResolveLinkMode(in.LinkMode)
-	if err != nil {
-		errs = append(errs, err.Error())
-	}
+	addErr(err, "")
 
 	resolvedScalar, err := nfo.ParseScalarStrategy(in.ScalarStrategy)
-	if err != nil {
-		errs = append(errs, fmt.Errorf("invalid scalar strategy %q: %w", in.ScalarStrategy, err).Error())
-	}
+	addErr(err, "invalid scalar strategy %q: %w", in.ScalarStrategy)
 	if in.ScalarStrategy == "" {
 		resolvedScalar = nfo.PreferNFO
 	}
 
 	resolvedArray, err := nfo.ParseArrayStrategy(in.ArrayStrategy)
-	if err != nil {
-		errs = append(errs, fmt.Errorf("invalid array strategy %q: %w", in.ArrayStrategy, err).Error())
-	}
+	addErr(err, "invalid array strategy %q: %w", in.ArrayStrategy)
 	if in.ArrayStrategy == "" {
 		resolvedArray = true
 	}
 
 	if in.Preset != "" {
-		if _, err := ResolvePreset(in.Preset); err != nil {
-			errs = append(errs, err.Error())
-		}
+		_, err := ResolvePreset(in.Preset)
+		addErr(err, "")
 	}
-
 	if len(errs) > 0 {
 		return nil, fmt.Errorf("%s", strings.Join(errs, "; "))
 	}
-
 	if in.Preset != "" {
-		resolvedScalar, resolvedArray, err = nfo.ApplyPresetTyped(in.Preset, resolvedScalar, resolvedArray)
-		if err != nil {
+		if resolvedScalar, resolvedArray, err = nfo.ApplyPresetTyped(in.Preset, resolvedScalar, resolvedArray); err != nil {
 			return nil, err
 		}
 	}

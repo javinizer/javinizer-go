@@ -12,6 +12,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -31,67 +32,77 @@ func (d *Downloader) downloadWithRetry(ctx context.Context, url, destPath string
 	return d.downloadAttempts(ctx, url, destPath, mediaType, defaultMediaMaxRetries, options...)
 }
 
+func failDownloadResult(result *DownloadResult, startTime time.Time, err error) (*DownloadResult, error) {
+	result.Error = err
+	result.Duration = time.Since(startTime)
+	return result, err
+}
+
+func (d *Downloader) beginDownloadReservation(ctx context.Context, overwriteExisting bool, dedup *sync.Map, destPath string, owner downloadOwnerOptions, result *DownloadResult, startTime time.Time) (*downloadReservation, bool, error) {
+	if !overwriteExisting {
+		return nil, false, nil
+	}
+	reservation, skipped, reservationErr := acquireDownloadReservation(ctx, dedup, destPath, owner.logicalKey, owner.ownerKey)
+	if reservationErr != nil {
+		result.Error = reservationErr
+		result.Duration = time.Since(startTime)
+		return nil, false, reservationErr
+	}
+	if skipped {
+		result.Skipped = true
+		result.Duration = time.Since(startTime)
+		return nil, true, nil
+	}
+	return reservation, false, nil
+}
+
+func (d *Downloader) inspectDownloadDestination(destPath string, overwriteExisting bool, result *DownloadResult, startTime time.Time) (existed, alreadyPresent bool, err error) {
+	info, statErr := d.fs.Stat(destPath)
+	if !overwriteExisting {
+		if statErr == nil {
+			result.LocalPath = destPath
+			result.Size = info.Size()
+			result.Duration = time.Since(startTime)
+			return true, true, nil
+		}
+		return false, false, nil
+	}
+	switch {
+	case statErr == nil:
+		result.Size = info.Size()
+		return true, false, nil
+	case os.IsNotExist(statErr):
+		return false, false, nil
+	default:
+		result.Error = fmt.Errorf("failed to stat destination: %w", statErr)
+		result.Duration = time.Since(startTime)
+		return false, false, result.Error
+	}
+}
+
 func (d *Downloader) downloadAttempts(ctx context.Context, url, destPath string, mediaType MediaType, maxRetries int, options ...any) (finalResult *DownloadResult, finalErr error) {
 	startTime := time.Now()
 	overwriteExisting, dedup := resolveDownloadOptions(options)
 	owner := resolveDownloadOwnerOptions(options)
 
-	result := &DownloadResult{
-		URL:        url,
-		LocalPath:  destPath,
-		Type:       mediaType,
-		Downloaded: false,
-	}
+	result := &DownloadResult{URL: url, LocalPath: destPath, Type: mediaType}
 
-	var reservation *downloadReservation
-	if overwriteExisting {
-		var skipped bool
-		var reservationErr error
-		reservation, skipped, reservationErr = acquireDownloadReservation(ctx, dedup, destPath, owner.logicalKey, owner.ownerKey)
-		if reservationErr != nil {
-			result.Error = reservationErr
-			result.Duration = time.Since(startTime)
-			return result, result.Error
-		}
-		if skipped {
-			result.Skipped = true
-			result.Duration = time.Since(startTime)
-			return result, nil
-		}
-		defer func() {
-			finishDownloadReservation(dedup, destPath, reservation, finalErr == nil)
-		}()
+	reservation, skipped, reservationErr := d.beginDownloadReservation(ctx, overwriteExisting, dedup, destPath, owner, result, startTime)
+	if reservationErr != nil || skipped {
+		return result, reservationErr
+	}
+	if reservation != nil {
+		defer func() { finishDownloadReservation(dedup, destPath, reservation, finalErr == nil) }()
 	}
 
 	if err := validateURLScheme(url); err != nil {
-		result.Error = err
-		result.Duration = time.Since(startTime)
-		return result, result.Error
+		return failDownloadResult(result, startTime, err)
 	}
-
-	select {
-	case <-ctx.Done():
-		result.Error = ctx.Err()
-		result.Duration = time.Since(startTime)
-		return result, result.Error
-	default:
+	if err := ctx.Err(); err != nil {
+		return failDownloadResult(result, startTime, err)
 	}
-
-	if overwriteExisting {
-		info, err := d.fs.Stat(destPath)
-		switch {
-		case err == nil:
-			result.Size = info.Size()
-		case os.IsNotExist(err):
-		default:
-			result.Error = fmt.Errorf("failed to stat destination: %w", err)
-			result.Duration = time.Since(startTime)
-			return result, result.Error
-		}
-	} else if info, err := d.fs.Stat(destPath); err == nil {
-		result.Size = info.Size()
-		result.Duration = time.Since(startTime)
-		return result, nil
+	if _, alreadyPresent, err := d.inspectDownloadDestination(destPath, overwriteExisting, result, startTime); err != nil || alreadyPresent {
+		return result, err
 	}
 
 	var req *http.Request
@@ -102,9 +113,7 @@ func (d *Downloader) downloadAttempts(ctx context.Context, url, destPath string,
 		req, err = http.NewRequestWithContext(ctx, "GET", url, nil)
 	}
 	if err != nil {
-		result.Error = fmt.Errorf(failure, err)
-		result.Duration = time.Since(startTime)
-		return result, result.Error
+		return failDownloadResult(result, startTime, fmt.Errorf(failure, err))
 	}
 
 	if d.config.UserAgent != "" {
@@ -122,41 +131,32 @@ func (d *Downloader) downloadAttempts(ctx context.Context, url, destPath string,
 		return d.downloadOnce(ctx, req, url, destPath, mediaType, startTime, result.Size, options)
 	}
 
-	op := &retryableOperation{
-		initialDelay: 100 * time.Millisecond,
-		maxDelay:     10 * time.Second,
-	}
-
+	op := &retryableOperation{initialDelay: 100 * time.Millisecond, maxDelay: 10 * time.Second}
 	lastResult := result
-	retryErr := op.ExecuteWithRetry(ctx, func() error {
+	if retryErr := op.ExecuteWithRetry(ctx, func() error {
 		res, attemptErr := d.downloadOnce(ctx, req.Clone(ctx), url, destPath, mediaType, startTime, result.Size, options)
 		lastResult = res
 		return attemptErr
-	}, maxRetries, redactURL(url))
-
-	if retryErr != nil {
-		lastResult.Error = retryErr
-		lastResult.Duration = time.Since(startTime)
-		return lastResult, retryErr
+	}, maxRetries, redactURL(url)); retryErr != nil {
+		return failDownloadResult(lastResult, startTime, retryErr)
 	}
-
 	return lastResult, nil
 }
 
-func (d *Downloader) downloadOnce(ctx context.Context, req *http.Request, url, destPath string, mediaType MediaType, startTime time.Time, initialSize int64, options []any) (*DownloadResult, error) {
-	result := &DownloadResult{
-		URL:        url,
-		LocalPath:  destPath,
-		Type:       mediaType,
-		Size:       initialSize,
-		Downloaded: false,
+func (d *Downloader) cleanupStagedTemp(tempPath, destPath string, id installedDestIdentity, verb string) {
+	if destStillHoldsInstalledObject(d.fs, tempPath, id) {
+		_ = d.fs.Remove(tempPath)
+	} else if _, lerr := lstatBackupCandidate(d.fs, tempPath); !os.IsNotExist(lerr) {
+		logging.Warnf("downloader: %s install of %s left staged name %s in place — it no longer provably names the validated download (foreign substitution or indeterminate); preserved byte-intact for manual cleanup", verb, destPath, tempPath)
 	}
+}
+
+func (d *Downloader) downloadOnce(ctx context.Context, req *http.Request, url, destPath string, mediaType MediaType, startTime time.Time, initialSize int64, options []any) (*DownloadResult, error) {
+	result := &DownloadResult{URL: url, LocalPath: destPath, Type: mediaType, Size: initialSize}
 
 	resp, err := d.httpClient.Do(req)
 	if err != nil {
-		result.Error = fmt.Errorf("failed to download: %w", err)
-		result.Duration = time.Since(startTime)
-		return result, result.Error
+		return failDownloadResult(result, startTime, fmt.Errorf("failed to download: %w", err))
 	}
 	idleTimeout := time.Duration(d.config.DownloadTimeout) * time.Second
 	var stallBody *StallReader
@@ -164,52 +164,36 @@ func (d *Downloader) downloadOnce(ctx context.Context, req *http.Request, url, d
 		stallBody = NewStallReader(resp.Body, idleTimeout, ctx)
 		resp.Body = stallBody
 	}
-	defer func() {
-		_ = httpclient.DrainAndClose(resp.Body)
-	}()
+	defer func() { _ = httpclient.DrainAndClose(resp.Body) }()
 
 	if resp.StatusCode != http.StatusOK {
-		result.Error = &statusError{statusCode: resp.StatusCode}
-		result.Duration = time.Since(startTime)
-		return result, result.Error
+		return failDownloadResult(result, startTime, &statusError{statusCode: resp.StatusCode})
 	}
 
 	tempPath, outFile, err := createDownloadTempFile(d.fs, destPath)
 	if err != nil {
-		result.Error = fmt.Errorf("failed to create file: %w", err)
-		result.Duration = time.Since(startTime)
-		return result, result.Error
+		return failDownloadResult(result, startTime, fmt.Errorf("failed to create file: %w", err))
 	}
 
 	written, err := io.Copy(outFile, resp.Body)
-	closeErr := outFile.Close()
-	if err == nil && closeErr != nil {
+	if closeErr := outFile.Close(); err == nil && closeErr != nil {
 		err = closeErr
 	}
-
 	if stallBody != nil && err == nil {
 		stallBody.Disarm()
 	}
-
+	removeAndFail := func(cause error) (*DownloadResult, error) {
+		_ = d.fs.Remove(tempPath)
+		return failDownloadResult(result, startTime, cause)
+	}
 	if err != nil {
-		_ = d.fs.Remove(tempPath)
-		result.Error = fmt.Errorf("failed to write file: %w", err)
-		result.Duration = time.Since(startTime)
-		return result, result.Error
+		return removeAndFail(fmt.Errorf("failed to write file: %w", err))
 	}
-
 	if written == 0 {
-		_ = d.fs.Remove(tempPath)
-		result.Error = fmt.Errorf("%w: downloaded 0 bytes for %s", errDownloadEmpty, url)
-		result.Duration = time.Since(startTime)
-		return result, result.Error
+		return removeAndFail(fmt.Errorf("%w: downloaded 0 bytes for %s", errDownloadEmpty, url))
 	}
-
 	if resp.ContentLength > 0 && written != resp.ContentLength {
-		_ = d.fs.Remove(tempPath)
-		result.Error = fmt.Errorf("%w: downloaded %d of %d bytes for %s (truncated)", errDownloadTruncated, written, resp.ContentLength, url)
-		result.Duration = time.Since(startTime)
-		return result, result.Error
+		return removeAndFail(fmt.Errorf("%w: downloaded %d of %d bytes for %s (truncated)", errDownloadTruncated, written, resp.ContentLength, url))
 	}
 
 	if d.shouldCompressImage(mediaType, options) {
@@ -218,10 +202,7 @@ func (d *Downloader) downloadOnce(ctx context.Context, req *http.Request, url, d
 
 	validatedInfo, validatedHandle, err := validateDownloadedMedia(d.fs, tempPath, resp.Header.Get("Content-Type"), destPath)
 	if err != nil {
-		_ = d.fs.Remove(tempPath)
-		result.Error = err
-		result.Duration = time.Since(startTime)
-		return result, result.Error
+		return removeAndFail(err)
 	}
 	provenance := stagedInstallProvenance{
 		identity: installedIdentityFromFileInfo(validatedInfo),
@@ -231,64 +212,45 @@ func (d *Downloader) downloadOnce(ctx context.Context, req *http.Request, url, d
 	ledger := resolveDownloadLedger(options)
 	var installedID installedDestIdentity
 	skipped, replaced, instErr := d.installOverwritingIdentity(ctx, tempPath, destPath, ledger, &installedID, provenance)
+	completeDownload := func() (*DownloadResult, error) {
+		result.Size, result.Downloaded, result.Replaced, result.producerIdentity = written, true, replaced, installedID
+		result.Duration = time.Since(startTime)
+		return result, nil
+	}
 	if instErr != nil {
 		if errors.Is(instErr, errStagedInputSubstituted) {
 			logging.Warnf("downloader: install of %s refused — staged name %s no longer names the validated download object (foreign substitution after validation); substitute preserved, destination untouched, manual cleanup advised", destPath, tempPath)
-			result.Error = instErr
-			result.Duration = time.Since(startTime)
-			return result, result.Error
+			return failDownloadResult(result, startTime, instErr)
 		}
 		if fsutil.PublishCompleted(instErr) {
 			if installedID.known {
 				logging.Warnf("downloader: install of %s completed despite the returned error (%v) — staged name %s could not be re-proven (possibly foreign) and is left in place; manual cleanup advised", destPath, instErr, tempPath)
-				result.producerIdentity = installedID
-				result.Size = written
-				result.Downloaded = true
-				result.Replaced = replaced
-				result.Duration = time.Since(startTime)
-				return result, nil
+				return completeDownload()
 			}
 			logging.Warnf("downloader: install of %s completed despite the returned error (%v) but the published identity is unavailable (virtual-fs posture or no dest info binding) — refusing to certify an unproven publish; staged name %s left in place (possibly foreign), manual cleanup advised", destPath, instErr, tempPath)
-			result.Error = instErr
-			result.Duration = time.Since(startTime)
-			return result, result.Error
+			return failDownloadResult(result, startTime, instErr)
 		}
-		if destStillHoldsInstalledObject(d.fs, tempPath, provenance.identity) {
-			_ = d.fs.Remove(tempPath)
-		} else if _, lerr := lstatBackupCandidate(d.fs, tempPath); !os.IsNotExist(lerr) {
-			logging.Warnf("downloader: failed install of %s left staged name %s in place — it no longer provably names the validated download (foreign substitution or indeterminate); preserved byte-intact for manual cleanup", destPath, tempPath)
-		}
-		result.Error = instErr
-		result.Duration = time.Since(startTime)
-		return result, result.Error
+		d.cleanupStagedTemp(tempPath, destPath, provenance.identity, "failed")
+		return failDownloadResult(result, startTime, instErr)
 	}
 	if skipped {
-		if destStillHoldsInstalledObject(d.fs, tempPath, provenance.identity) {
-			_ = d.fs.Remove(tempPath)
-		} else if _, lerr := lstatBackupCandidate(d.fs, tempPath); !os.IsNotExist(lerr) {
-			logging.Warnf("downloader: skipped install of %s left staged name %s in place — it no longer provably names the validated download (foreign substitution or indeterminate); preserved byte-intact for manual cleanup", destPath, tempPath)
-		}
+		d.cleanupStagedTemp(tempPath, destPath, provenance.identity, "skipped")
 		result.Skipped = true
-		result.Downloaded = false
 		result.LocalPath = destPath
 		result.Duration = time.Since(startTime)
 		return result, nil
 	}
-
-	result.Size = written
-	result.Downloaded = true
-	result.Replaced = replaced
-	result.producerIdentity = installedID
-	result.Duration = time.Since(startTime)
-
-	return result, nil
+	return completeDownload()
 }
+
+var (
+	nonMediaContentPrefixes = []string{"text/", "application/json", "application/xml"}
+	nonMediaBodyPrefixes    = []string{"<!doctype", "<html", "<head", "<?xml", "<error", "<response", "{"}
+)
 
 func validateDownloadedMedia(fs afero.Fs, tempPath, contentType, destPath string) (os.FileInfo, afero.File, error) {
 	ct := strings.ToLower(strings.TrimSpace(strings.Split(contentType, ";")[0]))
-	if strings.HasPrefix(ct, "text/") || strings.HasPrefix(ct, "application/json") ||
-		strings.HasPrefix(ct, "application/xml") ||
-		strings.HasSuffix(ct, "+xml") {
+	if strings.HasSuffix(ct, "+xml") || slices.ContainsFunc(nonMediaContentPrefixes, func(p string) bool { return strings.HasPrefix(ct, p) }) {
 		return nil, nil, fmt.Errorf("downloaded %q instead of media for %s (likely an auth challenge or proxy error response)", ct, destPath)
 	}
 
@@ -296,13 +258,11 @@ func validateDownloadedMedia(fs afero.Fs, tempPath, contentType, destPath string
 	if err != nil {
 		return nil, nil, fmt.Errorf("failed to read downloaded file: %w", err)
 	}
-
 	info, err := f.Stat()
 	if err != nil {
 		_ = f.Close()
 		return nil, nil, fmt.Errorf("failed to stat downloaded file: %w", err)
 	}
-
 	head := make([]byte, 256)
 	n, err := f.Read(head)
 	if err != nil && !errors.Is(err, io.EOF) {
@@ -310,10 +270,7 @@ func validateDownloadedMedia(fs afero.Fs, tempPath, contentType, destPath string
 		return nil, nil, fmt.Errorf("failed to read downloaded file: %w", err)
 	}
 	trimmed := strings.TrimSpace(strings.ToLower(string(head[:n])))
-	if strings.HasPrefix(trimmed, "<!doctype") || strings.HasPrefix(trimmed, "<html") ||
-		strings.HasPrefix(trimmed, "<head") || strings.HasPrefix(trimmed, "<?xml") ||
-		strings.HasPrefix(trimmed, "<error") || strings.HasPrefix(trimmed, "<response") ||
-		strings.HasPrefix(trimmed, "{") {
+	if slices.ContainsFunc(nonMediaBodyPrefixes, func(p string) bool { return strings.HasPrefix(trimmed, p) }) {
 		_ = f.Close()
 		return nil, nil, fmt.Errorf("downloaded an HTML/JSON document instead of media for %s (likely an auth challenge or proxy error)", destPath)
 	}
@@ -474,6 +431,14 @@ func acquireDownloadReservation(ctx context.Context, dedup *sync.Map, destPath s
 	}
 }
 
+func completeAndDeleteOwnerClaim(dedup *sync.Map, claim *downloadOwnerClaim, success bool) {
+	claim.complete(success)
+	key := ownerClaimKey(claim.logicalKey)
+	if current, ok := dedup.Load(key); ok && current == claim {
+		dedup.Delete(key)
+	}
+}
+
 func finishDownloadReservation(dedup *sync.Map, destPath string, reservation *downloadReservation, success bool) {
 	if reservation == nil {
 		return
@@ -483,11 +448,7 @@ func finishDownloadReservation(dedup *sync.Map, destPath string, reservation *do
 		dedup.Delete(destPath)
 	}
 	if reservation.claim != nil {
-		reservation.claim.complete(success)
-		claimKey := ownerClaimKey(reservation.claim.logicalKey)
-		if current, ok := dedup.Load(claimKey); ok && current == reservation.claim {
-			dedup.Delete(claimKey)
-		}
+		completeAndDeleteOwnerClaim(dedup, reservation.claim, success)
 	}
 	close(reservation.done)
 }
@@ -496,16 +457,12 @@ func releaseDownloadOwnerClaim(dedup *sync.Map, logicalKey, ownerKey string) {
 	if dedup == nil || strings.TrimSpace(logicalKey) == "" || strings.TrimSpace(ownerKey) == "" {
 		return
 	}
-	key := ownerClaimKey(logicalKey)
-	value, ok := dedup.Load(key)
+	value, ok := dedup.Load(ownerClaimKey(logicalKey))
 	claim, claimOK := value.(*downloadOwnerClaim)
 	if !ok || !claimOK || claim.ownerKey != strings.TrimSpace(ownerKey) {
 		return
 	}
-	claim.complete(false)
-	if current, exists := dedup.Load(key); exists && current == claim {
-		dedup.Delete(key)
-	}
+	completeAndDeleteOwnerClaim(dedup, claim, false)
 }
 
 // ReleaseDownloadOwnerClaim releases a primed poster owner when the complete apply item exits before the poster reservation can do so (for example after a pre-apply skip, organize failure, or recovered panic).
@@ -621,34 +578,17 @@ func isRetryableError(err error) bool {
 	if err == nil {
 		return false
 	}
-
 	var sErr *statusError
 	if errors.As(err, &sErr) {
 		return IsRetryableStatusCode(sErr.statusCode)
 	}
-
-	if errors.Is(err, errDownloadStalled) ||
-		errors.Is(err, errDownloadTruncated) ||
-		errors.Is(err, errDownloadEmpty) {
+	if errors.Is(err, errDownloadStalled) || errors.Is(err, errDownloadTruncated) || errors.Is(err, errDownloadEmpty) || errors.Is(err, io.ErrUnexpectedEOF) {
 		return true
 	}
-
-	if errors.Is(err, io.ErrUnexpectedEOF) {
-		return true
-	}
-
 	var netErr net.Error
-	if errors.As(err, &netErr) {
-		return true
-	}
-
 	var dnsErr *net.DNSError
-	if errors.As(err, &dnsErr) {
-		return true
-	}
-
 	var opErr *net.OpError
-	return errors.As(err, &opErr)
+	return errors.As(err, &netErr) || errors.As(err, &dnsErr) || errors.As(err, &opErr)
 }
 
 func validateURLScheme(urlStr string) error {

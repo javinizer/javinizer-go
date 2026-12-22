@@ -12,7 +12,6 @@ func generateNFOPaths(movie *models.Movie, fileResults []models.FileMatchInfo, n
 	if !nfoEnabled {
 		return "", nil
 	}
-
 	isMultiPart := false
 	for _, result := range fileResults {
 		if result.IsMultiPart {
@@ -20,66 +19,48 @@ func generateNFOPaths(movie *models.Movie, fileResults []models.FileMatchInfo, n
 			break
 		}
 	}
-	generatePerFileNFO := perFile && isMultiPart
-
-	var nfoPath string
-	var nfoPaths []string
-
-	if generatePerFileNFO {
-		nfoPaths = make([]string, 0, len(fileResults))
+	resolve := func(multiPart bool, suffix string) string {
+		nfCfg := nfoNameCfg
+		nfCfg.IsMultiPart, nfCfg.PartSuffix = multiPart, suffix
+		return organizer.JoinPath(folderPath, nfo.ResolveNFOFilename(engine, movie, nfCfg))
+	}
+	if perFile && isMultiPart {
+		nfoPaths := make([]string, 0, len(fileResults))
 		for _, result := range fileResults {
 			if result.Path != "" {
-				nfCfg := nfoNameCfg
-				nfCfg.IsMultiPart = result.IsMultiPart
-				nfCfg.PartSuffix = result.PartSuffix
-				nfoFileName := nfo.ResolveNFOFilename(engine, movie, nfCfg)
-				nfoFilePath := organizer.JoinPath(folderPath, nfoFileName)
-				nfoPaths = append(nfoPaths, nfoFilePath)
+				nfoPaths = append(nfoPaths, resolve(result.IsMultiPart, result.PartSuffix))
 			}
 		}
+		var nfoPath string
 		if len(nfoPaths) > 0 {
 			nfoPath = nfoPaths[0]
 		}
-	} else {
-		nfCfg := nfoNameCfg
-		nfCfg.IsMultiPart = isMultiPart
-		nfoFileName := nfo.ResolveNFOFilename(engine, movie, nfCfg)
-		nfoPath = organizer.JoinPath(folderPath, nfoFileName)
+		return nfoPath, nfoPaths
 	}
-
-	return nfoPath, nfoPaths
+	return resolve(isMultiPart, ""), nil
 }
 
 func validatePathLengths(logger logging.Logger, maxPathLength int, templateEngine template.EngineInterface, videoFiles []string, nfoPath string, nfoPaths []string, posterPath string, fanartPath string, extrafanartPath string, screenshots []string) {
 	if maxPathLength <= 0 {
 		return
 	}
-
-	for _, videoPath := range videoFiles {
-		if err := templateEngine.ValidatePathLength(videoPath, maxPathLength); err != nil {
-			logger.Warnf("Preview: video path exceeds max length: %s (length: %d, max: %d)", videoPath, len(videoPath), maxPathLength)
+	warn := func(kind, path string) {
+		if err := templateEngine.ValidatePathLength(path, maxPathLength); err != nil {
+			logger.Warnf("Preview: %s path exceeds max length: %s (length: %d, max: %d)", kind, path, len(path), maxPathLength)
 		}
+	}
+	for _, videoPath := range videoFiles {
+		warn("video", videoPath)
 	}
 	if nfoPath != "" {
-		if err := templateEngine.ValidatePathLength(nfoPath, maxPathLength); err != nil {
-			logger.Warnf("Preview: NFO path exceeds max length: %s (length: %d, max: %d)", nfoPath, len(nfoPath), maxPathLength)
-		}
+		warn("NFO", nfoPath)
 	}
 	for _, nfoFilePath := range nfoPaths {
-		if err := templateEngine.ValidatePathLength(nfoFilePath, maxPathLength); err != nil {
-			logger.Warnf("Preview: NFO path exceeds max length: %s (length: %d, max: %d)", nfoFilePath, len(nfoFilePath), maxPathLength)
-		}
+		warn("NFO", nfoFilePath)
 	}
-	if err := templateEngine.ValidatePathLength(posterPath, maxPathLength); err != nil {
-		logger.Warnf("Preview: poster path exceeds max length: %s (length: %d, max: %d)", posterPath, len(posterPath), maxPathLength)
-	}
-	if err := templateEngine.ValidatePathLength(fanartPath, maxPathLength); err != nil {
-		logger.Warnf("Preview: fanart path exceeds max length: %s (length: %d, max: %d)", fanartPath, len(fanartPath), maxPathLength)
-	}
+	warn("poster", posterPath)
+	warn("fanart", fanartPath)
 	for _, screenshot := range screenshots {
-		screenshotPath := organizer.JoinPath(extrafanartPath, screenshot)
-		if err := templateEngine.ValidatePathLength(screenshotPath, maxPathLength); err != nil {
-			logger.Warnf("Preview: screenshot path exceeds max length: %s (length: %d, max: %d)", screenshotPath, len(screenshotPath), maxPathLength)
-		}
+		warn("screenshot", organizer.JoinPath(extrafanartPath, screenshot))
 	}
 }

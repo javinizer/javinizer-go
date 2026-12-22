@@ -1,7 +1,9 @@
 package organizer
 
 import (
+	"github.com/javinizer/javinizer-go/internal/config"
 	"github.com/javinizer/javinizer-go/internal/models"
+	"github.com/javinizer/javinizer-go/internal/nfo"
 	"github.com/javinizer/javinizer-go/internal/template"
 )
 
@@ -24,6 +26,21 @@ type MediaFormatConfig struct {
 	ActressDelimiter        string
 	FirstNameOrder          bool
 	ActressLanguageJA       bool
+}
+
+// MediaFormatConfigFromAppConfig builds MediaFormatConfig from app and NFO name configs.
+func MediaFormatConfigFromAppConfig(cfg *config.Config, nameCfg nfo.NFONameConfig, actressDelimiter string) MediaFormatConfig {
+	mf := cfg.Output.MediaFormat
+	return MediaFormatConfig{
+		PosterFormat: mf.PosterFormat, FanartFormat: mf.FanartFormat, TrailerFormat: mf.TrailerFormat,
+		ScreenshotFormat: mf.ScreenshotFormat, ScreenshotFolder: mf.ScreenshotFolder, ScreenshotPadding: mf.ScreenshotPadding,
+		GroupActress: nameCfg.GroupActress, GroupActressMin: nameCfg.GroupActressMin,
+		GroupActressName: nameCfg.GroupActressName, GroupUnknownActressName: nameCfg.GroupUnknownActressName,
+		UnknownActressMode: nameCfg.UnknownActressMode, ActressFolder: mf.ActressFolder,
+		ActressSortOrder: nameCfg.ActressSortOrder, ActressDelimiter: actressDelimiter,
+		FirstNameOrder: nameCfg.FirstNameOrder, ActressLanguageJA: nameCfg.ActressLanguageJA,
+		ActressFormat: mf.ActressFormat,
+	}
 }
 
 // RenderOptionsFromMediaFormat returns the shared name policy for media templates.

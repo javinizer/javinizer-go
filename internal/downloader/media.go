@@ -94,9 +94,6 @@ func (d *Downloader) downloadPoster(ctx context.Context, movie *models.Movie, de
 		(d.config.PosterFallbackMode == "center" || d.config.PosterFallbackMode == "fit"))
 
 	if !manualIntent && !autoFallback {
-		if !overwriteExisting {
-			releaseDownloadOwnerClaim(dedup, owner.logicalKey, owner.ownerKey)
-		}
 		res, err := d.downloadWithRetry(ctx, posterURL, destPath, MediaTypePoster, overwriteExisting, dedup, ledger, owner)
 		if shouldFallbackPosterToCover(ctx, err, sourceWasCover, posterURL, movie.Poster.CoverURL) {
 			logging.Warnf("downloadPoster: poster download failed for %s (%v), falling back to cover", movie.ID, err)
@@ -108,47 +105,18 @@ func (d *Downloader) downloadPoster(ctx context.Context, movie *models.Movie, de
 		return res, err
 	}
 
-	result := &DownloadResult{
-		URL:  posterURL,
-		Type: MediaTypePoster,
+	result := &DownloadResult{URL: posterURL, Type: MediaTypePoster}
+	reservation, skipped, reservationErr := d.beginDownloadReservation(ctx, overwriteExisting, dedup, destPath, owner, result, startTime)
+	if reservationErr != nil || skipped {
+		return result, reservationErr
 	}
-	var reservation *downloadReservation
-	if overwriteExisting {
-		var skipped bool
-		var reservationErr error
-		reservation, skipped, reservationErr = acquireDownloadReservation(ctx, dedup, destPath, owner.logicalKey, owner.ownerKey)
-		if reservationErr != nil {
-			result.Error = reservationErr
-			result.Duration = time.Since(startTime)
-			return result, result.Error
-		}
-		if skipped {
-			result.Skipped = true
-			result.Duration = time.Since(startTime)
-			return result, nil
-		}
-		defer func() {
-			finishDownloadReservation(dedup, destPath, reservation, finalErr == nil)
-		}()
+	if reservation != nil {
+		defer func() { finishDownloadReservation(dedup, destPath, reservation, finalErr == nil) }()
 	}
 
-	existed := false
-	if overwriteExisting {
-		_, err := d.fs.Stat(destPath)
-		switch {
-		case err == nil:
-			existed = true
-		case os.IsNotExist(err):
-		default:
-			result.Error = fmt.Errorf("failed to stat destination: %w", err)
-			result.Duration = time.Since(startTime)
-			return result, result.Error
-		}
-	} else if info, err := d.fs.Stat(destPath); err == nil {
-		result.LocalPath = destPath
-		result.Size = info.Size()
-		result.Duration = time.Since(startTime)
-		return result, nil
+	existed, alreadyPresent, statErr := d.inspectDownloadDestination(destPath, overwriteExisting, result, startTime)
+	if statErr != nil || alreadyPresent {
+		return result, statErr
 	}
 
 	if manualIntent {
@@ -212,12 +180,8 @@ func (d *Downloader) downloadPoster(ctx context.Context, movie *models.Movie, de
 	var cropErr error
 	cropPath, candidate, cropIdentity, cropErr = d.renderPosterCandidate(fullPath, cropPath, destPath, posterURL, verifiedSource, bounds, geometryUsable, autoFallback)
 	if cropErr != nil {
-		fullResult.Error = cropErr
-		fullResult.Downloaded = false
-		fullResult.Replaced = false
-		fullResult.LocalPath = ""
-		fullResult.Duration = time.Since(startTime)
-		return fullResult, fullResult.Error
+		failPosterResult(fullResult, cropErr, startTime, false)
+		return fullResult, cropErr
 	}
 
 	producerIdentity := fullIdentity
@@ -289,6 +253,24 @@ func (d *Downloader) renderPosterCandidate(fullPath, cropPath, destPath, posterU
 	return cropPath, candidate, cropIdentity, nil
 }
 
+func failPosterResult(result *DownloadResult, err error, startTime time.Time, resetSize bool) {
+	result.Error = err
+	result.Downloaded = false
+	result.Replaced = false
+	result.LocalPath = ""
+	if resetSize {
+		result.Size = 0
+	}
+	result.Duration = time.Since(startTime)
+}
+
+func (d *Downloader) completePosterResult(result *DownloadResult, destPath string, replaced bool, startTime time.Time) {
+	result.Downloaded = true
+	result.Replaced = replaced
+	d.finalizePosterResult(result, destPath)
+	result.Duration = time.Since(startTime)
+}
+
 func (d *Downloader) installPosterOverwrite(ctx context.Context, candidate, destPath string, ledger downloadLedger, producerIdentity installedDestIdentity, result *DownloadResult, startTime time.Time) (string, error) {
 	provenance, provErr := bindCandidateProvenanceFn(d.fs, candidate, producerIdentity)
 	if provErr != nil {
@@ -297,12 +279,8 @@ func (d *Downloader) installPosterOverwrite(ctx context.Context, candidate, dest
 		} else {
 			logging.Warnf("downloadPoster: install of %s refused — candidate %s could not be proven (path identity capture and no-follow re-open both failed); refusing to publish unauthenticated, destination untouched, candidate preserved for manual cleanup", destPath, candidate)
 		}
-		result.Error = provErr
-		result.Downloaded = false
-		result.Replaced = false
-		result.LocalPath = ""
-		result.Duration = time.Since(startTime)
-		return candidate, result.Error
+		failPosterResult(result, provErr, startTime, false)
+		return candidate, provErr
 	}
 
 	skipped, replaced, instErr := d.installOverwriting(ctx, candidate, destPath, ledger, provenance)
@@ -310,27 +288,16 @@ func (d *Downloader) installPosterOverwrite(ctx context.Context, candidate, dest
 	case instErr != nil:
 		if errors.Is(instErr, errStagedInputSubstituted) {
 			logging.Warnf("downloadPoster: install of %s refused — candidate name %s no longer names the crop/write-produced object (foreign substitution between crop and install); substitute preserved, destination untouched, manual cleanup advised", destPath, candidate)
-			result.Error = instErr
-			result.Downloaded = false
-			result.Replaced = false
-			result.LocalPath = ""
-			result.Duration = time.Since(startTime)
-			return candidate, result.Error
+			failPosterResult(result, instErr, startTime, false)
+			return candidate, instErr
 		}
 		if fsutil.PublishCompleted(instErr) {
 			logging.Warnf("downloadPoster: install of %s completed despite the returned error (%v) — staged name %s could not be re-proven (possibly foreign) and is left in place; manual cleanup advised", destPath, instErr, candidate)
-			result.Downloaded = true
-			result.Replaced = replaced
-			d.finalizePosterResult(result, destPath)
-			result.Duration = time.Since(startTime)
+			d.completePosterResult(result, destPath, replaced, startTime)
 			return candidate, nil
 		}
-		result.Error = instErr
-		result.Downloaded = false
-		result.Replaced = false
-		result.LocalPath = ""
-		result.Duration = time.Since(startTime)
-		return "", result.Error
+		failPosterResult(result, instErr, startTime, false)
+		return "", instErr
 	case skipped:
 		result.Skipped = true
 		result.Downloaded = false
@@ -338,10 +305,7 @@ func (d *Downloader) installPosterOverwrite(ctx context.Context, candidate, dest
 		result.Duration = time.Since(startTime)
 		return "", nil
 	default:
-		result.Downloaded = true
-		result.Replaced = replaced
-		d.finalizePosterResult(result, destPath)
-		result.Duration = time.Since(startTime)
+		d.completePosterResult(result, destPath, replaced, startTime)
 		return "", nil
 	}
 }
@@ -359,31 +323,16 @@ func (d *Downloader) promotePosterNoReplace(candidate, destPath string, producer
 		result.Duration = time.Since(startTime)
 		return "", nil
 	case promotePosterCandidateCompleted:
-		result.Downloaded = true
-		result.Replaced = false
-		d.finalizePosterResult(result, destPath)
-		result.Duration = time.Since(startTime)
+		d.completePosterResult(result, destPath, false, startTime)
 		return candidate, nil
 	case promotePosterCandidateRetained:
-		result.Error = promoteErr
-		result.Downloaded = false
-		result.Replaced = false
-		result.LocalPath = ""
-		result.Duration = time.Since(startTime)
-		return candidate, result.Error
+		failPosterResult(result, promoteErr, startTime, false)
+		return candidate, promoteErr
 	case promotePosterCandidateFailed:
-		result.Downloaded = false
-		result.Replaced = false
-		result.LocalPath = ""
-		result.Size = 0
-		result.Error = promoteErr
-		result.Duration = time.Since(startTime)
-		return "", result.Error
+		failPosterResult(result, promoteErr, startTime, true)
+		return "", promoteErr
 	default:
-		result.Downloaded = true
-		result.Replaced = existed
-		d.finalizePosterResult(result, destPath)
-		result.Duration = time.Since(startTime)
+		d.completePosterResult(result, destPath, existed, startTime)
 		return "", nil
 	}
 }
@@ -494,38 +443,33 @@ func (d *Downloader) downloadActressImages(ctx context.Context, movie *models.Mo
 		name    string
 		movie   *models.Movie
 	}
+	formatOpts := models.FormatActressNameOptions{
+		JapaneseNames: d.config.ActorJapaneseNames, FirstNameOrder: d.config.ActorFirstNameOrder,
+		UnknownActress: d.config.UnknownActressText, UnknownActressMode: d.config.UnknownActressMode,
+	}
 	credits := make([]imageCredit, 0)
+	addCredit := func(actress models.Actress, name string, credit *models.MovieCredit) {
+		if name == "" {
+			return
+		}
+		creditMovie := movie.Clone()
+		creditMovie.Actresses = []models.Actress{actress}
+		if credit != nil {
+			creditMovie.SetRenderCredits([]models.MovieCredit{*credit})
+		}
+		credits = append(credits, imageCredit{actress: actress, name: name, movie: creditMovie})
+	}
 	if renderCredits, present := movie.RenderingCredits(); present {
 		for _, credit := range renderCredits {
 			if credit.Suppressed || credit.Actress == nil || (!credit.Actress.Verified && credit.Actress.AmbiguityQuarantined) {
 				continue
 			}
-			canonical := models.FormatActressName(*credit.Actress, models.FormatActressNameOptions{
-				JapaneseNames: d.config.ActorJapaneseNames, FirstNameOrder: d.config.ActorFirstNameOrder,
-				UnknownActress: d.config.UnknownActressText, UnknownActressMode: d.config.UnknownActressMode,
-			})
-			name := credit.RenderName(d.config.UseCreditedName, canonical)
-			if name == "" {
-				continue
-			}
-			creditMovie := movie.Clone()
-			creditMovie.Actresses = []models.Actress{*credit.Actress}
-			creditMovie.SetRenderCredits([]models.MovieCredit{credit})
-			credits = append(credits, imageCredit{actress: *credit.Actress, name: name, movie: creditMovie})
+			c := credit
+			addCredit(*credit.Actress, credit.RenderName(d.config.UseCreditedName, models.FormatActressName(*credit.Actress, formatOpts)), &c)
 		}
 	} else {
-		for i := range movie.Actresses {
-			actress := movie.Actresses[i]
-			name := models.FormatActressName(actress, models.FormatActressNameOptions{
-				JapaneseNames: d.config.ActorJapaneseNames, FirstNameOrder: d.config.ActorFirstNameOrder,
-				UnknownActress: d.config.UnknownActressText, UnknownActressMode: d.config.UnknownActressMode,
-			})
-			if name == "" {
-				continue
-			}
-			legacyMovie := movie.Clone()
-			legacyMovie.Actresses = []models.Actress{actress}
-			credits = append(credits, imageCredit{actress: actress, name: name, movie: legacyMovie})
+		for _, actress := range movie.Actresses {
+			addCredit(actress, models.FormatActressName(actress, formatOpts), nil)
 		}
 	}
 	if len(credits) == 0 {
@@ -558,47 +502,30 @@ func (d *Downloader) downloadActressImages(ctx context.Context, movie *models.Mo
 }
 func (d *Downloader) downloadAllWithExtrafanart(ctx context.Context, movie *models.Movie, destDir string, multipart *MultipartInfo, extrafanartEnabled bool, options ...any) ([]DownloadResult, error) {
 	overwriteExisting, dedup := resolveDownloadOptions(options)
+	baseOpts := []any{overwriteExisting, dedup, resolveDownloadLedger(options)}
 	results := make([]DownloadResult, 0)
-	criticalAttempted := 0
-	criticalSucceeded := 0
+	criticalAttempted, criticalSucceeded := 0, 0
 
-	coverResult, _ := d.downloadCover(ctx, movie, destDir, multipart, overwriteExisting, dedup, resolveDownloadLedger(options))
-
-	if coverResult != nil {
-		if coverResult.Error != nil {
-			logging.Warnf("downloadAll: cover download failed for %s: %v", movie.ID, coverResult.Error)
+	recordCritical := func(res *DownloadResult, label string, wantType MediaType, enabled bool, hasURL bool) {
+		if res.Error != nil {
+			logging.Warnf("downloadAll: %s download failed for %s: %v", label, movie.ID, res.Error)
 		}
-		if coverResult.Type == MediaTypeCover && d.config.DownloadCover && movie.Poster.CoverURL != "" && !coverResult.Skipped {
+		if res.Type == wantType && enabled && hasURL && !res.Skipped {
 			criticalAttempted++
-			if coverResult.Error == nil && coverResult.LocalPath != "" {
+			if res.Error == nil && res.LocalPath != "" {
 				criticalSucceeded++
 			}
 		}
-		results = append(results, *coverResult)
+		results = append(results, *res)
 	}
 
-	owner := resolveDownloadOwnerOptions(options)
-	posterResult, _ := d.downloadPoster(ctx, movie, destDir, multipart, overwriteExisting, dedup, resolveDownloadLedger(options), owner)
-	if posterResult != nil {
-		if posterResult.Error != nil {
-			logging.Warnf("downloadAll: poster download failed for %s: %v", movie.ID, posterResult.Error)
-		}
-		if posterResult.Type == MediaTypePoster && d.config.DownloadPoster && !posterResult.Skipped {
-			posterURL := movie.Poster.PosterURL
-			if posterURL == "" {
-				posterURL = movie.Poster.CoverURL
-			}
-			if posterURL != "" {
-				criticalAttempted++
-				if posterResult.Error == nil && posterResult.LocalPath != "" {
-					criticalSucceeded++
-				}
-			}
-		}
-		results = append(results, *posterResult)
-	}
+	coverResult, _ := d.downloadCover(ctx, movie, destDir, multipart, baseOpts...)
+	recordCritical(coverResult, "cover", MediaTypeCover, d.config.DownloadCover, movie.Poster.CoverURL != "")
 
-	extrafanart, _ := d.downloadExtrafanart(ctx, movie, destDir, multipart, extrafanartEnabled, overwriteExisting, dedup, resolveDownloadLedger(options))
+	posterResult, _ := d.downloadPoster(ctx, movie, destDir, multipart, append(append([]any(nil), baseOpts...), resolveDownloadOwnerOptions(options))...)
+	recordCritical(posterResult, "poster", MediaTypePoster, d.config.DownloadPoster, movie.Poster.PosterURL != "" || movie.Poster.CoverURL != "")
+
+	extrafanart, _ := d.downloadExtrafanart(ctx, movie, destDir, multipart, extrafanartEnabled, baseOpts...)
 	for i := range extrafanart {
 		if extrafanart[i].Error != nil {
 			logging.Warnf("downloadAll: extrafanart[%d] download failed for %s: %v", i, movie.ID, extrafanart[i].Error)
@@ -606,19 +533,15 @@ func (d *Downloader) downloadAllWithExtrafanart(ctx context.Context, movie *mode
 	}
 	results = append(results, extrafanart...)
 
-	if trailerResult, _ := d.downloadTrailer(ctx, movie, destDir, multipart, overwriteExisting, dedup, resolveDownloadLedger(options)); trailerResult != nil {
+	if trailerResult, _ := d.downloadTrailer(ctx, movie, destDir, multipart, baseOpts...); trailerResult != nil {
 		if trailerResult.Error != nil {
 			logging.Warnf("downloadAll: trailer download failed for %s: %v", movie.ID, trailerResult.Error)
 		}
 		results = append(results, *trailerResult)
 	}
 
-	partNumber := 0
-	if multipart != nil {
-		partNumber = multipart.PartNumber
-	}
-	if partNumber == 0 || partNumber == 1 || overwriteExisting {
-		actresses, err := d.downloadActressImages(ctx, movie, destDir, overwriteExisting, dedup, resolveDownloadLedger(options))
+	if multipart == nil || multipart.PartNumber == 0 || multipart.PartNumber == 1 || overwriteExisting {
+		actresses, err := d.downloadActressImages(ctx, movie, destDir, baseOpts...)
 		if err != nil {
 			logging.Warnf("downloadAll: actress image download aborted for %s: %v", movie.ID, err)
 		}
@@ -636,6 +559,5 @@ func (d *Downloader) downloadAllWithExtrafanart(ctx context.Context, movie *mode
 	if criticalAttempted > 0 && criticalSucceeded == 0 {
 		return results, &DownloadPartialError{Attempted: criticalAttempted, Succeeded: criticalSucceeded}
 	}
-
 	return results, nil
 }

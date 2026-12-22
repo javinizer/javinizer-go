@@ -166,19 +166,8 @@ func runNoClobberProbeAttempt(fs afero.Fs, dir string) (bool, bool, uint64, erro
 }
 
 func unlinkNoClobberProbe(ops caseProbeOps, path string, handle caseProbeFile, created os.FileInfo) error {
-	fdInfo, err := handle.Stat()
-	if err != nil {
-		return fmt.Errorf("fstat no-clobber probe %s: %w", path, err)
-	}
-	if created == nil || !probeSameFile(created, fdInfo) {
-		return fmt.Errorf("no-clobber probe %s descriptor identity unproven: %w", path, ErrTakeAsideForeign)
-	}
-	pathInfo, err := ops.stat(path)
-	if err != nil {
-		return fmt.Errorf("lookup no-clobber probe %s: %w", path, err)
-	}
-	if !probeSameFile(fdInfo, pathInfo) {
-		return fmt.Errorf("no-clobber probe %s pathname identity diverged: %w", path, ErrTakeAsideForeign)
+	if _, err := verifyBoundProbeHandle(ops, path, handle, created, "no-clobber probe", false); err != nil {
+		return err
 	}
 	if err := ops.remove(path); err != nil {
 		return fmt.Errorf("unlink verified no-clobber probe %s (retained): %w", path, err)

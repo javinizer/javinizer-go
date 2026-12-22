@@ -33,52 +33,23 @@ func vacateLinkObjectNoReplace(fs afero.Fs, name, terminal string) error {
 	return publishNoReplaceVirtual(fs, name, terminal)
 }
 
-// UnlinkSymlinkVerified removes the symlink object at name ONLY when it provably still carries the pinned readlink payload — the deterministic ownership certificate for a soft-link install (the expected target string is the whole payload a symlink can carry, so a readlink match authenticates the exact directory entry the install created; the install's creation time cannot exist at pin time, which is why no mtime/identity tuple participates — see models.DeleteEntry LinkTarget).
+// UnlinkSymlinkVerified removes the symlink object at name only when it provably still carries the pinned readlink payload.
 func UnlinkSymlinkVerified(fs afero.Fs, name, expectTarget string) error {
-	terminal, termClaim, cerr := claimTakeAsideVacName(fs, name)
-	if cerr != nil {
-		return fmt.Errorf("reserve the bound symlink-unlink terminal for %s: %w", name, cerr)
-	}
-	if relErr := releaseTakeAsideVacClaim(fs, terminal, termClaim); relErr != nil {
-		return relErr
-	}
-	rewind := func(cause error) error {
-		if back := vacateLinkObjectNoReplace(fs, terminal, name); back != nil {
-			return errors.Join(cause, fmt.Errorf("%w: %s re-claimed or indeterminate — the terminal object stays recoverable at %s: %v", ErrTakeAsideRestoreFailed, name, terminal, back))
+	return unlinkVacatedVerified(fs, name, "bound symlink-unlink", vacateLinkObjectNoReplace, func(terminal string, term os.FileInfo) error {
+		if term.Mode()&os.ModeSymlink == 0 {
+			return fmt.Errorf("bound symlink-unlink terminal %s is not the pinned symlink object (mode %v) — occupant preserved (never unlinked): %w", terminal, term.Mode(), ErrTakeAsideForeign)
 		}
-		return cause
-	}
-	if moveErr := vacateLinkObjectNoReplace(fs, name, terminal); moveErr != nil {
-		if errors.Is(moveErr, os.ErrNotExist) {
-			return fmt.Errorf("%w: %s vanished under the bound symlink unlink", ErrTakeAsideVanished, name)
+		target, readable, rerr := ReadlinkNoFollow(fs, terminal)
+		switch {
+		case rerr != nil && errors.Is(rerr, os.ErrNotExist):
+			return fmt.Errorf("%w: %s (terminal %s vanished at the readlink re-auth)", ErrTakeAsideVanished, name, terminal)
+		case rerr != nil:
+			return fmt.Errorf("readlink the bound symlink-unlink terminal %s: %w", terminal, rerr)
+		case !readable:
+			return fmt.Errorf("bound symlink-unlink terminal %s has no provable link model — retained: %w", terminal, ErrTakeAsideForeign)
+		case !symlinkTargetsEqual(target, expectTarget):
+			return fmt.Errorf("bound symlink-unlink terminal %s targets %q, not the pinned %q — foreign link preserved (never unlinked): %w", terminal, target, expectTarget, ErrTakeAsideForeign)
 		}
-		return fmt.Errorf("bound symlink-unlink vacate of %s onto %s refused — occupant preserved byte-intact: %w", name, terminal, moveErr)
-	}
-	term, terr := asideLstat(fs, terminal)
-	switch {
-	case errors.Is(terr, os.ErrNotExist):
-		return fmt.Errorf("%w: %s (terminal %s empty after the vacate)", ErrTakeAsideVanished, name, terminal)
-	case terr != nil:
-		return rewind(fmt.Errorf("inspect the bound symlink-unlink terminal %s: %w", terminal, terr))
-	case term.Mode()&os.ModeSymlink == 0:
-		return rewind(fmt.Errorf("bound symlink-unlink terminal %s is not the pinned symlink object (mode %v) — occupant preserved (never unlinked): %w", terminal, term.Mode(), ErrTakeAsideForeign))
-	}
-	target, readable, rerr := ReadlinkNoFollow(fs, terminal)
-	switch {
-	case rerr != nil && errors.Is(rerr, os.ErrNotExist):
-		return fmt.Errorf("%w: %s (terminal %s vanished at the readlink re-auth)", ErrTakeAsideVanished, name, terminal)
-	case rerr != nil:
-		return rewind(fmt.Errorf("readlink the bound symlink-unlink terminal %s: %w", terminal, rerr))
-	case !readable:
-		return rewind(fmt.Errorf("bound symlink-unlink terminal %s has no provable link model — retained: %w", terminal, ErrTakeAsideForeign))
-	case !symlinkTargetsEqual(target, expectTarget):
-		return rewind(fmt.Errorf("bound symlink-unlink terminal %s targets %q, not the pinned %q — foreign link preserved (never unlinked): %w", terminal, target, expectTarget, ErrTakeAsideForeign))
-	}
-	if rmErr := fs.Remove(terminal); rmErr != nil {
-		if errors.Is(rmErr, os.ErrNotExist) {
-			return fmt.Errorf("%w: %s (terminal %s vanished under the unlink)", ErrTakeAsideVanished, name, terminal)
-		}
-		return rewind(fmt.Errorf("remove the bound symlink-unlink terminal %s: %w", terminal, rmErr))
-	}
-	return nil
+		return nil
+	})
 }

@@ -6,7 +6,6 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
-	"strings"
 	"syscall"
 
 	"github.com/javinizer/javinizer-go/internal/config"
@@ -25,7 +24,7 @@ func (o *applyOrchImpl) allocateArtifactStageForApply(ctx context.Context, final
 			return allocateArtifactStage(o.fs, finalRoot)
 		}
 		var err error
-		plan, err = o.organizer.PlanOrganize(ctx, organizer.OrganizeCmd{Match: cmd.Match, Movie: cmd.Movie, DestDir: finalRoot, ForceUpdate: cmd.Organize.ForceUpdate, MoveFiles: cmd.Organize.MoveFiles, LinkMode: cmd.Organize.LinkMode, OperationMode: cmd.OperationMode, ForceRenameFile: cmd.Organize.ForceRenameFile})
+		plan, err = o.organizer.PlanOrganize(ctx, cmd.toOrganizeCmd(cmd.Match, cmd.Movie, finalRoot))
 		if err != nil {
 			return "", fmt.Errorf("plan artifact staging destination: %w", err)
 		}
@@ -33,8 +32,8 @@ func (o *applyOrchImpl) allocateArtifactStageForApply(ctx context.Context, final
 	if plan == nil || plan.TargetDir == "" {
 		return "", fmt.Errorf("artifact staging destination is empty")
 	}
-	rel, relErr := filepath.Rel(finalRoot, plan.TargetDir)
-	if !inPlace && (relErr != nil || rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator))) {
+	rel, within := relWithinRoot(finalRoot, plan.TargetDir)
+	if !inPlace && !within {
 		return "", fmt.Errorf("artifact staging destination is outside library: %s", plan.TargetDir)
 	}
 	if !cmd.Download && !cmd.GenerateNFO && plan.SourcePath != "" &&

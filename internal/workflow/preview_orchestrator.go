@@ -37,24 +37,15 @@ type previewOrchImpl struct {
 var _ previewOrchestrator = (*previewOrchImpl)(nil)
 
 func newPreviewOrchestrator(
-	fs afero.Fs,
-	m matcher.MatcherInterface,
-	previewCfg PreviewConfig,
-	nfoNameCfg nfo.NFONameConfig,
-	templateEngine template.EngineInterface,
-	logger logging.Logger,
+	fs afero.Fs, m matcher.MatcherInterface, previewCfg PreviewConfig,
+	nfoNameCfg nfo.NFONameConfig, templateEngine template.EngineInterface, logger logging.Logger,
 ) previewOrchestrator {
 	if templateEngine == nil {
 		templateEngine = template.NewEngine()
 	}
 	return &previewOrchImpl{
-		fs:             fs,
-		matcher:        m,
-		previewCfg:     previewCfg,
-		nfoNameCfg:     nfoNameCfg,
-		templateEngine: templateEngine,
-		pathResolver:   pathResolverFromConfig(previewCfg.PathCfg, templateEngine),
-		logger:         logger,
+		fs: fs, matcher: m, previewCfg: previewCfg, nfoNameCfg: nfoNameCfg,
+		templateEngine: templateEngine, pathResolver: pathResolverFromConfig(previewCfg.PathCfg, templateEngine), logger: logger,
 	}
 }
 
@@ -70,13 +61,6 @@ func (o *previewOrchImpl) Execute(ctx context.Context, cmd PreviewCmd) (*Preview
 	}
 
 	operationMode := cmd.OperationMode
-
-	movie := cmd.Movie
-	fileResults := cmd.FileResults
-	destination := cmd.Destination
-	skipNFO := cmd.SkipNFO
-	skipDownload := cmd.SkipDownload
-
 	if operationMode == "" {
 		operationMode = o.previewCfg.OpMode
 	}
@@ -104,7 +88,7 @@ func (o *previewOrchImpl) Execute(ctx context.Context, cmd PreviewCmd) (*Preview
 	}
 
 	sourcePath := ""
-	for _, result := range fileResults {
+	for _, result := range cmd.FileResults {
 		if result.Path != "" {
 			sourcePath = result.Path
 			break
@@ -112,66 +96,53 @@ func (o *previewOrchImpl) Execute(ctx context.Context, cmd PreviewCmd) (*Preview
 	}
 
 	if sourcePath == "" || sourcePath == "." {
-		if operationMode == operationmode.OperationModeInPlaceNoRenameFolder ||
-			operationMode == operationmode.OperationModeInPlace ||
-			operationMode == operationmode.OperationModeMetadataArtwork {
+		switch operationMode {
+		case operationmode.OperationModeInPlaceNoRenameFolder, operationmode.OperationModeInPlace, operationmode.OperationModeMetadataArtwork:
 			return &PreviewResult{OperationMode: operationMode}, nil
 		}
 	}
 
-	encodingInfo := organizer.DetectPathEncodingInfo(sourcePath, destination)
+	encodingInfo := organizer.DetectPathEncodingInfo(sourcePath, cmd.Destination)
 
-	preview := runner.executePreview(ctx, movie, fileResults, destination, operationMode, skipNFO, skipDownload, sharedEngine, strategy, encodingInfo)
-	select {
-	case <-ctx.Done():
+	preview := runner.executePreview(ctx, cmd.Movie, cmd.FileResults, cmd.Destination, operationMode, cmd.SkipNFO, cmd.SkipDownload, sharedEngine, strategy, encodingInfo)
+	if previewCanceled(ctx) {
 		return &PreviewResult{OperationMode: operationMode}, nil
-	default:
 	}
 	if operationMode.RequiresOrganize() {
-		for _, match := range fileResults {
-			select {
-			case <-ctx.Done():
+		for _, match := range cmd.FileResults {
+			if previewCanceled(ctx) {
 				return &PreviewResult{OperationMode: operationMode}, nil
-			default:
 			}
 			_, sourceErr := lstatArtifactSource(o.fs, match.Path)
-			select {
-			case <-ctx.Done():
+			if previewCanceled(ctx) {
 				return &PreviewResult{OperationMode: operationMode}, nil
-			default:
 			}
 			if os.IsNotExist(sourceErr) {
 				continue
 			}
-			fileEncoding := organizer.DetectPathEncodingInfo(match.Path, destination)
+			fileEncoding := organizer.DetectPathEncodingInfo(match.Path, cmd.Destination)
 			planMatch := match
 			planMatch.Path = fileEncoding.PrepareMatchPath(match.Path)
-			planDest := fileEncoding.PrepareDestination(destination)
-			plan, err := strategy.Plan(planMatch, movie, planDest, false)
-			select {
-			case <-ctx.Done():
+			plan, err := strategy.Plan(planMatch, cmd.Movie, fileEncoding.PrepareDestination(cmd.Destination), false)
+			if previewCanceled(ctx) {
 				return &PreviewResult{OperationMode: operationMode}, nil
-			default:
 			}
 			if err != nil {
 				return nil, err
 			}
 			encoded := plan.EncodePaths(fileEncoding)
 			containerCollision := videoContainerCollision(o.fs, plan, match.Path, encoded.TargetPath)
-			select {
-			case <-ctx.Done():
+			if previewCanceled(ctx) {
 				return &PreviewResult{OperationMode: operationMode}, nil
-			default:
 			}
 			if containerCollision != nil {
 				preview.VideoCollisions = append(preview.VideoCollisions, *containerCollision)
 				continue
 			}
-			collision, err := inspectVideoCollision(ctx, o.fs, match.Path, encoded.TargetPath, videoReviewScope(cmd.VideoCollisionScope, movie.RenderGeneration, cmd.VideoCollisionGeneration, plan))
-			select {
-			case <-ctx.Done():
+			scope := videoReviewScope(cmd.VideoCollisionScope, cmd.Movie.RenderGeneration, cmd.VideoCollisionGeneration, plan)
+			collision, err := inspectVideoCollision(ctx, o.fs, match.Path, encoded.TargetPath, scope)
+			if previewCanceled(ctx) {
 				return &PreviewResult{OperationMode: operationMode}, nil
-			default:
 			}
 			if err != nil {
 				return nil, err
@@ -179,11 +150,9 @@ func (o *previewOrchImpl) Execute(ctx context.Context, cmd PreviewCmd) (*Preview
 			if collision != nil {
 				preview.VideoCollisions = append(preview.VideoCollisions, *collision)
 			}
-			siblings, err := inspectMultipartVideoCollisions(ctx, o.fs, match.Path, encoded.TargetPath, videoReviewScope(cmd.VideoCollisionScope, movie.RenderGeneration, cmd.VideoCollisionGeneration, plan), cmd.VideoCollisionSelectedSources)
-			select {
-			case <-ctx.Done():
+			siblings, err := inspectMultipartVideoCollisions(ctx, o.fs, match.Path, encoded.TargetPath, scope, cmd.VideoCollisionSelectedSources)
+			if previewCanceled(ctx) {
 				return &PreviewResult{OperationMode: operationMode}, nil
-			default:
 			}
 			if err != nil {
 				return nil, err
@@ -192,6 +161,15 @@ func (o *previewOrchImpl) Execute(ctx context.Context, cmd PreviewCmd) (*Preview
 		}
 	}
 	return preview, nil
+}
+
+func previewCanceled(ctx context.Context) bool {
+	select {
+	case <-ctx.Done():
+		return true
+	default:
+		return false
+	}
 }
 
 type mediaPathsResult struct {
@@ -233,8 +211,7 @@ func (o *previewOrchImpl) resolveMediaPaths(
 		nfoPath, nfoPaths = generateNFOPaths(movie, fileResults, o.nfoNameCfg, o.previewCfg.NFOPerFile, o.previewCfg.NFOEnabled, o.templateEngine, folderPath)
 	}
 
-	var posterPath, fanartPath string
-	var extrafanartPath string
+	var posterPath, fanartPath, extrafanartPath, trailerPath string
 	var screenshots []string
 	if !skipDownload {
 		posterPath = o.pathResolver.ResolvePosterPath(movie, fileResults, o.previewCfg.Downloads.Poster, previewTmplCtx, folderPath)
@@ -243,10 +220,6 @@ func (o *previewOrchImpl) resolveMediaPaths(
 			extrafanartPath = organizer.JoinPath(folderPath, o.previewCfg.PathCfg.ScreenshotFolder)
 		}
 		screenshots = o.pathResolver.ResolveScreenshotNames(movie, o.previewCfg.Downloads.Extrafanart, previewTmplCtx)
-	}
-
-	var trailerPath string
-	if !skipDownload {
 		trailerPath = o.pathResolver.ResolveTrailerPath(movie, o.previewCfg.Downloads.Trailer, previewTmplCtx, folderPath)
 	}
 
@@ -323,35 +296,22 @@ func (o *previewOrchImpl) executePreview(
 	}
 
 	if primaryPlan == nil {
-		first := models.FirstValidFileResult(fileResults)
-		if first != nil {
-			match := *first
+		var match models.FileMatchInfo
+		label := "synthetic file"
+		if first := models.FirstValidFileResult(fileResults); first != nil {
+			match = *first
 			match.Path = encodingInfo.PrepareMatchPath(match.Path)
-			plan, err := strategy.Plan(match, movie, preparedDest, false)
-			if err != nil {
-				resolveLogger(o.logger).Warnf("Preview: strategy.Plan failed for first valid file: %v", err)
-				return &PreviewResult{OperationMode: operationMode}
-			}
-			primaryPlan = plan
-			encoded := plan.EncodePaths(encodingInfo)
-			videoFiles = append(videoFiles, encoded.TargetPath)
+			label = "first valid file"
 		} else {
-			syntheticName := movie.ID + ".mp4"
-			match := models.FileMatchInfo{
-				Path:      "",
-				Name:      syntheticName,
-				Extension: ".mp4",
-				MovieID:   movie.ID,
-			}
-			plan, err := strategy.Plan(match, movie, preparedDest, false)
-			if err != nil {
-				resolveLogger(o.logger).Warnf("Preview: strategy.Plan failed for synthetic file: %v", err)
-				return &PreviewResult{OperationMode: operationMode}
-			}
-			primaryPlan = plan
-			encoded := plan.EncodePaths(encodingInfo)
-			videoFiles = append(videoFiles, encoded.TargetPath)
+			match = models.FileMatchInfo{Name: movie.ID + ".mp4", Extension: ".mp4", MovieID: movie.ID}
 		}
+		plan, err := strategy.Plan(match, movie, preparedDest, false)
+		if err != nil {
+			resolveLogger(o.logger).Warnf("Preview: strategy.Plan failed for %s: %v", label, err)
+			return &PreviewResult{OperationMode: operationMode}
+		}
+		primaryPlan = plan
+		videoFiles = append(videoFiles, plan.EncodePaths(encodingInfo).TargetPath)
 	}
 
 	encoded := primaryPlan.EncodePaths(primaryEncoding)

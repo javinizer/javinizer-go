@@ -179,8 +179,6 @@ func (c *SharedArtifactCoordinator) Complete(claim SharedArtifactClaim, disposit
 		path.digest = claim.digest
 	case SharedArtifactSafeToPromote:
 		path.failed[claim.contender] = true
-	case SharedArtifactPoisoned:
-		path.poisoned = true
 	default:
 		path.poisoned = true
 	}
@@ -192,11 +190,7 @@ func (c *SharedArtifactCoordinator) Done(contender string) {
 		return
 	}
 	c.mu.Lock()
-	if _, known := c.rank[contender]; !known {
-		c.mu.Unlock()
-		return
-	}
-	if c.done[contender] {
+	if _, known := c.rank[contender]; !known || c.done[contender] {
 		c.mu.Unlock()
 		return
 	}

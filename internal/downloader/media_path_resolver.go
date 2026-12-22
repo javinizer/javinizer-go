@@ -83,30 +83,21 @@ func (r *MediaPathResolver) ResolveFanartPath(movie *models.Movie, fileResults [
 
 // ResolveTrailerPath computes the trailer filename and joins it with folderPath.
 func (r *MediaPathResolver) ResolveTrailerPath(movie *models.Movie, downloadEnabled bool, ctx *template.Context, folderPath string) string {
-	if !downloadEnabled {
+	if !downloadEnabled || movie == nil || movie.TrailerURL == "" {
 		return ""
 	}
-	if movie == nil || movie.TrailerURL == "" {
-		return ""
-	}
-
 	ext := extractTrailerExt(movie.TrailerURL)
-
-	trailerCtx := ctx.Clone()
-	fileName := r.resolveMediaPath(r.cfg.TrailerFormat, trailerCtx, movie.ID, "trailer", ext, ext)
+	fileName := r.resolveMediaPath(r.cfg.TrailerFormat, ctx.Clone(), movie.ID, "trailer", ext, ext)
 	return joinPath(folderPath, fileName)
 }
 
 func extractTrailerExt(rawURL string) string {
-	parsed, err := url.Parse(rawURL)
-	if err != nil {
-		return ".mp4"
+	if parsed, err := url.Parse(rawURL); err == nil {
+		if ext := path.Ext(parsed.Path); isSafeASCIIExt(ext) {
+			return ext
+		}
 	}
-	ext := path.Ext(parsed.Path)
-	if !isSafeASCIIExt(ext) {
-		return ".mp4"
-	}
-	return ext
+	return ".mp4"
 }
 
 func isSafeASCIIExt(ext string) bool {
@@ -115,8 +106,7 @@ func isSafeASCIIExt(ext string) bool {
 	}
 	for i := 1; i < len(ext); i++ {
 		c := ext[i]
-		isAlphaNum := (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9')
-		if !isAlphaNum {
+		if (c < 'a' || c > 'z') && (c < 'A' || c > 'Z') && (c < '0' || c > '9') {
 			return false
 		}
 	}
@@ -129,7 +119,6 @@ func (r *MediaPathResolver) ResolveScreenshotNames(movie *models.Movie, download
 	if !downloadEnabled || len(movie.Screenshots) == 0 {
 		return screenshots
 	}
-
 	for i := range movie.Screenshots {
 		screenshots = append(screenshots, r.resolveScreenshotName(ctx, i+1))
 	}
@@ -140,12 +129,11 @@ func (r *MediaPathResolver) resolveScreenshotName(ctx *template.Context, index i
 	shotCtx := ctx.Clone()
 	shotCtx.Index = index
 	name, err := r.engine.Execute(r.cfg.ScreenshotFormat, shotCtx)
-	if err != nil || name == "" {
-		name = r.screenshotFallbackName(index)
+	if err == nil {
+		name = template.SanitizeFilename(name)
 	}
-	name = template.SanitizeFilename(name)
-	if name == "" {
-		name = r.screenshotFallbackName(index)
+	if err != nil || name == "" {
+		return r.screenshotFallbackName(index)
 	}
 	return name
 }

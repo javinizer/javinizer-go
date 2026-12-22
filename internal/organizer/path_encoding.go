@@ -51,19 +51,16 @@ func DetectPathEncodingInfo(sourcePath string, destination string) PathEncodingI
 }
 
 // PrepareMatchPath transforms a source file path before passing it to the organizer's Plan method.
-func (info PathEncodingInfo) PrepareMatchPath(path string) string {
+func (info PathEncodingInfo) PrepareMatchPath(path string) string { return info.preparePath(path) }
+
+// PrepareDestination transforms a destination path before passing it to the organizer's Plan method.
+func (info PathEncodingInfo) PrepareDestination(dest string) string { return info.preparePath(dest) }
+
+func (info PathEncodingInfo) preparePath(path string) string {
 	if info.Encoding == PathEncodingUNC {
 		return toPosixPath(path)
 	}
 	return path
-}
-
-// PrepareDestination transforms a destination path before passing it to the organizer's Plan method.
-func (info PathEncodingInfo) PrepareDestination(dest string) string {
-	if info.Encoding == PathEncodingUNC {
-		return toPosixPath(dest)
-	}
-	return dest
 }
 
 // EncodePaths produces platform-encoded versions of the plan's key paths.
@@ -72,8 +69,7 @@ func (p *OrganizePlan) EncodePaths(info PathEncodingInfo) EncodedPaths {
 	case PathEncodingUNC:
 		origSource := info.OriginalSource
 		if p.SourcePath != "" {
-			candidate := toBackslashPath(p.SourcePath)
-			if strings.HasPrefix(candidate, `\\`) {
+			if candidate := toBackslashPath(p.SourcePath); strings.HasPrefix(candidate, `\\`) {
 				origSource = candidate
 			}
 		}
@@ -101,46 +97,32 @@ func (p *OrganizePlan) EncodePaths(info PathEncodingInfo) EncodedPaths {
 }
 
 func rebuildUNCPath(plan *OrganizePlan, originalSource string, destination string) string {
-	targetDir := rebuildUNCTargetDir(plan, originalSource, destination)
-	return joinPathUNC(targetDir, plan.TargetFile)
+	return joinPathUNC(rebuildUNCTargetDir(plan, originalSource, destination), plan.TargetFile)
 }
 
 func rebuildUNCTargetDir(plan *OrganizePlan, originalSource string, destination string) string {
 	sourceDir := pathDir(originalSource)
-
 	if plan.PreserveSourcePath {
 		return sourceDir
 	}
-
-	if plan.RenameFolder {
-		if plan.InPlace {
-			parentDir := pathDir(sourceDir)
-			if plan.FolderName != "" {
-				return joinPathUNC(parentDir, plan.FolderName)
-			}
-			return sourceDir
+	if plan.RenameFolder && plan.InPlace {
+		if plan.FolderName != "" {
+			return joinPathUNC(pathDir(sourceDir), plan.FolderName)
 		}
+		return sourceDir
 	}
-
 	pathBase := destination
 	if pathBase == "" {
 		pathBase = sourceDir
 	}
-
-	if plan.SubfolderPath != "" {
-		parts := strings.Split(plan.SubfolderPath, `/`)
-		for _, sp := range parts {
-			clean := strings.Trim(sp, `/\`)
-			if clean != "" {
-				pathBase = joinPathUNC(pathBase, clean)
-			}
+	for _, sp := range strings.Split(plan.SubfolderPath, `/`) {
+		if clean := strings.Trim(sp, `/\`); clean != "" {
+			pathBase = joinPathUNC(pathBase, clean)
 		}
 	}
-
 	if plan.FolderName != "" {
 		return joinPathUNC(pathBase, plan.FolderName)
 	}
-
 	return pathBase
 }
 

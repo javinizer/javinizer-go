@@ -74,39 +74,32 @@ type Reverter struct {
 	sweeper         *ReplacementSweeper
 }
 
-func failRevert(ctx context.Context, batchFileOpRepo database.BatchFileOperationRepositoryInterface, op *models.BatchFileOperation, reason models.RevertReasonEnum, errMsg string) *RevertFileResult {
-	if dbErr := batchFileOpRepo.UpdateRevertStatus(ctx, op.ID, models.RevertStatusFailed); dbErr != nil {
-		logging.Warnf("Failed to update revert status for op %d: %v", op.ID, dbErr)
-	}
+func newRevertFileResult(op *models.BatchFileOperation, outcome models.RevertOutcomeEnum, reason models.RevertReasonEnum, errMsg string) *RevertFileResult {
 	return &RevertFileResult{
 		OperationID:  op.ID,
 		MovieID:      op.MovieID,
 		OriginalPath: op.OriginalPath,
 		NewPath:      op.NewPath,
-		Outcome:      models.RevertOutcomeFailed,
+		Outcome:      outcome,
 		Reason:       reason,
 		Error:        errMsg,
 	}
 }
 
-func (r *Reverter) skipRevert(op *models.BatchFileOperation, reason models.RevertReasonEnum) *RevertFileResult {
-	return &RevertFileResult{
-		OperationID:  op.ID,
-		MovieID:      op.MovieID,
-		OriginalPath: op.OriginalPath,
-		NewPath:      op.NewPath,
-		Outcome:      models.RevertOutcomeSkipped,
-		Reason:       reason,
+func failRevert(ctx context.Context, batchFileOpRepo database.BatchFileOperationRepositoryInterface, op *models.BatchFileOperation, reason models.RevertReasonEnum, errMsg string) *RevertFileResult {
+	if dbErr := batchFileOpRepo.UpdateRevertStatus(ctx, op.ID, models.RevertStatusFailed); dbErr != nil {
+		logging.Warnf("Failed to update revert status for op %d: %v", op.ID, dbErr)
 	}
+	return newRevertFileResult(op, models.RevertOutcomeFailed, reason, errMsg)
+}
+
+func (r *Reverter) skipRevert(op *models.BatchFileOperation, reason models.RevertReasonEnum) *RevertFileResult {
+	return newRevertFileResult(op, models.RevertOutcomeSkipped, reason, "")
 }
 
 // NewReverter creates a new Reverter with the given filesystem and repository.
 func NewReverter(fs afero.Fs, batchFileOpRepo database.BatchFileOperationRepositoryInterface) *Reverter {
-	r := &Reverter{
-		fs:              fs,
-		batchFileOpRepo: batchFileOpRepo,
-	}
-	r.fsReverter = &aferoFSReverter{fs: fs, batchFileOpRepo: batchFileOpRepo}
+	r := &Reverter{fs: fs, batchFileOpRepo: batchFileOpRepo, fsReverter: &aferoFSReverter{fs: fs, batchFileOpRepo: batchFileOpRepo}}
 	if fs != nil && batchFileOpRepo != nil {
 		r.sweeper = NewReplacementSweeper(fs, batchFileOpRepo)
 	}
@@ -121,15 +114,12 @@ type aferoFSReverter struct {
 func (a *aferoFSReverter) revertPrimaryFile(ctx context.Context, op *models.BatchFileOperation) (*RevertFileResult, error) {
 	return revertPrimaryFileFS(ctx, a.fs, a.batchFileOpRepo, op, a.cleanupEmptyDir)
 }
-
 func (a *aferoFSReverter) cleanupGeneratedFiles(op *models.BatchFileOperation, stopAt string) {
 	cleanupGeneratedFilesFS(a.fs, op, stopAt)
 }
-
 func (a *aferoFSReverter) cleanupEmptyDir(dirPath string, stopAt string) {
 	cleanupEmptyDirFS(a.fs, dirPath, stopAt)
 }
-
 func (a *aferoFSReverter) restoreNFO(ctx context.Context, op *models.BatchFileOperation, hardFailure bool) (string, *RevertFileResult) {
 	return restoreNFOFS(ctx, a.fs, a.batchFileOpRepo, op, hardFailure)
 }
@@ -262,7 +252,7 @@ func (r *Reverter) revertFile(ctx context.Context, op *models.BatchFileOperation
 				return failRevert(ctx, r.batchFileOpRepo, op, models.RevertReasonUnexpectedPathState, fmt.Sprintf("settle unexecuted pending intent for op %d: %v", op.ID, uerr)), nil
 			}
 			op.RevertStatus = models.RevertStatusNoOp
-			return &RevertFileResult{OperationID: op.ID, MovieID: op.MovieID, OriginalPath: op.OriginalPath, NewPath: op.NewPath, Outcome: models.RevertOutcomeSkipped, Reason: models.RevertReasonAnchorMissing}, nil
+			return r.skipRevert(op, models.RevertReasonAnchorMissing), nil
 		}
 		if dstErr == nil && srcErr == nil {
 			return failRevert(ctx, r.batchFileOpRepo, op, models.RevertReasonDestinationConflict, fmt.Sprintf("pending move intent retains both copies: source path %s is occupied (destination conflict)", op.OriginalPath)), nil
@@ -358,13 +348,7 @@ func (r *Reverter) revertFile(ctx context.Context, op *models.BatchFileOperation
 	}
 	op.RevertStatus = models.RevertStatusReverted
 
-	result := &RevertFileResult{
-		OperationID:  op.ID,
-		MovieID:      op.MovieID,
-		OriginalPath: op.OriginalPath,
-		NewPath:      op.NewPath,
-		Outcome:      models.RevertOutcomeReverted,
-	}
+	result := newRevertFileResult(op, models.RevertOutcomeReverted, "", "")
 	if primaryMissingRestored {
 		result.Error = "installed primary was missing; prior destination restored, source could not be reconstructed"
 		if nfoWarning != "" {
@@ -385,19 +369,14 @@ func (r *Reverter) revertFile(ctx context.Context, op *models.BatchFileOperation
 }
 
 func (r *Reverter) guardDoubleRevert(ctx context.Context, op *models.BatchFileOperation) (*RevertFileResult, error) {
-	if op.RevertStatus == models.RevertStatusReverted {
+	switch op.RevertStatus {
+	case models.RevertStatusReverted, models.RevertStatusNoOp:
 		return nil, ErrBatchAlreadyReverted
-	}
-
-	if op.RevertStatus == models.RevertStatusNoOp {
-		return nil, ErrBatchAlreadyReverted
-	}
-
-	if op.RevertStatus != models.RevertStatusApplied && op.RevertStatus != models.RevertStatusFailed {
+	case models.RevertStatusApplied, models.RevertStatusFailed:
+		return nil, nil
+	default:
 		return nil, fmt.Errorf("operation has unexpected revert status: %s", op.RevertStatus)
 	}
-
-	return nil, nil
 }
 
 func pendingMoveIntentAnchor(op *models.BatchFileOperation) string {
@@ -470,22 +449,17 @@ type revertPrimaryPaths struct {
 }
 
 func computeRevertPrimaryPaths(op *models.BatchFileOperation) revertPrimaryPaths {
-	if op.InPlaceRenamed && op.OriginalDirPath != "" {
-		currentDir := filepath.Dir(op.NewPath)
-		sourcePath := filepath.Join(op.OriginalDirPath, filepath.Base(op.NewPath))
-		return revertPrimaryPaths{
-			SourcePath:      sourcePath,
-			TargetDir:       filepath.Dir(op.OriginalPath),
-			OriginalDirPath: op.OriginalDirPath,
-			CurrentDir:      currentDir,
-			DestRoot:        filepath.Dir(filepath.Dir(op.NewPath)),
-		}
-	}
-	return revertPrimaryPaths{
+	paths := revertPrimaryPaths{
 		SourcePath: op.NewPath,
 		TargetDir:  filepath.Dir(op.OriginalPath),
 		DestRoot:   filepath.Dir(filepath.Dir(op.NewPath)),
 	}
+	if op.InPlaceRenamed && op.OriginalDirPath != "" {
+		paths.SourcePath = filepath.Join(op.OriginalDirPath, filepath.Base(op.NewPath))
+		paths.OriginalDirPath = op.OriginalDirPath
+		paths.CurrentDir = filepath.Dir(op.NewPath)
+	}
+	return paths
 }
 
 func hasBothCaseEntries(fs afero.Fs, src, dst string) bool {
@@ -535,20 +509,28 @@ func isCaseOnlySelfAlias(fs afero.Fs, src, dst string, dstInfo os.FileInfo) bool
 	return !hasBothCaseEntries(fs, cleanSrc, cleanDst)
 }
 
+func revertRenameFailureReason(err error) models.RevertReasonEnum {
+	if os.IsPermission(err) {
+		return models.RevertReasonAccessDenied
+	}
+	return models.RevertReasonUnexpectedPathState
+}
+
+func hasRevertDestConflict(fs afero.Fs, src, dst string) bool {
+	dstInfo, err := lstatRestoreSource(fs, dst)
+	return err == nil && !isCaseOnlySelfAlias(fs, src, dst, dstInfo)
+}
+
 func revertPrimaryFileFS(ctx context.Context, fs afero.Fs, batchFileOpRepo database.BatchFileOperationRepositoryInterface, op *models.BatchFileOperation, cleanupDirFn func(dirPath, stopAt string)) (*RevertFileResult, error) {
 	paths := computeRevertPrimaryPaths(op)
 
 	if op.InPlaceRenamed && op.OriginalDirPath != "" {
-		if dstInfo, err := lstatRestoreSource(fs, paths.OriginalDirPath); err == nil && !isCaseOnlySelfAlias(fs, paths.CurrentDir, paths.OriginalDirPath, dstInfo) {
+		if hasRevertDestConflict(fs, paths.CurrentDir, paths.OriginalDirPath) {
 			return failRevert(ctx, batchFileOpRepo, op, models.RevertReasonDestinationConflict, fmt.Sprintf("directory %s already exists (destination conflict)", paths.OriginalDirPath)), nil
 		}
 
 		if err := fs.Rename(paths.CurrentDir, paths.OriginalDirPath); err != nil {
-			reason := models.RevertReasonUnexpectedPathState
-			if os.IsPermission(err) {
-				reason = models.RevertReasonAccessDenied
-			}
-			return failRevert(ctx, batchFileOpRepo, op, reason, fmt.Sprintf("failed to rename directory back: %v", err)), nil
+			return failRevert(ctx, batchFileOpRepo, op, revertRenameFailureReason(err), fmt.Sprintf("failed to rename directory back: %v", err)), nil
 		}
 
 		if filepath.Clean(paths.SourcePath) != filepath.Clean(op.OriginalPath) {
@@ -557,7 +539,7 @@ func revertPrimaryFileFS(ctx context.Context, fs afero.Fs, batchFileOpRepo datab
 					logging.Warnf("failed to roll back directory rename %s -> %s: %v", paths.OriginalDirPath, paths.CurrentDir, rbErr)
 				}
 			}
-			if dstInfo, err := lstatRestoreSource(fs, op.OriginalPath); err == nil && !isCaseOnlySelfAlias(fs, paths.SourcePath, op.OriginalPath, dstInfo) {
+			if hasRevertDestConflict(fs, paths.SourcePath, op.OriginalPath) {
 				rollbackDir()
 				return failRevert(ctx, batchFileOpRepo, op, models.RevertReasonDestinationConflict, fmt.Sprintf("file %s already exists (destination conflict)", op.OriginalPath)), nil
 			}
@@ -567,15 +549,11 @@ func revertPrimaryFileFS(ctx context.Context, fs afero.Fs, batchFileOpRepo datab
 			}
 			if err := fs.Rename(paths.SourcePath, op.OriginalPath); err != nil {
 				rollbackDir()
-				reason := models.RevertReasonUnexpectedPathState
-				if os.IsPermission(err) {
-					reason = models.RevertReasonAccessDenied
-				}
-				return failRevert(ctx, batchFileOpRepo, op, reason, fmt.Sprintf("failed to rename file within directory: %v", err)), nil
+				return failRevert(ctx, batchFileOpRepo, op, revertRenameFailureReason(err), fmt.Sprintf("failed to rename file within directory: %v", err)), nil
 			}
 		}
 	} else {
-		if dstInfo, err := lstatRestoreSource(fs, op.OriginalPath); err == nil && !isCaseOnlySelfAlias(fs, paths.SourcePath, op.OriginalPath, dstInfo) {
+		if hasRevertDestConflict(fs, paths.SourcePath, op.OriginalPath) {
 			return failRevert(ctx, batchFileOpRepo, op, models.RevertReasonDestinationConflict, fmt.Sprintf("file %s already exists (destination conflict)", op.OriginalPath)), nil
 		}
 
@@ -599,11 +577,7 @@ func revertPrimaryFileFS(ctx context.Context, fs afero.Fs, batchFileOpRepo datab
 				cleanupDirFn(filepath.Dir(op.NewPath), paths.DestRoot)
 				return nil, nil
 			}
-			reason := models.RevertReasonUnexpectedPathState
-			if os.IsPermission(err) {
-				reason = models.RevertReasonAccessDenied
-			}
-			return failRevert(ctx, batchFileOpRepo, op, reason, fmt.Sprintf("failed to revert move: %v", err)), nil
+			return failRevert(ctx, batchFileOpRepo, op, revertRenameFailureReason(err), fmt.Sprintf("failed to revert move: %v", err)), nil
 		}
 
 		cleanupDirFn(filepath.Dir(op.NewPath), paths.DestRoot)
@@ -636,49 +610,51 @@ func restoreNFOFS(ctx context.Context, fs afero.Fs, batchFileOpRepo database.Bat
 	return restoreNFOSoftFailure(fs, op, nfoPath)
 }
 
-func restoreNFOHardFailure(ctx context.Context, fs afero.Fs, batchFileOpRepo database.BatchFileOperationRepositoryInterface, op *models.BatchFileOperation, nfoPath string) (string, *RevertFileResult) {
-	nfoDir := filepath.Dir(nfoPath)
-	canonicalNfoDir, err := fsutil.CanonicalizePath(nfoDir)
+func resolveNFOTargetPath(nfoDir, nfoPath string, canonicalize func(string) (string, error)) (string, string, error) {
+	canonicalDir, err := canonicalize(nfoDir)
 	if err != nil {
-		return "", failRevert(ctx, batchFileOpRepo, op, models.RevertReasonNFORestoreFailed, fmt.Sprintf("failed to canonicalize NFO path: %v", err))
+		return "", "", err
 	}
 	if filepath.IsAbs(nfoDir) {
-		canonicalNfoDir = filepath.Clean(nfoDir)
+		canonicalDir = filepath.Clean(nfoDir)
+	}
+	target := filepath.Join(canonicalDir, filepath.Base(nfoPath))
+	if !filepath.IsAbs(nfoDir) {
+		target = fsutil.NormalizePath(target)
+	}
+	return canonicalDir, target, nil
+}
+
+func restoreNFOHardFailure(ctx context.Context, fs afero.Fs, batchFileOpRepo database.BatchFileOperationRepositoryInterface, op *models.BatchFileOperation, nfoPath string) (string, *RevertFileResult) {
+	canonicalNfoDir, canonicalNfoPath, err := resolveNFOTargetPath(filepath.Dir(nfoPath), nfoPath, canonicalizeNFOPathFunc)
+	if err != nil {
+		return "", failRevert(ctx, batchFileOpRepo, op, models.RevertReasonNFORestoreFailed, fmt.Sprintf("failed to canonicalize NFO path: %v", err))
 	}
 	if err := fs.MkdirAll(canonicalNfoDir, config.DirPerm); err != nil {
 		return "", failRevert(ctx, batchFileOpRepo, op, models.RevertReasonNFORestoreFailed, fmt.Sprintf("failed to create NFO directory: %v", err))
 	}
-	canonicalNfoPath := filepath.Join(canonicalNfoDir, filepath.Base(nfoPath))
-	if !filepath.IsAbs(nfoDir) {
-		canonicalNfoPath = fsutil.NormalizePath(canonicalNfoPath)
-	}
 	if err := afero.WriteFile(fs, canonicalNfoPath, []byte(op.NFOSnapshot), config.FilePerm); err != nil {
 		return "", failRevert(ctx, batchFileOpRepo, op, models.RevertReasonNFORestoreFailed, fmt.Sprintf("failed to restore NFO: %v", err))
 	}
-
 	return "", nil
 }
 
 func restoreNFOSoftFailure(fs afero.Fs, op *models.BatchFileOperation, nfoPath string) (string, *RevertFileResult) {
 	nfoDir := filepath.Dir(op.OriginalPath)
-	canonicalNfoDir, err := canonicalizeNFOPathFunc(nfoDir)
+	canonicalNfoDir, restorePath, err := resolveNFOTargetPath(nfoDir, nfoPath, canonicalizeNFOPathFunc)
 	if err != nil {
 		logging.Warnf("restoreNFOSoftFailure: failed to resolve absolute path for %q: %v", nfoDir, err)
 		canonicalNfoDir = filepath.Clean(nfoDir)
-	}
-	if filepath.IsAbs(nfoDir) {
-		canonicalNfoDir = filepath.Clean(nfoDir)
+		restorePath = filepath.Join(canonicalNfoDir, filepath.Base(nfoPath))
+		if !filepath.IsAbs(nfoDir) {
+			restorePath = fsutil.NormalizePath(restorePath)
+		}
 	}
 	_ = fs.MkdirAll(canonicalNfoDir, config.DirPerm)
-	restorePath := filepath.Join(canonicalNfoDir, filepath.Base(nfoPath))
-	if !filepath.IsAbs(nfoDir) {
-		restorePath = fsutil.NormalizePath(restorePath)
-	}
 	if err := afero.WriteFile(fs, restorePath, []byte(op.NFOSnapshot), config.FilePerm); err != nil {
 		logging.Warnf("Failed to restore NFO for op %d: %v (move-mode: treating as warning)", op.ID, err)
 		return fmt.Sprintf("NFO restore failed: %v", err), nil
 	}
-
 	return "", nil
 }
 
@@ -709,7 +685,7 @@ func cleanupGeneratedFilesFS(fs afero.Fs, op *models.BatchFileOperation, stopAt 
 	remapResidentDirectoryLedger(&gf)
 	if op.InPlaceRenamed && op.OriginalDirPath != "" && op.NewPath != "" {
 		currentDir := filepath.Dir(op.NewPath)
-		remap := func(path string) string {
+		remapLedgerPaths(&gf, func(path string) string {
 			if path == "" {
 				return path
 			}
@@ -718,17 +694,7 @@ func cleanupGeneratedFilesFS(fs afero.Fs, op *models.BatchFileOperation, stopAt 
 				return path
 			}
 			return filepath.Join(op.OriginalDirPath, rel)
-		}
-		for i := range gf.Delete {
-			gf.Delete[i] = remap(gf.Delete[i])
-		}
-		for i := range gf.PlannedDeletes {
-			gf.PlannedDeletes[i].Path = remap(gf.PlannedDeletes[i].Path)
-		}
-		for i := range gf.MoveBack {
-			gf.MoveBack[i].OriginalPath = remap(gf.MoveBack[i].OriginalPath)
-			gf.MoveBack[i].NewPath = remap(gf.MoveBack[i].NewPath)
-		}
+		}, false)
 	}
 	dirsToCheck := make(map[string]bool)
 	for _, path := range gf.Delete {
@@ -754,133 +720,9 @@ func cleanupGeneratedFilesFS(fs afero.Fs, op *models.BatchFileOperation, stopAt 
 		}
 	}
 	for _, entry := range gf.PlannedDeletes {
-		path := entry.Path
-		if moveBackTargets[path] {
-			continue
+		if !moveBackTargets[entry.Path] && cleanPlannedDeleteEntry(fs, entry) {
+			dirsToCheck[filepath.Dir(entry.Path)] = true
 		}
-		if entry.LinkTarget != "" {
-			linkInfo, linkLstatErr := lstatRestoreSource(fs, path)
-			if os.IsNotExist(linkLstatErr) {
-				dirsToCheck[filepath.Dir(path)] = true
-				continue
-			}
-			if linkLstatErr != nil {
-				logging.Debugf("cleanupGeneratedFiles: pending symlink delete probe failed for %s: %v", path, linkLstatErr)
-				continue
-			}
-			if linkInfo.Mode()&os.ModeSymlink == 0 {
-				logging.Debugf("cleanupGeneratedFiles: pending symlink delete %s is not the pinned link object (mode %v) — retained", path, linkInfo.Mode())
-				continue
-			}
-			if err := fsutil.UnlinkSymlinkVerified(fs, path, entry.LinkTarget); err != nil {
-				if errors.Is(err, fsutil.ErrTakeAsideVanished) {
-					dirsToCheck[filepath.Dir(path)] = true
-					continue
-				}
-				logging.Debugf("cleanupGeneratedFiles: pending symlink delete %s could not be removed link-verified — retained: %v", path, err)
-				continue
-			}
-			dirsToCheck[filepath.Dir(path)] = true
-			continue
-		}
-		if entry.SHA256 == "" && entry.HasIdentityPin() {
-			idInfo, idLstatErr := lstatRestoreSource(fs, path)
-			if os.IsNotExist(idLstatErr) {
-				dirsToCheck[filepath.Dir(path)] = true
-				continue
-			}
-			if idLstatErr != nil {
-				logging.Debugf("cleanupGeneratedFiles: pending identity delete probe failed for %s: %v", path, idLstatErr)
-				continue
-			}
-			if !idInfo.Mode().IsRegular() {
-				logging.Debugf("cleanupGeneratedFiles: pending identity delete %s is not a regular file (mode %v) — retained", path, idInfo.Mode())
-				continue
-			}
-			if entry.IdentityStrong {
-				dev, ino, identityOK := fsutil.BoundObjectIdentity(fs, path, idInfo)
-				if !identityOK {
-					logging.Debugf("cleanupGeneratedFiles: pending identity delete %s exposes no kernel identity for a strong pin — retained", path)
-					continue
-				}
-				if dev != entry.IdentityDev || ino != entry.IdentityIno {
-					logging.Debugf("cleanupGeneratedFiles: pending identity delete %s names a different object than the admitted source — retained", path)
-					continue
-				}
-			}
-			if idInfo.Size() != entry.IdentitySize || idInfo.ModTime().Unix() != entry.IdentityModUnix {
-				logging.Debugf("cleanupGeneratedFiles: pending identity delete %s no longer matches the pinned identity tuple — retained", path)
-				continue
-			}
-			if err := fsutil.UnlinkVerified(fs, path, idInfo); err != nil {
-				if errors.Is(err, fsutil.ErrTakeAsideVanished) {
-					dirsToCheck[filepath.Dir(path)] = true
-					continue
-				}
-				logging.Debugf("cleanupGeneratedFiles: pending identity delete %s could not be removed identity-verified — retained: %v", path, err)
-				continue
-			}
-			dirsToCheck[filepath.Dir(path)] = true
-			continue
-		}
-		if entry.SHA256 == "" && entry.CopyPartialSHA256 != "" {
-			if _, interimLstatErr := lstatRestoreSource(fs, path); interimLstatErr == nil {
-				logging.Debugf("cleanupGeneratedFiles: pending interim copy delete %s carries no sealed full digest — retained (the unsealed size+edge proof is not deletion authorization)", path)
-				continue
-			} else if !os.IsNotExist(interimLstatErr) {
-				logging.Debugf("cleanupGeneratedFiles: pending interim copy delete probe failed for %s — retained: %v", path, interimLstatErr)
-				continue
-			}
-			dirsToCheck[filepath.Dir(path)] = true
-			continue
-		}
-		info, lstatErr := lstatRestoreSource(fs, path)
-		if os.IsNotExist(lstatErr) {
-			dirsToCheck[filepath.Dir(path)] = true
-			continue
-		}
-		if lstatErr != nil {
-			logging.Debugf("cleanupGeneratedFiles: pending delete probe failed for %s: %v", path, lstatErr)
-			continue
-		}
-		if !info.Mode().IsRegular() {
-			logging.Debugf("cleanupGeneratedFiles: pending delete %s is not the pinned regular file (mode %v) — retained", path, info.Mode())
-			continue
-		}
-		file, openErr := fs.Open(path)
-		if os.IsNotExist(openErr) {
-			dirsToCheck[filepath.Dir(path)] = true
-			continue
-		}
-		if openErr != nil {
-			logging.Debugf("cleanupGeneratedFiles: pending delete probe failed for %s: %v", path, openErr)
-			continue
-		}
-		pinned, pinnedErr := file.Stat()
-		h := sha256.New()
-		_, copyErr := io.Copy(h, file)
-		closeErr := file.Close()
-		if pinnedErr != nil {
-			logging.Debugf("cleanupGeneratedFiles: pending delete %s identity could not be captured — retained: %v", path, pinnedErr)
-			continue
-		}
-		if copyErr != nil || closeErr != nil {
-			logging.Debugf("cleanupGeneratedFiles: pending delete digest failed for %s: %v/%v", path, copyErr, closeErr)
-			continue
-		}
-		if hex.EncodeToString(h.Sum(nil)) != strings.ToLower(entry.SHA256) {
-			logging.Debugf("cleanupGeneratedFiles: pending delete %s no longer carries the pinned bytes — retained", path)
-			continue
-		}
-		if err := fsutil.UnlinkVerified(fs, path, pinned); err != nil {
-			if errors.Is(err, fsutil.ErrTakeAsideVanished) {
-				dirsToCheck[filepath.Dir(path)] = true
-				continue
-			}
-			logging.Debugf("cleanupGeneratedFiles: pending delete %s could not be removed identity-verified — retained: %v", path, err)
-			continue
-		}
-		dirsToCheck[filepath.Dir(path)] = true
 	}
 
 	for _, fm := range gf.MoveBack {
@@ -917,16 +759,83 @@ func cleanupGeneratedFilesFS(fs afero.Fs, op *models.BatchFileOperation, stopAt 
 	}
 }
 
+func cleanPlannedDeleteEntry(fs afero.Fs, entry models.DeleteEntry) bool {
+	path := entry.Path
+	info, lstatErr := lstatRestoreSource(fs, path)
+	if os.IsNotExist(lstatErr) {
+		return true
+	}
+	if lstatErr != nil {
+		logging.Debugf("cleanupGeneratedFiles: pending delete probe failed for %s: %v", path, lstatErr)
+		return false
+	}
+	unlinkAndCheck := func(err error, label string) bool {
+		if err == nil || errors.Is(err, fsutil.ErrTakeAsideVanished) {
+			return true
+		}
+		logging.Debugf("cleanupGeneratedFiles: pending %s delete %s could not be removed verified — retained: %v", label, path, err)
+		return false
+	}
+	switch {
+	case entry.LinkTarget != "":
+		if info.Mode()&os.ModeSymlink == 0 {
+			logging.Debugf("cleanupGeneratedFiles: pending symlink delete %s is not the pinned link object (mode %v) — retained", path, info.Mode())
+			return false
+		}
+		return unlinkAndCheck(fsutil.UnlinkSymlinkVerified(fs, path, entry.LinkTarget), "symlink")
+	case entry.SHA256 == "" && entry.HasIdentityPin():
+		if !info.Mode().IsRegular() {
+			logging.Debugf("cleanupGeneratedFiles: pending identity delete %s is not a regular file (mode %v) — retained", path, info.Mode())
+			return false
+		}
+		if entry.IdentityStrong {
+			dev, ino, ok := fsutil.BoundObjectIdentity(fs, path, info)
+			if !ok || dev != entry.IdentityDev || ino != entry.IdentityIno {
+				logging.Debugf("cleanupGeneratedFiles: pending identity delete %s failed strong identity check — retained", path)
+				return false
+			}
+		}
+		if info.Size() != entry.IdentitySize || info.ModTime().Unix() != entry.IdentityModUnix {
+			logging.Debugf("cleanupGeneratedFiles: pending identity delete %s no longer matches the pinned identity tuple — retained", path)
+			return false
+		}
+		return unlinkAndCheck(fsutil.UnlinkVerified(fs, path, info), "identity")
+	case entry.SHA256 == "" && entry.CopyPartialSHA256 != "":
+		logging.Debugf("cleanupGeneratedFiles: pending interim copy delete %s carries no sealed full digest — retained", path)
+		return false
+	default:
+		if !info.Mode().IsRegular() {
+			logging.Debugf("cleanupGeneratedFiles: pending delete %s is not the pinned regular file (mode %v) — retained", path, info.Mode())
+			return false
+		}
+		file, openErr := fs.Open(path)
+		if os.IsNotExist(openErr) {
+			return true
+		}
+		if openErr != nil {
+			logging.Debugf("cleanupGeneratedFiles: pending delete probe failed for %s: %v", path, openErr)
+			return false
+		}
+		pinned, pinnedErr := file.Stat()
+		h := sha256.New()
+		_, copyErr := io.Copy(h, file)
+		closeErr := file.Close()
+		if pinnedErr != nil || copyErr != nil || closeErr != nil {
+			logging.Debugf("cleanupGeneratedFiles: pending delete digest failed for %s: %v/%v/%v", path, pinnedErr, copyErr, closeErr)
+			return false
+		}
+		if hex.EncodeToString(h.Sum(nil)) != strings.ToLower(entry.SHA256) {
+			logging.Debugf("cleanupGeneratedFiles: pending delete %s no longer carries the pinned bytes — retained", path)
+			return false
+		}
+		return unlinkAndCheck(fsutil.UnlinkVerified(fs, path, pinned), "digest")
+	}
+}
+
 func isDescendant(path string, parentDir string) bool {
 	normPath := filepath.ToSlash(filepath.Clean(path))
 	normParent := filepath.ToSlash(filepath.Clean(parentDir))
-	if normPath == normParent {
-		return true
-	}
-	if len(normPath) > len(normParent) && normPath[:len(normParent)+1] == normParent+"/" {
-		return true
-	}
-	return false
+	return normPath == normParent || strings.HasPrefix(normPath, normParent+"/")
 }
 
 func cleanupEmptyDirDownwardFS(fs afero.Fs, dirPath string, stopAt string) {
@@ -972,14 +881,7 @@ func (r *Reverter) revertOperations(ctx context.Context, ops []models.BatchFileO
 				progressed = true
 			}
 			if sysErr != nil {
-				outcomes = append(outcomes, RevertFileResult{
-					OperationID:  op.ID,
-					MovieID:      op.MovieID,
-					OriginalPath: op.OriginalPath,
-					NewPath:      op.NewPath,
-					Outcome:      models.RevertOutcomeFailed,
-					Error:        sysErr.Error(),
-				})
+				outcomes = append(outcomes, *newRevertFileResult(op, models.RevertOutcomeFailed, "", sysErr.Error()))
 				continue
 			}
 			if res.orderRetryable {
@@ -999,7 +901,7 @@ func (r *Reverter) revertOperations(ctx context.Context, ops []models.BatchFileO
 				op := &retryNext[i]
 				res, sysErr := revertFn(ctx, op)
 				if sysErr != nil {
-					outcomes = append(outcomes, RevertFileResult{OperationID: op.ID, MovieID: op.MovieID, OriginalPath: op.OriginalPath, NewPath: op.NewPath, Outcome: models.RevertOutcomeFailed, Error: sysErr.Error()})
+					outcomes = append(outcomes, *newRevertFileResult(op, models.RevertOutcomeFailed, "", sysErr.Error()))
 					continue
 				}
 				res.orderRetryable = false
@@ -1044,31 +946,42 @@ func collectDestRoots(ops []models.BatchFileOperation) map[string]bool {
 	return destRoots
 }
 
-// RevertBatch reverts all operations in a batch using best-effort processing and sweeps empty destination directories when all operations succeed.
-func (r *Reverter) RevertBatch(ctx context.Context, batchJobID string) (*RevertBatchResult, error) {
-	ops, err := r.batchFileOpRepo.FindByBatchJobID(ctx, batchJobID)
-	if err != nil {
-		return nil, fmt.Errorf("failed to fetch batch operations: %w", err)
-	}
-
-	if len(ops) == 0 {
-		return nil, ErrNoOperationsFound
-	}
-
-	var processable []models.BatchFileOperation
-	revertedCount := 0
-	noopCount := 0
+func partitionRevertableOps(ops []models.BatchFileOperation, movieID string) (processable []models.BatchFileOperation, matched, reverted, noop int) {
 	for i := range ops {
+		if movieID != "" && ops[i].MovieID != movieID {
+			continue
+		}
+		matched++
 		switch ops[i].RevertStatus {
 		case models.RevertStatusReverted:
-			revertedCount++
+			reverted++
 		case models.RevertStatusNoOp:
-			noopCount++
+			noop++
 		case models.RevertStatusApplied, models.RevertStatusFailed:
 			processable = append(processable, ops[i])
 		}
 	}
+	return processable, matched, reverted, noop
+}
 
+func (r *Reverter) fetchBatchOps(ctx context.Context, batchJobID string) ([]models.BatchFileOperation, error) {
+	ops, err := r.batchFileOpRepo.FindByBatchJobID(ctx, batchJobID)
+	if err != nil {
+		return nil, fmt.Errorf("failed to fetch batch operations: %w", err)
+	}
+	if len(ops) == 0 {
+		return nil, ErrNoOperationsFound
+	}
+	return ops, nil
+}
+
+// RevertBatch reverts all operations in a batch using best-effort processing and sweeps empty destination directories when all operations succeed.
+func (r *Reverter) RevertBatch(ctx context.Context, batchJobID string) (*RevertBatchResult, error) {
+	ops, err := r.fetchBatchOps(ctx, batchJobID)
+	if err != nil {
+		return nil, err
+	}
+	processable, _, revertedCount, noopCount := partitionRevertableOps(ops, "")
 	if len(processable) == 0 {
 		if revertedCount > 0 {
 			return nil, ErrBatchAlreadyReverted
@@ -1078,38 +991,16 @@ func (r *Reverter) RevertBatch(ctx context.Context, batchJobID string) (*RevertB
 		}
 		return nil, ErrNoOperationsFound
 	}
-
 	return r.revertSelectedOperations(ctx, processable), nil
 }
 
 // RevertScrape reverts only the operations for movieID within a batch.
 func (r *Reverter) RevertScrape(ctx context.Context, batchJobID string, movieID string) (*RevertBatchResult, error) {
-	ops, err := r.batchFileOpRepo.FindByBatchJobID(ctx, batchJobID)
+	ops, err := r.fetchBatchOps(ctx, batchJobID)
 	if err != nil {
-		return nil, fmt.Errorf("failed to fetch batch operations: %w", err)
+		return nil, err
 	}
-
-	if len(ops) == 0 {
-		return nil, ErrNoOperationsFound
-	}
-
-	var matching []models.BatchFileOperation
-	var matchedCount, noopMatching, revertedMatching int
-	for i := range ops {
-		if ops[i].MovieID != movieID {
-			continue
-		}
-		matchedCount++
-		switch ops[i].RevertStatus {
-		case models.RevertStatusNoOp:
-			noopMatching++
-		case models.RevertStatusReverted:
-			revertedMatching++
-		case models.RevertStatusApplied, models.RevertStatusFailed:
-			matching = append(matching, ops[i])
-		}
-	}
-
+	matching, matchedCount, revertedMatching, noopMatching := partitionRevertableOps(ops, movieID)
 	if len(matching) == 0 {
 		if noopMatching > 0 {
 			return &RevertBatchResult{}, nil
@@ -1119,7 +1010,6 @@ func (r *Reverter) RevertScrape(ctx context.Context, batchJobID string, movieID 
 		}
 		return nil, &movieOperationsNotFoundError{movieID: movieID, batchJobID: batchJobID}
 	}
-
 	return r.revertSelectedOperations(ctx, matching), nil
 }
 
@@ -1173,11 +1063,7 @@ func (r *Reverter) admitUndo(ctx context.Context, op *models.BatchFileOperation)
 }
 
 func admitOperationUndo(ctx context.Context, repo database.BatchFileOperationRepositoryInterface, op *models.BatchFileOperation) error {
-	err := repo.UpdateJournalInTx(ctx, op.ID, func(current *models.BatchFileOperation) (models.GeneratedFilesJSON, bool, error) {
-		ledger, err := models.ParseGeneratedFiles(current.GeneratedFiles)
-		if err != nil {
-			return models.GeneratedFilesJSON{}, false, err
-		}
+	err := updateParsedJournal(ctx, repo, op.ID, func(current *models.BatchFileOperation, ledger models.GeneratedFilesJSON) (models.GeneratedFilesJSON, bool, error) {
 		if ledger.SuccessfulUndoDisabled() {
 			return models.GeneratedFilesJSON{}, false, fmt.Errorf("undo was disabled when this operation started; successful output cannot be reverted")
 		}

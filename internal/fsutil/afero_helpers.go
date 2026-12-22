@@ -1,7 +1,6 @@
 package fsutil
 
 import (
-	"fmt"
 	"os"
 	"path/filepath"
 	"sort"
@@ -25,13 +24,8 @@ func AferoRemoveAll(fs afero.Fs, path string, admittedDirectory ...[2]uint64) er
 		if err := removeDirectoryContentsBound(fs, path, identity[0], identity[1]); err != nil {
 			return err
 		}
-		current, err := asideLstat(fs, path)
-		if err != nil {
+		if err := verifyBoundDirPath(fs, path, identity[0], identity[1], "directory namespace %s changed after bound removal: %w"); err != nil {
 			return err
-		}
-		dev, ino, ok := BoundObjectIdentity(fs, path, current)
-		if !ok || dev != identity[0] || ino != identity[1] || !current.IsDir() || current.Mode()&os.ModeSymlink != 0 {
-			return fmt.Errorf("directory namespace %s changed after bound removal: %w", path, ErrTakeAsideForeign)
 		}
 		return fs.Remove(path)
 	}

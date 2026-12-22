@@ -50,15 +50,7 @@ func rejectedRevert(op *models.BatchFileOperation, err error) *RevertFileResult 
 	if errors.As(err, &chainErr) {
 		reason = models.RevertReasonDestinationConflict
 	}
-	return &RevertFileResult{
-		OperationID:  op.ID,
-		MovieID:      op.MovieID,
-		OriginalPath: op.OriginalPath,
-		NewPath:      op.NewPath,
-		Outcome:      models.RevertOutcomeFailed,
-		Reason:       reason,
-		Error:        err.Error(),
-	}
+	return newRevertFileResult(op, models.RevertOutcomeFailed, reason, err.Error())
 }
 
 func (r *RevertFileResult) withRetryable(cause error) *RevertFileResult {
@@ -101,6 +93,16 @@ func (r *Reverter) restoreReplacementJournal(ctx context.Context, op *models.Bat
 	return r.restoreReplacementJournalWhere(ctx, op, nil)
 }
 
+func minEntryDestSeq(entries []models.ReplacementEntry) int64 {
+	minOwn := entries[0].DestSeq
+	for _, e := range entries[1:] {
+		if e.DestSeq < minOwn {
+			minOwn = e.DestSeq
+		}
+	}
+	return minOwn
+}
+
 func (r *Reverter) restoreReplacementJournalWhere(ctx context.Context, op *models.BatchFileOperation, include func(string) bool) (map[string]bool, error) {
 	restored := map[string]bool{}
 	gf, err := models.ParseGeneratedFiles(op.GeneratedFiles)
@@ -123,15 +125,7 @@ func (r *Reverter) restoreReplacementJournalWhere(ctx context.Context, op *model
 	}
 
 	for _, key := range destOrder {
-		dest := destSpelling[key]
-		entries := byDest[key]
-		minOwn := entries[0].DestSeq
-		for _, e := range entries {
-			if e.DestSeq < minOwn {
-				minOwn = e.DestSeq
-			}
-		}
-		if rjErr := r.checkDestBlocking(ctx, op, dest, minOwn); rjErr != nil {
+		if rjErr := r.checkDestBlocking(ctx, op, destSpelling[key], minEntryDestSeq(byDest[key])); rjErr != nil {
 			return restored, rjErr
 		}
 	}
@@ -163,13 +157,7 @@ func (r *Reverter) restoreReplacementJournalWhere(ctx context.Context, op *model
 			}
 			defer busyRelease()
 
-			minOwn := entries[0].DestSeq
-			for _, e := range entries {
-				if e.DestSeq < minOwn {
-					minOwn = e.DestSeq
-				}
-			}
-			if rjErr := r.checkDestBlocking(ctx, op, dest, minOwn); rjErr != nil {
+			if rjErr := r.checkDestBlocking(ctx, op, dest, minEntryDestSeq(entries)); rjErr != nil {
 				return rjErr
 			}
 			for _, e := range entries {
@@ -277,16 +265,14 @@ func (r *Reverter) restoreReplacementJournalWhere(ctx context.Context, op *model
 					if rearmErr := rearmReplacementBackup(r.fs, dest, e.Backup, backupInfo); rearmErr != nil {
 						absoluteBackup, _ := filepath.Abs(e.Backup)
 						pendingKind := rearmPendingKind(rearmErr)
+						verb, tail := "failed", "entry stays armed"
+						if rearmOccupiedClass(rearmErr) {
+							verb, tail = "refused", "backup occupant untouched"
+						}
 						if markErr := markReplacementEntryRestorePendingKind(ctx, r.batchFileOpRepo, op.ID, sweepSlash(e.Backup), pendingKind); markErr != nil {
-							if rearmOccupiedClass(rearmErr) {
-								logging.Warnf("replacement restore %s: consumption failed (%v), re-arm refused (%v), and restore-pending persistence failed (%v) — restored destination retained, backup occupant untouched", absoluteBackup, cErr, rearmErr, markErr)
-							} else {
-								logging.Warnf("replacement restore %s: consumption failed (%v), re-arm failed (%v), and restore-pending persistence failed (%v) — restored destination retained, entry stays armed (intended pending kind %s)", absoluteBackup, cErr, rearmErr, markErr, pendingKind)
-							}
-						} else if rearmOccupiedClass(rearmErr) {
-							logging.Warnf("replacement restore %s: consumption failed (%v) and re-arm refused (%v) — restored destination retained, entry marked restore-pending", absoluteBackup, cErr, rearmErr)
+							logging.Warnf("replacement restore %s: consumption failed (%v), re-arm %s (%v), and restore-pending persistence failed (%v) — %s, restored destination retained (intended pending kind %s)", absoluteBackup, cErr, verb, rearmErr, markErr, tail, pendingKind)
 						} else {
-							logging.Warnf("replacement restore %s: consumption failed (%v) and re-arm failed (%v) — restored destination retained, entry marked restore-pending (%s)", absoluteBackup, cErr, rearmErr, pendingKind)
+							logging.Warnf("replacement restore %s: consumption failed (%v) and re-arm %s (%v) — %s, restored destination retained, entry marked restore-pending (%s)", absoluteBackup, cErr, verb, rearmErr, tail, pendingKind)
 						}
 					}
 					return cErr
@@ -404,8 +390,7 @@ func (r *Reverter) consumeReplacementEntry(ctx context.Context, op *models.Batch
 			fnErr = fmt.Errorf("failed to re-parse journal for consumption on op %d: %w", op.ID, err)
 			return models.GeneratedFilesJSON{}, false, fnErr
 		}
-		kept := gf.Replacements[:0]
-		removed := false
+		kept, removed := gf.Replacements[:0], false
 		for _, e := range gf.Replacements {
 			if !removed && e.Destination == entry.Destination && e.Backup == entry.Backup && e.DestSeq == entry.DestSeq {
 				removed = true
@@ -605,63 +590,38 @@ func copyRestoreBytesIdentityFacts(fs afero.Fs, backup, dest string, entry *mode
 }
 
 func copyRestoreBytesPublish(fs afero.Fs, backup, dest string, publish func(afero.Fs, string, string) error, noReplace bool, entry *models.ReplacementEntry) (restoredDestIdentity, error) {
-	dest = restoreOSPath(dest)
-	src, _, openedInfo, err := fsutil.OpenVerifiedRegularFile(fsutil.OpenVerifiedRegularFileSpec{
-		FS:            fs,
-		Path:          backup,
-		OpenFn:        restoreOpenReplacementSource,
-		KindLabel:     "backup",
-		OpenErrPrefix: "read backup",
-		StatErrPrefix: "stat opened backup",
-		Refuse:        refuseRestoreSource,
-	})
-	if err != nil {
-		return restoredDestIdentity{}, err
+	spec := fsutil.VerifiedBackupCopySpec{
+		Open: fsutil.OpenVerifiedRegularFileSpec{
+			FS: fs, Path: backup, OpenFn: restoreOpenReplacementSource,
+			KindLabel: "backup", OpenErrPrefix: "read backup", StatErrPrefix: "stat opened backup", Refuse: refuseRestoreSource,
+		},
+		Stream: fsutil.StreamVerifiedStagedSpec{
+			Dest: restoreOSPath(dest), Suffix: ".rstr", NextOrdinal: func() uint64 { return restoreCopyNonce.Add(1) },
+			BufferSize: 256 * 1024, ComputeSHA256: true, RestoreOwnershipFn: restoreStagingOwnershipFn,
+			Publish: publish, NoReplace: noReplace, PublishBoundInfoFn: publishStagedBoundInfoFn, AcceptCompletedWithInfo: true,
+			Labels: fsutil.StagedStreamErrorLabels{
+				StageOpen: "stage restore open", Copy: "stage restore copy", Identity: "stage restore identity",
+				Times: "stage restore times", Close: "stage restore close", Swap: "swap staged restore", LogPrefix: "replacement restore: ",
+			},
+		},
 	}
-	defer func() { _ = src.Close() }()
-
 	if entry != nil && entry.BackupFactsStamped() {
-		if openedInfo.Size() != entry.BackupSize || openedInfo.ModTime().Unix() != entry.BackupModUnix {
-			return restoredDestIdentity{}, refuseRestoreSource(backup, fmt.Sprintf("occupant identity mismatch — journaled %d bytes @ %d, found %d bytes @ %d", entry.BackupSize, entry.BackupModUnix, openedInfo.Size(), openedInfo.ModTime().Unix()))
+		spec.CheckInfo = func(openedInfo os.FileInfo) error {
+			if openedInfo.Size() != entry.BackupSize || openedInfo.ModTime().Unix() != entry.BackupModUnix {
+				return refuseRestoreSource(backup, fmt.Sprintf("occupant identity mismatch — journaled %d bytes @ %d, found %d bytes @ %d", entry.BackupSize, entry.BackupModUnix, openedInfo.Size(), openedInfo.ModTime().Unix()))
+			}
+			return nil
 		}
 	}
-
-	var verifySHA func(string) error
 	if entry != nil && entry.BackupSHA256 != "" {
-		verifySHA = func(streamed string) error {
+		spec.Stream.VerifySHA256 = func(streamed string) error {
 			if streamed != entry.BackupSHA256 {
 				return refuseRestoreSource(backup, fmt.Sprintf("backup sha256 mismatch — journaled %s, streamed %s", entry.BackupSHA256, streamed))
 			}
 			return nil
 		}
 	}
-
-	published, publishedSum, err := fsutil.StreamVerifiedStaged(fsutil.StreamVerifiedStagedSpec{
-		FS:                      fs,
-		Src:                     src,
-		Dest:                    dest,
-		Suffix:                  ".rstr",
-		Mode:                    openedInfo.Mode().Perm(),
-		NextOrdinal:             func() uint64 { return restoreCopyNonce.Add(1) },
-		BufferSize:              256 * 1024,
-		ComputeSHA256:           true,
-		VerifySHA256:            verifySHA,
-		ApplyMetadataFrom:       openedInfo,
-		RestoreOwnershipFn:      restoreStagingOwnershipFn,
-		Publish:                 publish,
-		NoReplace:               noReplace,
-		PublishBoundInfoFn:      publishStagedBoundInfoFn,
-		AcceptCompletedWithInfo: true,
-		Labels: fsutil.StagedStreamErrorLabels{
-			StageOpen: "stage restore open",
-			Copy:      "stage restore copy",
-			Identity:  "stage restore identity",
-			Times:     "stage restore times",
-			Close:     "stage restore close",
-			Swap:      "swap staged restore",
-			LogPrefix: "replacement restore: ",
-		},
-	})
+	_, published, publishedSum, err := fsutil.OpenAndStreamVerifiedBackup(spec)
 	if err != nil {
 		return restoredDestIdentity{}, err
 	}

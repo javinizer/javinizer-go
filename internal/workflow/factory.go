@@ -152,16 +152,22 @@ func buildMatcher(matchCfg *matcher.Config) (matcher.MatcherInterface, error) {
 	return m, nil
 }
 
-func newForcedRenameStrategyResolver(fs afero.Fs, orgCfg *organizer.Config, m matcher.MatcherInterface, engine *template.Engine) StrategyResolverFunc {
+func makeStrategyResolver(fs afero.Fs, orgCfg *organizer.Config, m matcher.MatcherInterface, engine *template.Engine, forceRename bool) StrategyResolverFunc {
 	return func(operationMode operationmode.OperationMode) organizer.OperationStrategy {
-		strategyCfg := organizer.Config{OperationMode: operationMode, RenameFile: true}
+		strategyCfg := organizer.Config{OperationMode: operationMode}
 		if orgCfg != nil {
 			strategyCfg = *orgCfg
 			strategyCfg.OperationMode = operationMode
+		}
+		if forceRename {
 			strategyCfg.RenameFile = true
 		}
 		return organizer.ResolveStrategy(fs, &strategyCfg, m, engine)
 	}
+}
+
+func newForcedRenameStrategyResolver(fs afero.Fs, orgCfg *organizer.Config, m matcher.MatcherInterface, engine *template.Engine) StrategyResolverFunc {
+	return makeStrategyResolver(fs, orgCfg, m, engine, true)
 }
 
 func buildOrganizer(fs afero.Fs, orgCfg *organizer.Config, engine *template.Engine, m matcher.MatcherInterface) organizer.OrganizerInterface {
@@ -169,15 +175,7 @@ func buildOrganizer(fs afero.Fs, orgCfg *organizer.Config, engine *template.Engi
 }
 
 func newStrategyResolver(fs afero.Fs, orgCfg *organizer.Config, m matcher.MatcherInterface, engine *template.Engine) StrategyResolverFunc {
-	return func(operationMode operationmode.OperationMode) organizer.OperationStrategy {
-		if orgCfg != nil {
-			strategyCfg := *orgCfg
-			strategyCfg.OperationMode = operationMode
-			return organizer.ResolveStrategy(fs, &strategyCfg, m, engine)
-		}
-		strategyCfg := &organizer.Config{OperationMode: operationMode}
-		return organizer.ResolveStrategy(fs, strategyCfg, m, engine)
-	}
+	return makeStrategyResolver(fs, orgCfg, m, engine, false)
 }
 
 func buildNFO(fs afero.Fs, nfoCfg *nfo.Config, engine *template.Engine) nfo.GeneratorInterface {
@@ -355,34 +353,19 @@ func NewWorkflowFactory(fc workflowFactoryConfig) (*WorkflowFactory, error) {
 }
 
 func buildWorkflowFactory(fc workflowFactoryConfig) *WorkflowFactory {
-	if fc.Logger == nil {
-		fc.Logger = logging.GlobalLogger()
-	}
-
-	var cachedScrape scrapeOrchestrator
+	fc.Logger = resolveLogger(fc.Logger)
+	var cachedScrape scrapeOrchestrator = noOpScrapeOrchestrator{}
+	var cachedCompare compareOrchestrator = noOpCompareOrchestrator{}
 	if fc.Scraper != nil {
 		cachedScrape = newScrapeOrchestrator(fc.Scraper, fc.MovieRepo, fc.PreviewCfg.DisplayTitle, fc.TemplateEngine, fc.ApplyCfg.NFONameCfg, fc.Logger)
-	} else {
-		cachedScrape = noOpScrapeOrchestrator{}
-	}
-
-	var cachedCompare compareOrchestrator
-	if fc.Scraper != nil {
 		cachedCompare = newCompareOrchestrator(fc.Fs, fc.Scraper, fc.Logger)
-	} else {
-		cachedCompare = noOpCompareOrchestrator{}
 	}
-
-	cachedPreview := newPreviewOrchestrator(fc.Fs, fc.Matcher, fc.PreviewCfg, fc.ApplyCfg.NFONameCfg, fc.TemplateEngine, fc.Logger)
-
-	cachedScanMatch := newScanAndMatchOrchestrator(fc.Scanner, fc.ScannerCfg, fc.Fs, fc.Matcher, fc.MaxFilesPerScan, fc.Logger)
-
 	return &WorkflowFactory{
 		fc:              fc,
 		cachedScrape:    cachedScrape,
 		cachedCompare:   cachedCompare,
-		cachedPreview:   cachedPreview,
-		cachedScanMatch: cachedScanMatch,
+		cachedPreview:   newPreviewOrchestrator(fc.Fs, fc.Matcher, fc.PreviewCfg, fc.ApplyCfg.NFONameCfg, fc.TemplateEngine, fc.Logger),
+		cachedScanMatch: newScanAndMatchOrchestrator(fc.Scanner, fc.ScannerCfg, fc.Fs, fc.Matcher, fc.MaxFilesPerScan, fc.Logger),
 	}
 }
 
@@ -391,36 +374,23 @@ func (f *WorkflowFactory) NewWorkflow(jobID string) (WorkflowInterface, error) {
 	if _, ok := f.cachedScrape.(noOpScrapeOrchestrator); ok {
 		return nil, fmt.Errorf("workflow: scraper must not be nil for full workflow")
 	}
-	if f.fc.Organizer == nil {
-		return nil, fmt.Errorf("workflow: organizer must not be nil for full workflow")
+	for _, req := range []struct {
+		name  string
+		isNil bool
+	}{
+		{"organizer", f.fc.Organizer == nil},
+		{"downloader", f.fc.Downloader == nil},
+		{"movieRepo", f.fc.MovieRepo == nil},
+		{"batchFileOpRepo", f.fc.BatchFileOpRepo == nil},
+	} {
+		if req.isNil {
+			return nil, fmt.Errorf("workflow: %s must not be nil for full workflow", req.name)
+		}
 	}
-	if f.fc.Downloader == nil {
-		return nil, fmt.Errorf("workflow: downloader must not be nil for full workflow")
-	}
-	if f.fc.MovieRepo == nil {
-		return nil, fmt.Errorf("workflow: movieRepo must not be nil for full workflow")
-	}
-	if f.fc.BatchFileOpRepo == nil {
-		return nil, fmt.Errorf("workflow: batchFileOpRepo must not be nil for full workflow")
-	}
-
-	revertLogCfg := RevertLogConfig{
-		AllowRevert: f.fc.AllowRevert,
-		NFOCfg:      f.fc.NFOCfg,
-	}
+	revertLogCfg := RevertLogConfig{AllowRevert: f.fc.AllowRevert, NFOCfg: f.fc.NFOCfg}
 	revertLog := NewRevertLogFromConfig(f.fc.BatchFileOpRepo, &revertLogCfg, jobID, f.fc.Fs, f.fc.TemplateEngine, f.fc.Logger)
-
 	apply := newApplyOrchestrator(f.fc.Fs, f.fc.Organizer, f.fc.Downloader, f.fc.NFOGenerator, f.fc.ApplyCfg, f.fc.TemplateEngine, revertLog, f.fc.MovieTagRepo, f.fc.Logger)
-
-	wf := &Workflow{
-		scrape:    f.cachedScrape,
-		apply:     apply,
-		compare:   f.cachedCompare,
-		preview:   f.cachedPreview,
-		scanMatch: f.cachedScanMatch,
-	}
-
-	return wf, nil
+	return &Workflow{scrape: f.cachedScrape, apply: apply, compare: f.cachedCompare, preview: f.cachedPreview, scanMatch: f.cachedScanMatch}, nil
 }
 
 // NewScrapeOnlyWorkflow returns a scrape-only Workflow using the cached sub-graph.
@@ -432,46 +402,25 @@ func (f *WorkflowFactory) NewScrapeOnlyWorkflow() (WorkflowInterface, error) {
 }
 
 func (f *WorkflowFactory) buildScrapeOnlyWorkflow() *Workflow {
-	return &Workflow{
-		scrape:    f.cachedScrape,
-		apply:     noOpApplyOrchestrator{},
-		compare:   f.cachedCompare,
-		preview:   noOpPreviewOrchestrator{},
-		scanMatch: f.cachedScanMatch,
-	}
+	return &Workflow{scrape: f.cachedScrape, apply: noOpApplyOrchestrator{}, compare: f.cachedCompare, preview: noOpPreviewOrchestrator{}, scanMatch: f.cachedScanMatch}
 }
 
 // NewScanOnlyWorkflow returns a scan-only Workflow using the cached scanner and matcher.
 func (f *WorkflowFactory) NewScanOnlyWorkflow() WorkflowInterface {
-
-	return &Workflow{
-		scrape:    noOpScrapeOrchestrator{},
-		apply:     noOpApplyOrchestrator{},
-		compare:   noOpCompareOrchestrator{},
-		preview:   noOpPreviewOrchestrator{},
-		scanMatch: f.cachedScanMatch,
-	}
+	return &Workflow{scrape: noOpScrapeOrchestrator{}, apply: noOpApplyOrchestrator{}, compare: noOpCompareOrchestrator{}, preview: noOpPreviewOrchestrator{}, scanMatch: f.cachedScanMatch}
 }
 
 // PosterGen returns the cached PosterGenerator.
-func (f *WorkflowFactory) PosterGen() poster.PosterGenerator {
-	return f.fc.PosterGen
-}
+func (f *WorkflowFactory) PosterGen() poster.PosterGenerator { return f.fc.PosterGen }
 
 // Matcher returns the cached MatcherInterface.
-func (f *WorkflowFactory) Matcher() matcher.MatcherInterface {
-	return f.fc.Matcher
-}
+func (f *WorkflowFactory) Matcher() matcher.MatcherInterface { return f.fc.Matcher }
 
 // Scanner returns the cached ScannerInterface.
-func (f *WorkflowFactory) Scanner() scanner.ScannerInterface {
-	return f.fc.Scanner
-}
+func (f *WorkflowFactory) Scanner() scanner.ScannerInterface { return f.fc.Scanner }
 
 // MaxFilesPerScan returns the per-scan file limit this factory was built with.
-func (f *WorkflowFactory) MaxFilesPerScan() int {
-	return f.fc.MaxFilesPerScan
-}
+func (f *WorkflowFactory) MaxFilesPerScan() int { return f.fc.MaxFilesPerScan }
 
 // ReloadReplacementCaches refreshes the aggregator's genre, word, and alias caches atomically without rebuilding the factory.
 func (f *WorkflowFactory) ReloadReplacementCaches(ctx context.Context) {

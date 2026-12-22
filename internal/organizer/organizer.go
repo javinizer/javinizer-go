@@ -22,76 +22,97 @@ var videoExtensions = map[string]bool{
 	".mpg": true, ".mpeg": true, ".m2ts": true, ".ts": true,
 }
 
+func fallbackFileName(match models.FileMatchInfo, preferMovieID bool) string {
+	candidates := []string{
+		strings.TrimSuffix(match.Name, match.Extension),
+		"",
+		match.MovieID,
+	}
+	if match.Path != "" {
+		candidates[1] = strings.TrimSuffix(filepath.Base(match.Path), match.Extension)
+	}
+	if preferMovieID {
+		candidates = []string{match.MovieID, candidates[0], candidates[1]}
+	}
+	for _, c := range candidates {
+		if c != "" {
+			if s := template.SanitizeFilename(c); s != "" {
+				return s
+			}
+		}
+	}
+	return "file"
+}
+
 func resolveFileName(cfg *Config, engine template.EngineInterface, ctx *template.Context, match models.FileMatchInfo) (string, error) {
 	fileName, err := engine.Execute(cfg.FileFormat, ctx)
 	if err != nil {
 		return "", fmt.Errorf("failed to generate file name: %w", err)
 	}
-
 	fileName = template.SanitizeFilename(fileName)
-
 	if fileName == "" {
-		if match.MovieID != "" {
-			fileName = template.SanitizeFilename(match.MovieID)
-		}
-		if fileName == "" {
-			fileName = template.SanitizeFilename(strings.TrimSuffix(match.Name, match.Extension))
-		}
-		if fileName == "" && match.Path != "" {
-			fileName = template.SanitizeFilename(strings.TrimSuffix(filepath.Base(match.Path), match.Extension))
-		}
-		if fileName == "" {
-			fileName = "file"
-		}
+		fileName = fallbackFileName(match, true)
 		logging.Warnf("[%s] Template produced empty filename after sanitization, falling back to %q", match.MovieID, fileName)
 	}
-
-	fileName = fileName + match.Extension
-	return fileName, nil
+	return fileName + match.Extension, nil
 }
 
 func resolveBaseFileName(cfg *Config, engine template.EngineInterface, movie *models.Movie, match models.FileMatchInfo) string {
 	if cfg.RenameFile {
 		baseCtx := cfg.templateRenderOptions().NewContext(movie)
 		applyTitleTruncation(engine, baseCtx, cfg.MaxTitleLength)
+		if rendered, err := engine.Execute(cfg.FileFormat, baseCtx); err == nil {
+			if sanitized := template.SanitizeFilename(rendered); sanitized != "" {
+				return sanitized
+			}
+		}
+		return fallbackFileName(match, true)
+	}
+	return fallbackFileName(match, false)
+}
 
-		rendered, err := engine.Execute(cfg.FileFormat, baseCtx)
-		if err == nil {
-			sanitized := template.SanitizeFilename(rendered)
-			if sanitized != "" {
-				return sanitized
-			}
-		}
-		if match.MovieID != "" {
-			if sanitized := template.SanitizeFilename(match.MovieID); sanitized != "" {
-				return sanitized
-			}
-		}
-		if name := template.SanitizeFilename(strings.TrimSuffix(match.Name, match.Extension)); name != "" {
-			return name
-		}
-		if match.Path != "" {
-			if name := template.SanitizeFilename(strings.TrimSuffix(filepath.Base(match.Path), match.Extension)); name != "" {
-				return name
-			}
-		}
-		return "file"
+func validateMaxPathLength(engine template.EngineInterface, targetPath string, maxLen int) error {
+	if maxLen <= 0 {
+		return nil
 	}
-	base := template.SanitizeFilename(strings.TrimSuffix(match.Name, match.Extension))
-	if base != "" {
-		return base
+	if err := engine.ValidatePathLength(targetPath, maxLen); err != nil {
+		return fmt.Errorf("path validation failed: %w", err)
 	}
-	if match.Path != "" {
-		if pathBase := template.SanitizeFilename(strings.TrimSuffix(filepath.Base(match.Path), match.Extension)); pathBase != "" {
-			return pathBase
+	return nil
+}
+
+func newOrganizeResult(plan *OrganizePlan, shouldGenerateMetadata bool) *OrganizeResult {
+	return &OrganizeResult{
+		OriginalPath:           plan.SourcePath,
+		NewPath:                plan.TargetPath,
+		FolderPath:             plan.TargetDir,
+		FileName:               plan.TargetFile,
+		ShouldGenerateMetadata: shouldGenerateMetadata,
+	}
+}
+
+func finishMoveResult(result *OrganizeResult, targetPath string, overwrote bool, err error, errPrefix string) (*OrganizeResult, error) {
+	if overwrote {
+		result.Warnings = append(result.Warnings, authorizedOverwriteWarning(targetPath))
+	}
+	if err != nil {
+		if errPrefix != "" {
+			err = fmt.Errorf("%s: %w", errPrefix, err)
+		}
+		result.Error = err
+		return result, result.Error
+	}
+	result.Moved = true
+	return result, nil
+}
+
+func lstatOrStat(fs afero.Fs, path string) (os.FileInfo, error) {
+	if lst, ok := fs.(afero.Lstater); ok {
+		if info, did, e := lst.LstatIfPossible(path); e == nil && did {
+			return info, nil
 		}
 	}
-	if match.MovieID != "" {
-		if sanitized := template.SanitizeFilename(match.MovieID); sanitized != "" {
-			return sanitized
-		}
-	}
-	return "file"
+	return fs.Stat(path)
 }
 
 func applyTitleTruncation(engine template.EngineInterface, ctx *template.Context, maxLen int) {
@@ -112,17 +133,7 @@ func checkTargetConflict(fs afero.Fs, sourcePath, targetPath string, forceUpdate
 	if !willMove {
 		return conflicts
 	}
-	var target os.FileInfo
-	var targetErr error
-	if lst, ok := fs.(afero.Lstater); ok {
-		if info, did, e := lst.LstatIfPossible(targetPath); e == nil && did {
-			target, targetErr = info, nil
-		} else {
-			target, targetErr = fs.Stat(targetPath)
-		}
-	} else {
-		target, targetErr = fs.Stat(targetPath)
-	}
+	target, targetErr := lstatOrStat(fs, targetPath)
 	if targetErr != nil {
 		if symlinkObjectExists(fs, targetPath) {
 			conflicts = append(conflicts, PlanConflict{Path: targetPath, Kind: ConflictSymlink})
@@ -351,14 +362,11 @@ func (p *OrganizePlan) BindSubtitleAdmissionSet(sources []string) {
 }
 
 // BindCopyDigestCapture tees the sha256 of streamed bytes onto the result for verified copy legs.
-func (p *OrganizePlan) BindCopyDigestCapture() {
-	p.copyDigestCapture = true
-}
+func (p *OrganizePlan) BindCopyDigestCapture() { p.copyDigestCapture = true }
 
 // BindCopySourcePerm pins the permission bits for verified streaming legs.
 func (p *OrganizePlan) BindCopySourcePerm(perm os.FileMode) {
-	p.copySourcePerm = perm
-	p.copySourcePermSet = true
+	p.copySourcePerm, p.copySourcePermSet = perm, true
 }
 
 func (p *OrganizePlan) copyStagingMode() os.FileMode {
@@ -372,33 +380,35 @@ func (o *Organizer) resolveStrategy() OperationStrategy {
 	return ResolveStrategy(o.fs, o.config, o.matcher, o.templateEngine)
 }
 
-// ResolveStrategy returns the operation strategy selected by the configured operation mode.
-func ResolveStrategy(fs afero.Fs, cfg *Config, m matcher.MatcherInterface, engine template.EngineInterface) OperationStrategy {
-	switch cfg.OperationMode {
-	case operationmode.OperationModeOrganize:
-		return newOrganizeStrategy(fs, cfg, engine, OSLinker{})
-	case operationmode.OperationModeInPlace:
+func strategyForType(fs afero.Fs, cfg *Config, m matcher.MatcherInterface, engine template.EngineInterface, lnk linker, st strategyType) OperationStrategy {
+	switch st {
+	case strategyInPlace:
 		return newInPlaceStrategy(fs, cfg, m, engine)
-	case operationmode.OperationModeInPlaceNoRenameFolder:
+	case strategyInPlaceNoRenameFolder:
 		return newInPlaceNoRenameFolderStrategy(fs, cfg, m, engine)
-	case operationmode.OperationModeMetadataArtwork, operationmode.OperationModePreview:
+	case strategyMetadataArtwork:
 		return newMetadataArtworkStrategy(fs, cfg)
 	default:
-		return newOrganizeStrategy(fs, cfg, engine, OSLinker{})
+		return newOrganizeStrategy(fs, cfg, engine, lnk)
 	}
 }
 
-func (o *Organizer) strategyFromType(st strategyType) OperationStrategy {
-	switch st {
-	case strategyInPlace:
-		return newInPlaceStrategy(o.fs, o.config, o.matcher, o.templateEngine)
-	case strategyInPlaceNoRenameFolder:
-		return newInPlaceNoRenameFolderStrategy(o.fs, o.config, o.matcher, o.templateEngine)
-	case strategyMetadataArtwork:
-		return newMetadataArtworkStrategy(o.fs, o.config)
-	default:
-		return newOrganizeStrategy(o.fs, o.config, o.templateEngine, o.linker)
+// ResolveStrategy returns the operation strategy selected by the configured operation mode.
+func ResolveStrategy(fs afero.Fs, cfg *Config, m matcher.MatcherInterface, engine template.EngineInterface) OperationStrategy {
+	st := strategyOrganize
+	switch cfg.OperationMode {
+	case operationmode.OperationModeInPlace:
+		st = strategyInPlace
+	case operationmode.OperationModeInPlaceNoRenameFolder:
+		st = strategyInPlaceNoRenameFolder
+	case operationmode.OperationModeMetadataArtwork, operationmode.OperationModePreview:
+		st = strategyMetadataArtwork
 	}
+	return strategyForType(fs, cfg, m, engine, OSLinker{}, st)
+}
+
+func (o *Organizer) strategyFromType(st strategyType) OperationStrategy {
+	return strategyForType(o.fs, o.config, o.matcher, o.templateEngine, o.linker, st)
 }
 
 func (o *Organizer) executionStrategy(plan *OrganizePlan) OperationStrategy {
@@ -439,14 +449,7 @@ func (o *Organizer) ExecuteOrganizePlan(plan *OrganizePlan, moveFiles bool, link
 }
 
 func (o *Organizer) execute(plan *OrganizePlan) (*OrganizeResult, error) {
-	result := &OrganizeResult{
-		OriginalPath:           plan.SourcePath,
-		NewPath:                plan.TargetPath,
-		FolderPath:             plan.TargetDir,
-		FileName:               plan.TargetFile,
-		Moved:                  false,
-		ShouldGenerateMetadata: false,
-	}
+	result := newOrganizeResult(plan, false)
 
 	if len(plan.Conflicts) > 0 {
 		result.Error = fmt.Errorf("conflicts detected: %s", joinPlanConflictPaths(plan.Conflicts))
@@ -523,6 +526,37 @@ func (o *Organizer) subtitleFileInfo(plan *OrganizePlan) models.FileMatchInfo {
 	return fileInfoForSubtitles
 }
 
+func newBaseOrganizePlan(
+	cfg *Config,
+	engine template.EngineInterface,
+	match models.FileMatchInfo,
+	movie *models.Movie,
+	targetDir, targetFile, targetPath string,
+	willMove bool,
+	conflicts []PlanConflict,
+	skipReason string,
+	st strategyType,
+	exec OperationStrategy,
+	forceUpdate bool,
+) *OrganizePlan {
+	return &OrganizePlan{
+		Match:               match,
+		Movie:               movie,
+		SourcePath:          match.Path,
+		TargetDir:           targetDir,
+		TargetFile:          targetFile,
+		TargetPath:          targetPath,
+		WillMove:            willMove,
+		Conflicts:           conflicts,
+		SkipInPlaceReason:   skipReason,
+		BaseFileName:        resolveBaseFileName(cfg, engine, movie, match),
+		strategy:            st,
+		executeStrategy:     exec,
+		moveFiles:           true,
+		overwriteAuthorized: forceUpdate,
+	}
+}
+
 // PlanSubtitleMoves enumerates subtitle moves without modifying the filesystem.
 func (o *Organizer) PlanSubtitleMoves(plan *OrganizePlan) []models.SubtitleMove {
 	if plan == nil {
@@ -530,37 +564,22 @@ func (o *Organizer) PlanSubtitleMoves(plan *OrganizePlan) []models.SubtitleMove 
 	}
 	result := &OrganizeResult{}
 	o.handleSubtitles(plan, result, subtitleInstall{})
-	regular := make([]SubtitleResult, 0, len(result.Subtitles))
-	for _, sr := range result.Subtitles {
-		if !probeSubtitleSourceRegular(o.fs, sr.OriginalPath) {
-			continue
-		}
-		regular = append(regular, sr)
-	}
-	result.Subtitles = regular
-	if plan.subtitleAdmissionSet != nil {
-		admitted := make([]SubtitleResult, 0, len(result.Subtitles))
-		for _, sr := range result.Subtitles {
-			if !plan.subtitleAdmissionSet[filepath.Clean(sr.OriginalPath)] {
-				continue
-			}
-			admitted = append(admitted, sr)
-		}
-		result.Subtitles = admitted
-	}
-	if plan.subtitleProbeAdmitted == nil {
+	admittedInit := plan.subtitleProbeAdmitted == nil
+	if admittedInit {
 		plan.subtitleProbeAdmitted = make(map[string]bool, len(result.Subtitles))
-		for _, sr := range result.Subtitles {
-			plan.subtitleProbeAdmitted[filepath.Clean(sr.OriginalPath)] = true
-		}
 	}
 	moves := make([]models.SubtitleMove, 0, len(result.Subtitles))
 	for _, sr := range result.Subtitles {
-		if !plan.subtitleProbeAdmitted[filepath.Clean(sr.OriginalPath)] {
+		srcKey := filepath.Clean(sr.OriginalPath)
+		if !probeSubtitleSourceRegular(o.fs, sr.OriginalPath) || (plan.subtitleAdmissionSet != nil && !plan.subtitleAdmissionSet[srcKey]) {
 			continue
 		}
-		exists, statErr := pathExistsBestEffort(o.fs, sr.NewPath)
-		if statErr == nil && exists {
+		if admittedInit {
+			plan.subtitleProbeAdmitted[srcKey] = true
+		} else if !plan.subtitleProbeAdmitted[srcKey] {
+			continue
+		}
+		if exists, statErr := pathExistsBestEffort(o.fs, sr.NewPath); statErr == nil && exists {
 			if plan.subtitleProbeOccupied == nil {
 				plan.subtitleProbeOccupied = make(map[string]bool)
 			}
@@ -573,17 +592,7 @@ func (o *Organizer) PlanSubtitleMoves(plan *OrganizePlan) []models.SubtitleMove 
 }
 
 func probeSubtitleSourceRegular(fs afero.Fs, path string) bool {
-	var info os.FileInfo
-	var err error
-	if lst, ok := fs.(afero.Lstater); ok {
-		if linfo, didLstat, lerr := lst.LstatIfPossible(path); lerr == nil && didLstat {
-			info = linfo
-		} else {
-			info, err = fs.Stat(path)
-		}
-	} else {
-		info, err = fs.Stat(path)
-	}
+	info, err := lstatOrStat(fs, path)
 	if err != nil {
 		return true
 	}
@@ -704,13 +713,17 @@ func (o *Organizer) handleSubtitles(plan *OrganizePlan, result *OrganizeResult, 
 	result.Subtitles = subtitleResults
 }
 
+func (o *Organizer) cloneWithConfig(mutate func(*Config)) *Organizer {
+	clone := *o
+	cfg := *o.config
+	mutate(&cfg)
+	clone.config = &cfg
+	return &clone
+}
+
 func (o *Organizer) withForceRename(forceRename bool) *Organizer {
 	if forceRename && o.config != nil && !o.config.RenameFile {
-		clone := *o
-		cfg := *o.config
-		cfg.RenameFile = true
-		clone.config = &cfg
-		return &clone
+		return o.cloneWithConfig(func(cfg *Config) { cfg.RenameFile = true })
 	}
 	return o
 }
@@ -719,11 +732,9 @@ func (o *Organizer) withStagingPathBudget(cmd OrganizeCmd) *Organizer {
 	if cmd.StagingFinalDir == "" || cmd.OperationMode != operationmode.OperationModeInPlaceNoRenameFolder || o.config == nil || o.config.MaxPathLength <= 0 {
 		return o
 	}
-	clone := *o
-	cfg := *o.config
-	cfg.MaxPathLength = max(1, cfg.MaxPathLength+len(filepath.Dir(cmd.Match.Path))-len(filepath.Clean(cmd.StagingFinalDir)))
-	clone.config = &cfg
-	return &clone
+	return o.cloneWithConfig(func(cfg *Config) {
+		cfg.MaxPathLength = max(1, cfg.MaxPathLength+len(filepath.Dir(cmd.Match.Path))-len(filepath.Clean(cmd.StagingFinalDir)))
+	})
 }
 
 // PlanOrganize computes cmd's organization plan without validating, registering duplicate claims, or executing.
@@ -749,30 +760,24 @@ func (o *Organizer) Organize(ctx context.Context, cmd OrganizeCmd) (*OrganizeRes
 		return nil, err
 	}
 
+	keepClaim := false
 	defer func() {
-		if r := recover(); r != nil {
+		if !keepClaim {
 			cmd.DuplicateTracker.release(plan)
-			panic(r)
 		}
 	}()
 
 	dupWarnings, dupSkip := applyDuplicatePreflight(ctx, plan, cmd.DuplicateTracker, cmd.ForceUpdate)
-
 	if err := ctx.Err(); err != nil {
-		cmd.DuplicateTracker.release(plan)
 		return nil, err
 	}
-
 	if !plan.WillMove && plan.TargetPath != "" {
 		if _, err := o.fs.Stat(plan.SourcePath); os.IsNotExist(err) {
-			cmd.DuplicateTracker.release(plan)
 			return nil, fmt.Errorf("organization validation failed: [source file does not exist: %s]", plan.SourcePath)
 		}
 	}
-
 	if !cmd.ForceUpdate {
 		if issues := o.validatePlan(plan); len(issues) > 0 {
-			cmd.DuplicateTracker.release(plan)
 			return nil, fmt.Errorf("organization validation failed: %v", issues)
 		}
 	}
@@ -783,56 +788,35 @@ func (o *Organizer) Organize(ctx context.Context, cmd OrganizeCmd) (*OrganizeRes
 	}
 
 	if len(plan.Conflicts) > 0 {
-		cmd.DuplicateTracker.release(plan)
 		return nil, fmt.Errorf("conflicts detected: %s", joinPlanConflictPaths(plan.Conflicts))
 	}
 
-	if cmd.DryRun {
-		cmd.DuplicateTracker.settle(plan)
-		return &OrganizeResult{
-			OriginalPath:           plan.SourcePath,
-			NewPath:                plan.TargetPath,
-			FolderPath:             plan.TargetDir,
-			FileName:               plan.TargetFile,
-			Moved:                  false,
-			Warnings:               dupWarnings,
-			DuplicateSkipped:       dupSkip,
-			ShouldGenerateMetadata: true,
-		}, nil
-	}
-
-	if dupSkip {
-		return &OrganizeResult{
-			OriginalPath:           plan.SourcePath,
-			NewPath:                plan.TargetPath,
-			FolderPath:             plan.TargetDir,
-			FileName:               plan.TargetFile,
-			Moved:                  false,
-			Warnings:               dupWarnings,
-			DuplicateSkipped:       true,
-			ShouldGenerateMetadata: true,
-		}, nil
+	if cmd.DryRun || dupSkip {
+		keepClaim = true
+		if cmd.DryRun {
+			cmd.DuplicateTracker.settle(plan)
+		}
+		res := newOrganizeResult(plan, true)
+		res.Warnings = dupWarnings
+		res.DuplicateSkipped = dupSkip
+		return res, nil
 	}
 
 	strategy := o.executionStrategy(plan)
 	strategyResult, err := strategy.Execute(plan)
 	if err != nil {
-		if fsutil.PublishCompleted(err) {
-			cmd.DuplicateTracker.settle(plan)
-			return strategyResult, err
-		}
-		if plan.InPlace && strategyResult != nil && strategyResult.InPlaceRenamed {
+		if fsutil.PublishCompleted(err) || (plan.InPlace && strategyResult != nil && strategyResult.InPlaceRenamed) {
+			keepClaim = true
 			cmd.DuplicateTracker.settle(plan)
 			return strategyResult, err
 		}
 		if strategyResult != nil {
 			strategyResult.PrePublication = true
 		}
-		cmd.DuplicateTracker.release(plan)
 		return strategyResult, err
 	}
 	strategyResult.Warnings = append(strategyResult.Warnings, dupWarnings...)
-
+	keepClaim = true
 	cmd.DuplicateTracker.settle(plan)
 
 	if o.config.MoveSubtitles {

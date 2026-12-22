@@ -12,28 +12,12 @@ import (
 
 var (
 	langNameByCode = map[string]string{
-		"eng": "english",
-		"en":  "english",
-		"jpn": "japanese",
-		"ja":  "japanese",
-		"chi": "chinese",
-		"zh":  "chinese",
-		"kor": "korean",
-		"ko":  "korean",
-		"fre": "french",
-		"fr":  "french",
-		"ger": "german",
-		"de":  "german",
-		"spa": "spanish",
-		"es":  "spanish",
-		"ita": "italian",
-		"it":  "italian",
-		"por": "portuguese",
-		"pt":  "portuguese",
-		"rus": "russian",
-		"ru":  "russian",
-		"ara": "arabic",
-		"ar":  "arabic",
+		"eng": "english", "en": "english", "jpn": "japanese", "ja": "japanese",
+		"chi": "chinese", "zh": "chinese", "kor": "korean", "ko": "korean",
+		"fre": "french", "fr": "french", "ger": "german", "de": "german",
+		"spa": "spanish", "es": "spanish", "ita": "italian", "it": "italian",
+		"por": "portuguese", "pt": "portuguese", "rus": "russian", "ru": "russian",
+		"ara": "arabic", "ar": "arabic",
 	}
 
 	langCodeByName = func() map[string]string {
@@ -148,31 +132,15 @@ func (sh *subtitleHandler) isSubtitleFile(filename string) bool {
 
 func (sh *subtitleHandler) extractLanguageCode(subtitleName, videoNameWithoutExt string) string {
 	subtitleNameWithoutExt := strings.TrimSuffix(subtitleName, filepath.Ext(subtitleName))
-
-	if len(subtitleNameWithoutExt) >= len(videoNameWithoutExt) &&
-		strings.EqualFold(subtitleNameWithoutExt[:len(videoNameWithoutExt)], videoNameWithoutExt) {
-		remaining := subtitleNameWithoutExt[len(videoNameWithoutExt):]
-
-		remaining = strings.TrimLeft(remaining, "._-")
-
-		remaining = strings.ToLower(remaining)
-
-		if lang, exists := langNameByCode[remaining]; exists {
-			return lang
-		}
-
-		for _, name := range langNameByCode {
-			if remaining == name {
-				return name
-			}
-		}
-
-		if remaining != "" {
-			return remaining
-		}
+	if len(subtitleNameWithoutExt) < len(videoNameWithoutExt) ||
+		!strings.EqualFold(subtitleNameWithoutExt[:len(videoNameWithoutExt)], videoNameWithoutExt) {
+		return ""
 	}
-
-	return ""
+	remaining := strings.ToLower(strings.TrimLeft(subtitleNameWithoutExt[len(videoNameWithoutExt):], "._-"))
+	if lang, exists := langNameByCode[remaining]; exists {
+		return lang
+	}
+	return remaining
 }
 
 func (sh *subtitleHandler) generateSubtitleFileName(videoNameWithoutExt, language, extension string) string {

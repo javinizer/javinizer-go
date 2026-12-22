@@ -119,20 +119,20 @@ type artifactStageDirIdentity struct {
 	modTime   time.Time
 }
 
+func isRegularStageDir(info os.FileInfo) bool {
+	return info != nil && info.Mode()&os.ModeSymlink == 0 && info.IsDir()
+}
+
 func artifactStageReclaimableIdentity(fs afero.Fs, path string) (artifactStageDirIdentity, bool) {
 	preInfo, preErr := lstatArtifactStageDir(fs, path)
-	if preErr != nil || preInfo == nil || preInfo.Mode()&os.ModeSymlink != 0 || !preInfo.IsDir() {
+	if preErr != nil || !isRegularStageDir(preInfo) {
 		return artifactStageDirIdentity{}, false
 	}
 	captured := captureArtifactStageDirIdentity(fs, path, preInfo)
 	if !captured.known {
 		return artifactStageDirIdentity{}, false
 	}
-	reclaimable := artifactStageManifestReclaimable(fs, path)
-	if !reclaimable {
-		reclaimable = readArtifactStageProof(fs, path)
-	}
-	if !reclaimable {
+	if !artifactStageManifestReclaimable(fs, path) && !readArtifactStageProof(fs, path) {
 		return artifactStageDirIdentity{}, false
 	}
 	if !artifactStageDirMatches(fs, path, captured) {
@@ -142,11 +142,7 @@ func artifactStageReclaimableIdentity(fs afero.Fs, path string) (artifactStageDi
 }
 
 func lstatArtifactStageDir(fs afero.Fs, path string) (os.FileInfo, error) {
-	if lst, ok := fs.(afero.Lstater); ok {
-		info, _, err := lst.LstatIfPossible(path)
-		return info, err
-	}
-	return fs.Stat(path)
+	return fsutil.LstatIfPossible(fs, path)
 }
 
 func captureArtifactStageDirIdentity(fs afero.Fs, path string, info os.FileInfo) artifactStageDirIdentity {
@@ -159,7 +155,7 @@ func captureArtifactStageDirIdentity(fs afero.Fs, path string, info os.FileInfo)
 }
 
 func (id artifactStageDirIdentity) matches(fs afero.Fs, path string, info os.FileInfo) bool {
-	if !id.known || info == nil || info.Mode()&os.ModeSymlink != 0 || !info.IsDir() {
+	if !id.known || !isRegularStageDir(info) {
 		return false
 	}
 	if id.hasDevIno {
@@ -176,7 +172,7 @@ func artifactStageDirMatches(fs afero.Fs, path string, id artifactStageDirIdenti
 
 func artifactStageDirStillNamed(fs afero.Fs, path string) bool {
 	info, err := lstatArtifactStageDir(fs, path)
-	return err == nil && info != nil && info.Mode()&os.ModeSymlink == 0 && info.IsDir()
+	return err == nil && isRegularStageDir(info)
 }
 
 func loadVerifiedArtifactStageManifest(fs afero.Fs, manifestPath, stagePath string) (artifactStageManifest, bool) {
@@ -218,10 +214,7 @@ func artifactStageManifestReclaimable(fs afero.Fs, path string) bool {
 			return false
 		}
 		start := artifactSweepStartTime(manifest.PID)
-		if start == nil {
-			return false
-		}
-		return start.UnixNano() != manifest.ProcessStartUnixNano
+		return start != nil && start.UnixNano() != manifest.ProcessStartUnixNano
 	case fsutil.ProcessDead:
 		return true
 	default:
@@ -250,18 +243,7 @@ func writeArtifactStageProof(fs afero.Fs, path string) {
 	if err := json.Unmarshal(body, &manifest); err != nil {
 		return
 	}
-	proof := artifactStageManifest{
-		Version:              manifest.Version,
-		Token:                manifest.Token,
-		PID:                  manifest.PID,
-		Hostname:             manifest.Hostname,
-		ProcessStartUnixNano: manifest.ProcessStartUnixNano,
-		CreatedAt:            manifest.CreatedAt,
-		CompletedUnixNano:    manifest.CompletedUnixNano,
-		Directory:            manifest.Directory,
-		Seal:                 manifest.Seal,
-	}
-	encoded, err := artifactSweepMarshal(proof)
+	encoded, err := artifactSweepMarshal(manifest)
 	if err != nil {
 		return
 	}
@@ -292,10 +274,7 @@ func removeArtifactTreeWithRetry(fs afero.Fs, path string, identity artifactStag
 		} else {
 			err = fs.RemoveAll(path)
 		}
-		if err == nil {
-			return nil
-		}
-		if os.IsNotExist(err) {
+		if err == nil || os.IsNotExist(err) {
 			return nil
 		}
 		if attempt+1 < artifactRemoveAttempts {

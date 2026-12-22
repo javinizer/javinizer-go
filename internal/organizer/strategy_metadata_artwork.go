@@ -28,26 +28,16 @@ func (s *metadataArtworkStrategy) Plan(match models.FileMatchInfo, movie *models
 		fileName = filepath.Base(match.Path)
 	}
 
-	sourceDir := filepath.Dir(match.Path)
-
 	return &OrganizePlan{
 		Match:              match,
 		Movie:              movie,
 		SourcePath:         match.Path,
-		TargetDir:          sourceDir,
+		TargetDir:          filepath.Dir(match.Path),
 		TargetFile:         fileName,
 		TargetPath:         match.Path,
-		WillMove:           false,
-		Conflicts:          nil,
-		InPlace:            false,
-		OldDir:             "",
-		IsDedicated:        false,
 		SkipInPlaceReason:  "metadata-artwork mode",
-		FolderName:         "",
-		SubfolderPath:      "",
 		BaseFileName:       strings.TrimSuffix(fileName, match.Extension),
 		PreserveSourcePath: true,
-		RenameFolder:       false,
 		strategy:           strategyMetadataArtwork,
 		executeStrategy:    s,
 		moveFiles:          true,
@@ -55,12 +45,5 @@ func (s *metadataArtworkStrategy) Plan(match models.FileMatchInfo, movie *models
 }
 
 func (s *metadataArtworkStrategy) Execute(plan *OrganizePlan) (*OrganizeResult, error) {
-	return &OrganizeResult{
-		OriginalPath:           plan.SourcePath,
-		NewPath:                plan.TargetPath,
-		FolderPath:             plan.TargetDir,
-		FileName:               plan.TargetFile,
-		Moved:                  false,
-		ShouldGenerateMetadata: true,
-	}, nil
+	return newOrganizeResult(plan, true), nil
 }

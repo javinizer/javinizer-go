@@ -89,14 +89,37 @@ func copyClaimAcrossDevices(fs afero.Fs, claimName, dst string, proof VerifiedSo
 	return streamVerifiedSource(fs, srcFile, claimName, dst, proof, "verified move", "claim handle", true, mode)
 }
 
-func streamVerifiedSource(fs afero.Fs, srcFile afero.File, src, dst string, proof VerifiedSourceProof, op, noun string, crossDevice bool, mode os.FileMode) (*BoundInstallIdentity, error) {
-	defer func() { _ = srcFile.Close() }()
+func openVerifiedNoReplaceSource(fs afero.Fs, src, dst, op string) (afero.File, bool, error) {
+	done, err := classifyNoreplaceDestination(fs, src, dst)
+	if done || err != nil {
+		return nil, done, err
+	}
+	if err := fs.MkdirAll(filepath.Dir(dst), config.DirPerm); err != nil {
+		return nil, false, fmt.Errorf("%s: create destination directory: %w", op, err)
+	}
+	srcFile, err := openVerifiedSource(fs, src)
+	if err != nil {
+		return nil, false, fmt.Errorf("%s: open source %s: %w", op, src, err)
+	}
+	return srcFile, false, nil
+}
+
+func proveOpenVerifiedSource(srcFile afero.File, src, op, noun string, proof VerifiedSourceProof) (os.FileInfo, error) {
 	srcInfo, statErr := srcFile.Stat()
 	if statErr != nil {
 		return nil, fmt.Errorf("%s: inspect the open %s %s: %w", op, noun, src, statErr)
 	}
 	if perr := proof(src, srcInfo); perr != nil {
 		return nil, fmt.Errorf("%s: the open %s failed its admission proof (%w): %w", op, noun, ErrTakeAsideForeign, perr)
+	}
+	return srcInfo, nil
+}
+
+func streamVerifiedSource(fs afero.Fs, srcFile afero.File, src, dst string, proof VerifiedSourceProof, op, noun string, crossDevice bool, mode os.FileMode) (*BoundInstallIdentity, error) {
+	defer func() { _ = srcFile.Close() }()
+	srcInfo, err := proveOpenVerifiedSource(srcFile, src, op, noun, proof)
+	if err != nil {
+		return nil, err
 	}
 	installed, copyErr := copyStreamNoReplaceReproof(fs, srcFile, dst, reproofStreamedSource(srcFile, srcInfo, src, op, noun), mode)
 	if copyErr != nil {
@@ -119,16 +142,9 @@ func CopyFileNoReplaceVerifiedMode(fs afero.Fs, src, dst string, proof VerifiedS
 	if proof == nil {
 		return nil, CopyFileNoReplace(fs, src, dst)
 	}
-	done, err := classifyNoreplaceDestination(fs, src, dst)
+	srcFile, done, err := openVerifiedNoReplaceSource(fs, src, dst, "verified copy")
 	if done || err != nil {
 		return nil, err
-	}
-	if err := fs.MkdirAll(filepath.Dir(dst), config.DirPerm); err != nil {
-		return nil, fmt.Errorf("verified copy: create destination directory: %w", err)
-	}
-	srcFile, err := openVerifiedSource(fs, src)
-	if err != nil {
-		return nil, fmt.Errorf("verified copy: open source %s: %w", src, err)
 	}
 	return streamVerifiedSource(fs, srcFile, src, dst, proof, "verified copy", "source handle", false, mode)
 }
@@ -138,28 +154,18 @@ func CopyFileNoReplaceVerifiedInstall(fs afero.Fs, src, dst string, proof Verifi
 	if proof == nil {
 		return nil, CopyFileNoReplace(fs, src, dst)
 	}
-	done, err := classifyNoreplaceDestination(fs, src, dst)
+	srcFile, done, err := openVerifiedNoReplaceSource(fs, src, dst, "verified copy")
 	if done || err != nil {
 		return nil, err
-	}
-	if err := fs.MkdirAll(filepath.Dir(dst), config.DirPerm); err != nil {
-		return nil, fmt.Errorf("verified copy: create destination directory: %w", err)
-	}
-	srcFile, err := openVerifiedSource(fs, src)
-	if err != nil {
-		return nil, fmt.Errorf("verified copy: open source %s: %w", src, err)
 	}
 	return streamVerifiedSourceInstall(fs, srcFile, src, dst, proof)
 }
 
 func streamVerifiedSourceInstall(fs afero.Fs, srcFile afero.File, src, dst string, proof VerifiedSourceProof) (*BoundInstallIdentity, error) {
 	defer func() { _ = srcFile.Close() }()
-	srcInfo, statErr := srcFile.Stat()
-	if statErr != nil {
-		return nil, fmt.Errorf("verified copy: inspect the open source handle %s: %w", src, statErr)
-	}
-	if perr := proof(src, srcInfo); perr != nil {
-		return nil, fmt.Errorf("verified copy: the open source handle failed its admission proof (%w): %w", ErrTakeAsideForeign, perr)
+	srcInfo, err := proveOpenVerifiedSource(srcFile, src, "verified copy", "source handle", proof)
+	if err != nil {
+		return nil, err
 	}
 	return copyStreamNoReplaceInstallReproof(fs, srcFile, dst, reproofStreamedSource(srcFile, srcInfo, src, "verified copy", "source handle"))
 }
@@ -170,28 +176,18 @@ func CopyFileNoReplaceVerifiedDigestMode(fs afero.Fs, src, dst string, proof Ver
 		digest, err := copyFileNoReplaceDigest(fs, src, dst)
 		return digest, nil, err
 	}
-	done, err := classifyNoreplaceDestination(fs, src, dst)
+	srcFile, done, err := openVerifiedNoReplaceSource(fs, src, dst, "verified copy")
 	if done || err != nil {
 		return "", nil, err
-	}
-	if err := fs.MkdirAll(filepath.Dir(dst), config.DirPerm); err != nil {
-		return "", nil, fmt.Errorf("verified copy: create destination directory: %w", err)
-	}
-	srcFile, err := openVerifiedSource(fs, src)
-	if err != nil {
-		return "", nil, fmt.Errorf("verified copy: open source %s: %w", src, err)
 	}
 	return streamVerifiedSourceDigest(fs, srcFile, src, dst, proof, "verified copy", "source handle", mode)
 }
 
 func streamVerifiedSourceDigest(fs afero.Fs, srcFile afero.File, src, dst string, proof VerifiedSourceProof, op, noun string, mode os.FileMode) (string, *BoundInstallIdentity, error) {
 	defer func() { _ = srcFile.Close() }()
-	srcInfo, statErr := srcFile.Stat()
-	if statErr != nil {
-		return "", nil, fmt.Errorf("%s: inspect the open %s %s: %w", op, noun, src, statErr)
-	}
-	if perr := proof(src, srcInfo); perr != nil {
-		return "", nil, fmt.Errorf("%s: the open %s failed its admission proof (%w): %w", op, noun, ErrTakeAsideForeign, perr)
+	srcInfo, err := proveOpenVerifiedSource(srcFile, src, op, noun, proof)
+	if err != nil {
+		return "", nil, err
 	}
 	return copyStreamNoReplaceDigestReproof(fs, srcFile, dst, reproofStreamedSource(srcFile, srcInfo, src, op, noun), mode)
 }

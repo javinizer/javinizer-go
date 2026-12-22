@@ -184,19 +184,29 @@ func validateArtifactSweepSecret(path string, info os.FileInfo) error {
 	return nil
 }
 
-func sealArtifactStageManifest(manifest *artifactStageManifest) error {
+func computeArtifactStageSeal(manifest *artifactStageManifest) ([]byte, error) {
 	key, err := artifactSweepSecretKey()
 	if err != nil {
-		return err
+		return nil, err
 	}
-	manifest.Seal = ""
-	body, err := artifactSweepMarshal(manifest)
+	unsigned := *manifest
+	unsigned.Seal = ""
+	body, err := artifactSweepMarshal(&unsigned)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	mac := hmac.New(sha256.New, key)
 	_, _ = mac.Write(body)
-	manifest.Seal = hex.EncodeToString(mac.Sum(nil))
+	return mac.Sum(nil), nil
+}
+
+func sealArtifactStageManifest(manifest *artifactStageManifest) error {
+	manifest.Seal = ""
+	sum, err := computeArtifactStageSeal(manifest)
+	if err != nil {
+		return err
+	}
+	manifest.Seal = hex.EncodeToString(sum)
 	return nil
 }
 
@@ -208,19 +218,8 @@ func artifactStageSealed(manifest *artifactStageManifest) bool {
 	if err != nil || len(got) != sha256.Size {
 		return false
 	}
-	key, err := artifactSweepSecretKey()
-	if err != nil {
-		return false
-	}
-	recomputed := *manifest
-	recomputed.Seal = ""
-	body, err := artifactSweepMarshal(&recomputed)
-	if err != nil {
-		return false
-	}
-	mac := hmac.New(sha256.New, key)
-	_, _ = mac.Write(body)
-	return hmac.Equal(got, mac.Sum(nil))
+	sum, err := computeArtifactStageSeal(manifest)
+	return err == nil && hmac.Equal(got, sum)
 }
 
 func sealArtifactStageManifestBestEffort(root string, manifest *artifactStageManifest) {
