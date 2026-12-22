@@ -29,10 +29,7 @@ func (p *OpenAIProvider) Translate(ctx context.Context, sourceLang, targetLang s
 	if p == nil {
 		return nil, fmt.Errorf("nil receiver: *OpenAIProvider")
 	}
-	baseURL := strings.TrimRight(strings.TrimSpace(p.cfg.OpenAI.BaseURL), "/")
-	if baseURL == "" {
-		baseURL = "https://api.openai.com/v1"
-	}
+	baseURL := resolveBaseURL(p.cfg.OpenAI.BaseURL, "https://api.openai.com/v1")
 
 	apiKey := strings.TrimSpace(p.cfg.OpenAI.APIKey)
 	if apiKey == "" {
@@ -78,10 +75,7 @@ func (p *OpenAICompatibleProvider) Translate(ctx context.Context, sourceLang, ta
 	if p == nil {
 		return nil, fmt.Errorf("nil receiver: *OpenAICompatibleProvider")
 	}
-	baseURL := strings.TrimRight(strings.TrimSpace(p.cfg.OpenAICompatible.BaseURL), "/")
-	if baseURL == "" {
-		baseURL = "http://localhost:11434/v1"
-	}
+	baseURL := resolveBaseURL(p.cfg.OpenAICompatible.BaseURL, "http://localhost:11434/v1")
 
 	apiKey := strings.TrimSpace(p.cfg.OpenAICompatible.APIKey)
 	model := strings.TrimSpace(p.cfg.OpenAICompatible.Model)

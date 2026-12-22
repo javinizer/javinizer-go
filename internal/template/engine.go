@@ -595,131 +595,86 @@ func (e *Engine) formatDateFromString(dateStr, pattern string) string {
 	return e.formatDate(&t, pattern)
 }
 
-func newSimpleTagRegistry() map[string]tagResolver {
-	registry := make(map[string]tagResolver)
-
-	registry["ID"] = func(ctx *Context) (string, error) { return ctx.ID, nil }
-	registry["CONTENTID"] = func(ctx *Context) (string, error) { return ctx.ContentID, nil }
-	registry["FILENAME"] = func(ctx *Context) (string, error) {
-		name := ctx.OriginalFilename
-		if ext := filepath.Ext(name); ext != "" && len(ext) < len(name) {
-			name = strings.TrimSuffix(name, ext)
-		}
-		return name, nil
-	}
-	registry["FILENAME_EXT"] = func(ctx *Context) (string, error) { return ctx.OriginalFilename, nil }
-	registry["FILENAMEEXT"] = registry["FILENAME_EXT"]
-	registry["FIRSTNAME"] = func(ctx *Context) (string, error) { return ctx.FirstName, nil }
-	registry["LASTNAME"] = func(ctx *Context) (string, error) { return ctx.LastName, nil }
-	registry["PARTSUFFIX"] = func(ctx *Context) (string, error) { return ctx.PartSuffix, nil }
-
-	registry["TITLE"] = func(ctx *Context) (string, error) {
-		return ctx.Title, nil
-	}
-	registry["ORIGINALTITLE"] = func(ctx *Context) (string, error) { return ctx.OriginalTitle, nil }
-	registry["DIRECTOR"] = func(ctx *Context) (string, error) { return ctx.Director, nil }
-	registry["DESCRIPTION"] = func(ctx *Context) (string, error) { return ctx.Description, nil }
-	registry["STUDIO"] = func(ctx *Context) (string, error) { return ctx.Maker, nil }
-	registry["MAKER"] = func(ctx *Context) (string, error) { return ctx.Maker, nil }
-	registry["LABEL"] = func(ctx *Context) (string, error) { return ctx.Label, nil }
-	registry["SERIES"] = func(ctx *Context) (string, error) { return ctx.Series, nil }
-	registry["SET"] = func(ctx *Context) (string, error) { return ctx.Series, nil }
-
-	return registry
-}
-
-func newComputedTagRegistry() map[string]tagResolver {
-	registry := make(map[string]tagResolver)
-
-	registry["YEAR"] = func(ctx *Context) (string, error) {
-		if ctx.ReleaseDate != nil {
-			return fmt.Sprintf("%d", ctx.ReleaseDate.Year()), nil
-		}
-		if ctx.ReleaseYear > 0 {
-			return fmt.Sprintf("%d", ctx.ReleaseYear), nil
+func positiveIntTag(get func(*Context) int) tagResolver {
+	return func(ctx *Context) (string, error) {
+		if v := get(ctx); v > 0 {
+			return strconv.Itoa(v), nil
 		}
 		return "", nil
 	}
-
-	registry["RELEASEDATE"] = func(ctx *Context) (string, error) {
-		if ctx.ReleaseDate != nil {
-			return ctx.ReleaseDate.Format("2006-01-02"), nil
-		}
-		return "", nil
-	}
-
-	registry["RUNTIME"] = func(ctx *Context) (string, error) {
-		if ctx.Runtime > 0 {
-			return fmt.Sprintf("%d", ctx.Runtime), nil
-		}
-		return "", nil
-	}
-
-	registry["RATING"] = func(ctx *Context) (string, error) {
-		if ctx.Rating > 0 {
-			return fmt.Sprintf("%.1f", ctx.Rating), nil
-		}
-		return "", nil
-	}
-
-	registry["MULTIPART"] = func(ctx *Context) (string, error) {
-		if ctx.IsMultiPart {
-			return "true", nil
-		}
-		return "", nil
-	}
-
-	registry["INDEX"] = func(ctx *Context) (string, error) {
-		if ctx.Index > 0 {
-			return fmt.Sprintf("%d", ctx.Index), nil
-		}
-		return "", nil
-	}
-
-	registry["PART"] = func(ctx *Context) (string, error) {
-		if ctx.PartNumber > 0 {
-			return fmt.Sprintf("%d", ctx.PartNumber), nil
-		}
-		return "", nil
-	}
-	registry["DISC"] = registry["PART"]
-
-	registry["RESOLUTION"] = func(ctx *Context) (string, error) {
-		info := ctx.getMediaInfo()
-		if info != nil {
-			return info.GetResolution(), nil
-		}
-		return "", nil
-	}
-
-	return registry
-}
-
-func newListTagRegistry() map[string]tagResolver {
-	registry := make(map[string]tagResolver)
-
-	registry["GENRES"] = func(ctx *Context) (string, error) {
-		if len(ctx.Genres) > 0 {
-			return strings.Join(ctx.Genres, listDelimiterSentinel), nil
-		}
-		return "", nil
-	}
-
-	return registry
 }
 
 func newTagRegistry() map[string]tagResolver {
-	registry := make(map[string]tagResolver)
-	for k, v := range newSimpleTagRegistry() {
-		registry[k] = v
+	filenameExt := func(ctx *Context) (string, error) { return ctx.OriginalFilename, nil }
+	partResolver := positiveIntTag(func(ctx *Context) int { return ctx.PartNumber })
+	return map[string]tagResolver{
+		"ID":        func(ctx *Context) (string, error) { return ctx.ID, nil },
+		"CONTENTID": func(ctx *Context) (string, error) { return ctx.ContentID, nil },
+		"FILENAME": func(ctx *Context) (string, error) {
+			name := ctx.OriginalFilename
+			if ext := filepath.Ext(name); ext != "" && len(ext) < len(name) {
+				name = strings.TrimSuffix(name, ext)
+			}
+			return name, nil
+		},
+		"FILENAME_EXT":  filenameExt,
+		"FILENAMEEXT":   filenameExt,
+		"FIRSTNAME":     func(ctx *Context) (string, error) { return ctx.FirstName, nil },
+		"LASTNAME":      func(ctx *Context) (string, error) { return ctx.LastName, nil },
+		"PARTSUFFIX":    func(ctx *Context) (string, error) { return ctx.PartSuffix, nil },
+		"TITLE":         func(ctx *Context) (string, error) { return ctx.Title, nil },
+		"ORIGINALTITLE": func(ctx *Context) (string, error) { return ctx.OriginalTitle, nil },
+		"DIRECTOR":      func(ctx *Context) (string, error) { return ctx.Director, nil },
+		"DESCRIPTION":   func(ctx *Context) (string, error) { return ctx.Description, nil },
+		"STUDIO":        func(ctx *Context) (string, error) { return ctx.Maker, nil },
+		"MAKER":         func(ctx *Context) (string, error) { return ctx.Maker, nil },
+		"LABEL":         func(ctx *Context) (string, error) { return ctx.Label, nil },
+		"SERIES":        func(ctx *Context) (string, error) { return ctx.Series, nil },
+		"SET":           func(ctx *Context) (string, error) { return ctx.Series, nil },
+		"YEAR": func(ctx *Context) (string, error) {
+			if ctx.ReleaseDate != nil {
+				return strconv.Itoa(ctx.ReleaseDate.Year()), nil
+			}
+			if ctx.ReleaseYear > 0 {
+				return strconv.Itoa(ctx.ReleaseYear), nil
+			}
+			return "", nil
+		},
+		"RELEASEDATE": func(ctx *Context) (string, error) {
+			if ctx.ReleaseDate != nil {
+				return ctx.ReleaseDate.Format("2006-01-02"), nil
+			}
+			return "", nil
+		},
+		"RUNTIME": positiveIntTag(func(ctx *Context) int { return ctx.Runtime }),
+		"RATING": func(ctx *Context) (string, error) {
+			if ctx.Rating > 0 {
+				return fmt.Sprintf("%.1f", ctx.Rating), nil
+			}
+			return "", nil
+		},
+		"MULTIPART": func(ctx *Context) (string, error) {
+			if ctx.IsMultiPart {
+				return "true", nil
+			}
+			return "", nil
+		},
+		"INDEX": positiveIntTag(func(ctx *Context) int { return ctx.Index }),
+		"PART":  partResolver,
+		"DISC":  partResolver,
+		"RESOLUTION": func(ctx *Context) (string, error) {
+			if info := ctx.getMediaInfo(); info != nil {
+				return info.GetResolution(), nil
+			}
+			return "", nil
+		},
+		"GENRES": func(ctx *Context) (string, error) {
+			if len(ctx.Genres) > 0 {
+				return strings.Join(ctx.Genres, listDelimiterSentinel), nil
+			}
+			return "", nil
+		},
 	}
-	for k, v := range newComputedTagRegistry() {
-		registry[k] = v
-	}
-	for k, v := range newListTagRegistry() {
-		registry[k] = v
-	}
-	return registry
 }
 
 // TruncateTitle smartly truncates a title to maxLen characters
@@ -756,6 +711,20 @@ func (e *Engine) TruncateTitle(title string, maxLen int) string {
 	return string(runes[:maxLen])
 }
 
+func prefixFittingBytes(title string, maxBytes int) string {
+	currentBytes := 0
+	endIdx := 0
+	for i, r := range title {
+		runeSize := len(string(r))
+		if currentBytes+runeSize > maxBytes {
+			break
+		}
+		currentBytes += runeSize
+		endIdx = i + runeSize
+	}
+	return title[:endIdx]
+}
+
 // TruncateTitleBytes smartly truncates a title to fit within maxBytes (byte length)
 func (e *Engine) TruncateTitleBytes(title string, maxBytes int) string {
 	if maxBytes <= 0 {
@@ -765,54 +734,23 @@ func (e *Engine) TruncateTitleBytes(title string, maxBytes int) string {
 		return title
 	}
 
-	marker := "..."
-	markerReserve := 3
-
-	if maxBytes <= markerReserve {
-		runes := []rune(title)
-		currentBytes := 0
-		endIdx := 0
-		for i, r := range runes {
-			runeSize := len(string(r))
-			if currentBytes+runeSize > maxBytes {
-				break
-			}
-			currentBytes += runeSize
-			endIdx = i + 1
-		}
-		return string(runes[:endIdx])
+	const marker = "..."
+	if maxBytes <= len(marker) {
+		return prefixFittingBytes(title, maxBytes)
 	}
 
-	budget := maxBytes - markerReserve
-	runes := []rune(title)
-	currentBytes := 0
-	endIdx := 0
-
-	for i, r := range runes {
-		runeSize := len(string(r))
-		if currentBytes+runeSize > budget {
-			break
-		}
-		currentBytes += runeSize
-		endIdx = i + 1
-	}
-
-	if endIdx == 0 {
+	truncated := prefixFittingBytes(title, maxBytes-len(marker))
+	if truncated == "" {
 		return marker
 	}
 
-	truncated := string(runes[:endIdx])
-
 	if !e.containsCJK(title) {
-		lastSpacePos := strings.LastIndex(truncated, " ")
-		if lastSpacePos > 0 {
+		if lastSpacePos := strings.LastIndex(truncated, " "); lastSpacePos > 0 {
 			truncated = truncated[:lastSpacePos]
 		}
 	}
 
-	truncated = strings.TrimRight(truncated, " ")
-
-	return truncated + marker
+	return strings.TrimRight(truncated, " ") + marker
 }
 
 // ValidatePathLength returns an error if the length of path exceeds maxLen.

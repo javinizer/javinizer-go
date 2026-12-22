@@ -114,27 +114,19 @@ func (wp *wordProcessor) Apply(text string) string {
 	return result
 }
 
-func replaceWildcardBounded(text string, re *regexp.Regexp, repl string) string {
-	if !re.MatchString(text) {
-		return text
-	}
+func replaceBounded(text, repl string, findNext func(string) (int, int, bool)) string {
 	var b strings.Builder
 	b.Grow(len(text))
 	i := 0
 	for {
-		loc := re.FindStringIndex(text[i:])
-		if loc == nil {
+		lo, hi, ok := findNext(text[i:])
+		if !ok {
 			b.WriteString(text[i:])
 			break
 		}
-		start := i + loc[0]
-		end := i + loc[1]
-		if start > 0 && !isCensorBoundary(boundaryRuneBefore(text, start)) {
-			b.WriteString(text[i:end])
-			i = end
-			continue
-		}
-		if end < len(text) && !isCensorBoundary(boundaryRuneAfter(text, end)) {
+		start, end := i+lo, i+hi
+		if (start > 0 && !isCensorBoundary(boundaryRuneBefore(text, start))) ||
+			(end < len(text) && !isCensorBoundary(boundaryRuneAfter(text, end))) {
 			b.WriteString(text[i:end])
 			i = end
 			continue
@@ -146,36 +138,30 @@ func replaceWildcardBounded(text string, re *regexp.Regexp, repl string) string 
 	return b.String()
 }
 
+func replaceWildcardBounded(text string, re *regexp.Regexp, repl string) string {
+	if !re.MatchString(text) {
+		return text
+	}
+	return replaceBounded(text, repl, func(s string) (int, int, bool) {
+		loc := re.FindStringIndex(s)
+		if loc == nil {
+			return 0, 0, false
+		}
+		return loc[0], loc[1], true
+	})
+}
+
 func replaceTokenBounded(text, orig, repl string) string {
 	if orig == "" || !strings.Contains(text, orig) {
 		return text
 	}
-	var b strings.Builder
-	b.Grow(len(text))
-	i := 0
-	for {
-		idx := strings.Index(text[i:], orig)
+	return replaceBounded(text, repl, func(s string) (int, int, bool) {
+		idx := strings.Index(s, orig)
 		if idx < 0 {
-			b.WriteString(text[i:])
-			break
+			return 0, 0, false
 		}
-		start := i + idx
-		end := start + len(orig)
-		if start > 0 && !isCensorBoundary(boundaryRuneBefore(text, start)) {
-			b.WriteString(text[i:end])
-			i = end
-			continue
-		}
-		if end < len(text) && !isCensorBoundary(boundaryRuneAfter(text, end)) {
-			b.WriteString(text[i:end])
-			i = end
-			continue
-		}
-		b.WriteString(text[i:start])
-		b.WriteString(repl)
-		i = end
-	}
-	return b.String()
+		return idx, idx + len(orig), true
+	})
 }
 
 func isCensorBoundary(r rune) bool {
@@ -198,28 +184,22 @@ func boundaryRuneAfter(text string, end int) rune {
 	return r
 }
 
+func (wp *wordProcessor) applyFields(fields ...*string) {
+	for _, f := range fields {
+		*f = wp.Apply(*f)
+	}
+}
+
 func (wp *wordProcessor) applyToMovie(movie *models.Movie) {
 	if wp == nil || wp.cfg == nil || !wp.cfg.WordReplacement.Enabled {
 		return
 	}
 
-	movie.Title = wp.Apply(movie.Title)
-	movie.OriginalTitle = wp.Apply(movie.OriginalTitle)
-	movie.Description = wp.Apply(movie.Description)
-	movie.Director = wp.Apply(movie.Director)
-	movie.Maker = wp.Apply(movie.Maker)
-	movie.Label = wp.Apply(movie.Label)
-	movie.Series = wp.Apply(movie.Series)
+	wp.applyFields(&movie.Title, &movie.OriginalTitle, &movie.Description, &movie.Director, &movie.Maker, &movie.Label, &movie.Series)
 
 	for i := range movie.Translations {
 		t := &movie.Translations[i]
-		t.Title = wp.Apply(t.Title)
-		t.OriginalTitle = wp.Apply(t.OriginalTitle)
-		t.Description = wp.Apply(t.Description)
-		t.Director = wp.Apply(t.Director)
-		t.Maker = wp.Apply(t.Maker)
-		t.Label = wp.Apply(t.Label)
-		t.Series = wp.Apply(t.Series)
+		wp.applyFields(&t.Title, &t.OriginalTitle, &t.Description, &t.Director, &t.Maker, &t.Label, &t.Series)
 	}
 }
 

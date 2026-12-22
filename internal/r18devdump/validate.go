@@ -235,7 +235,7 @@ var logicalKeys = []struct {
 	{"actresses", []string{"id"}},
 	{"makers", []string{"id"}},
 	{"labels", []string{"id"}},
-	{"series", []string{"id"}},
+	{seriesTable, []string{"id"}},
 	{"directors", []string{"id"}},
 	{"categories", []string{"id"}},
 	{"trailers", []string{contentIDColumn}},
@@ -307,8 +307,8 @@ func checkLogicalKeyWithNullable(ctx context.Context, db *sql.DB, table string, 
 			requiredKeys = append(requiredKeys, key)
 		}
 	}
-	nullPred := strings.Join(nullPredicates(requiredKeys), " OR ")
-	notNullPred := strings.Join(notNullPredicates(requiredKeys), " AND ")
+	nullPred := strings.Join(columnPredicates(requiredKeys, " IS NULL"), " OR ")
+	notNullPred := strings.Join(columnPredicates(requiredKeys, " IS NOT NULL"), " AND ")
 	keysList := strings.Join(keys, ", ")
 	typePreds := make([]string, 0, len(keys))
 	for _, k := range keys {
@@ -377,18 +377,10 @@ func orderedPkPredicate(keys []string) string {
 	return strings.Join(parts, " OR ")
 }
 
-func nullPredicates(keys []string) []string {
+func columnPredicates(keys []string, suffix string) []string {
 	out := make([]string, 0, len(keys))
 	for _, k := range keys {
-		out = append(out, k+" IS NULL")
-	}
-	return out
-}
-
-func notNullPredicates(keys []string) []string {
-	out := make([]string, 0, len(keys))
-	for _, k := range keys {
-		out = append(out, k+" IS NOT NULL")
+		out = append(out, k+suffix)
 	}
 	return out
 }

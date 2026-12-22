@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"strings"
 
+	"github.com/javinizer/javinizer-go/cmd/javinizer/commands/internal/cliutil"
 	"github.com/javinizer/javinizer-go/internal/commandutil"
 	"github.com/javinizer/javinizer-go/internal/database"
 	"github.com/javinizer/javinizer-go/internal/models"
@@ -20,29 +21,13 @@ func NewCommand() *cobra.Command {
 		Long:  `View and search structured event logs for debugging and bug reporting`,
 	}
 
-	logsListCmd := &cobra.Command{
-		Use:   "list",
-		Short: "List recent events",
-		RunE: func(cmd *cobra.Command, args []string) error {
-			configFile, _ := cmd.Flags().GetString("config")
-			return runLogsList(cmd, args, configFile)
-		},
-	}
+	logsListCmd := cliutil.ConfigCmd("list", "List recent events", nil, runLogsList)
 	logsListCmd.Flags().IntP("limit", "n", 20, "Number of events to show")
 	logsListCmd.Flags().StringP("type", "t", "", "Filter by event type (scraper, organize, system)")
 	logsListCmd.Flags().StringP("severity", "s", "", "Filter by severity (debug, info, warn, error)")
 	logsListCmd.Flags().String("source", "", "Filter by event source")
 
-	logsStatsCmd := &cobra.Command{
-		Use:   "stats",
-		Short: "Show event statistics",
-		RunE: func(cmd *cobra.Command, args []string) error {
-			configFile, _ := cmd.Flags().GetString("config")
-			return runLogsStats(cmd, args, configFile)
-		},
-	}
-
-	logsCmd.AddCommand(logsListCmd, logsStatsCmd)
+	logsCmd.AddCommand(logsListCmd, cliutil.ConfigCmd("stats", "Show event statistics", nil, runLogsStats))
 	return logsCmd
 }
 
@@ -97,10 +82,7 @@ func runLogsList(cmd *cobra.Command, args []string, configFile string) error {
 
 		for _, event := range events {
 			timeStr := event.CreatedAt.Format("2006-01-02 15:04:05")
-			msg := event.Message
-			if runes := []rune(msg); len(runes) > 60 {
-				msg = string(runes[:57]) + "..."
-			}
+			msg := cliutil.TruncateRunes(event.Message, 60)
 
 			fmt.Printf("%-6d %-10s %-8s %-12s %-20s %s\n",
 				event.ID,
@@ -121,11 +103,7 @@ func runLogsList(cmd *cobra.Command, args []string, configFile string) error {
 						fmt.Printf("       Movie: %v\n", movieID)
 					}
 					if errVal, ok := ctx["error"]; ok && errVal != nil {
-						errStr := fmt.Sprintf("%v", errVal)
-						if runes := []rune(errStr); len(runes) > 80 {
-							errStr = string(runes[:77]) + "..."
-						}
-						fmt.Printf("       \x1b[31mError: %s\x1b[0m\n", errStr)
+						fmt.Printf("       \x1b[31mError: %s\x1b[0m\n", cliutil.TruncateRunes(fmt.Sprintf("%v", errVal), 80))
 					}
 				}
 			}
@@ -197,8 +175,5 @@ func runLogsStats(cmd *cobra.Command, args []string, configFile string) error {
 }
 
 func percentage(part, total int64) float64 {
-	if total == 0 {
-		return 0
-	}
-	return float64(part) / float64(total) * 100
+	return cliutil.Percentage(part, total)
 }

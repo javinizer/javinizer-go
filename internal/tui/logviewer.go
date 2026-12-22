@@ -6,37 +6,16 @@ import (
 
 	tea "github.com/charmbracelet/bubbletea"
 	"github.com/charmbracelet/lipgloss"
-	"github.com/javinizer/javinizer-go/internal/tui/localization"
 )
 
 type logViewer struct {
+	panelBase
 	logs       []logEntry
 	scroll     int
 	autoScroll bool
-	width      int
-	height     int
-	localizer  *localization.Localizer
 }
 
-func newLogViewer() *logViewer {
-	return &logViewer{}
-}
-
-func (l *logViewer) SetSize(width, height int) {
-	l.width = width
-	l.height = height
-}
-
-func (l *logViewer) SetLocalizer(loc *localization.Localizer) {
-	l.localizer = loc
-}
-
-func (l *logViewer) loc(id string, template ...map[string]any) string {
-	if l.localizer == nil {
-		return id
-	}
-	return l.localizer.Localize(id, template...)
-}
+func newLogViewer() *logViewer { return &logViewer{} }
 
 func (l *logViewer) SetLogs(logs []logEntry, scroll int, autoScroll bool) {
 	l.logs = logs
@@ -44,13 +23,7 @@ func (l *logViewer) SetLogs(logs []logEntry, scroll int, autoScroll bool) {
 	l.autoScroll = autoScroll
 }
 
-func (l *logViewer) Init() tea.Cmd {
-	return nil
-}
-
-func (l *logViewer) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
-	return l, nil
-}
+func (l *logViewer) Update(msg tea.Msg) (tea.Model, tea.Cmd) { return l, nil }
 
 func (l *logViewer) View() string {
 	view := title(l.loc("TUILogsTitle")) + "\n\n"

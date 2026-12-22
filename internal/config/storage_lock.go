@@ -36,42 +36,32 @@ func makeConfigLockToken() string {
 	return fmt.Sprintf("pid=%d,time=%d", os.Getpid(), time.Now().UnixNano())
 }
 
-func removeWithRetry(path string) error {
+func retryOnWindows[T any](fn func() (T, error)) (T, error) {
 	if !lockRetryEnabled {
-		return osRemoveFunc(path)
+		return fn()
 	}
+	var zero T
 	var lastErr error
 	for attempt := 0; attempt < lockRetryAttempts; attempt++ {
 		if attempt > 0 {
 			time.Sleep(lockRetryBackoff * time.Duration(attempt))
 		}
-		lastErr = osRemoveFunc(path)
-		if lastErr == nil || os.IsNotExist(lastErr) {
-			return lastErr
+		val, err := fn()
+		if err == nil || os.IsNotExist(err) {
+			return val, err
 		}
+		lastErr = err
 	}
-	return lastErr
+	return zero, lastErr
+}
+
+func removeWithRetry(path string) error {
+	_, err := retryOnWindows(func() (struct{}, error) { return struct{}{}, osRemoveFunc(path) })
+	return err
 }
 
 func readFileWithRetry(path string) ([]byte, error) {
-	if !lockRetryEnabled {
-		return osReadFileFunc(path)
-	}
-	var lastErr error
-	for attempt := 0; attempt < lockRetryAttempts; attempt++ {
-		if attempt > 0 {
-			time.Sleep(lockRetryBackoff * time.Duration(attempt))
-		}
-		data, err := osReadFileFunc(path)
-		if err == nil {
-			return data, nil
-		}
-		lastErr = err
-		if os.IsNotExist(err) {
-			return nil, err
-		}
-	}
-	return nil, lastErr
+	return retryOnWindows(func() ([]byte, error) { return osReadFileFunc(path) })
 }
 
 func removeLockFile(lockPath string) error {

@@ -5,50 +5,22 @@ import (
 	"strings"
 
 	tea "github.com/charmbracelet/bubbletea"
-	"github.com/javinizer/javinizer-go/internal/tui/localization"
 )
 
 type taskList struct {
-	tasks     map[string]*taskState
-	order     []string
-	width     int
-	height    int
-	localizer *localization.Localizer
+	panelBase
+	tasks map[string]*taskState
+	order []string
 }
 
-func newTaskList() *taskList {
-	return &taskList{}
-}
-
-func (t *taskList) SetSize(width, height int) {
-	t.width = width
-	t.height = height
-}
-
-func (t *taskList) SetLocalizer(l *localization.Localizer) {
-	t.localizer = l
-}
-
-//nolint:unparam // variadic for API consistency with other components
-func (t *taskList) loc(id string, template ...map[string]any) string {
-	if t.localizer == nil {
-		return id
-	}
-	return t.localizer.Localize(id, template...)
-}
+func newTaskList() *taskList { return &taskList{} }
 
 func (t *taskList) SetTasks(tasks map[string]*taskState, order []string) {
 	t.tasks = tasks
 	t.order = order
 }
 
-func (t *taskList) Init() tea.Cmd {
-	return nil
-}
-
-func (t *taskList) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
-	return t, nil
-}
+func (t *taskList) Update(msg tea.Msg) (tea.Model, tea.Cmd) { return t, nil }
 
 func (t *taskList) View() string {
 	view := title(t.loc("TUITasksTitle")) + "\n\n"

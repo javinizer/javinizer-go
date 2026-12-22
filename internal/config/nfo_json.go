@@ -41,13 +41,7 @@ func (n *NFOConfig) UnmarshalJSON(data []byte) error {
 		return nil
 	}
 
-	if err := json.Unmarshal(data, &n.Feature); err != nil {
-		return err
-	}
-	if err := json.Unmarshal(data, &n.Format); err != nil {
-		return err
-	}
-	if err := json.Unmarshal(data, &n.Extra); err != nil {
+	if err := unmarshalJSONTargets(data, &n.Feature, &n.Format, &n.Extra); err != nil {
 		return err
 	}
 	n.applyDocumentedTrueDefaults(probe)

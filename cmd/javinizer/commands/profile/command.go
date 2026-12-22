@@ -12,6 +12,7 @@ import (
 	"github.com/spf13/cobra"
 	"gopkg.in/yaml.v3"
 
+	"github.com/javinizer/javinizer-go/cmd/javinizer/commands/internal/cliutil"
 	"github.com/javinizer/javinizer-go/internal/commandutil"
 	"github.com/javinizer/javinizer-go/internal/config"
 	"github.com/javinizer/javinizer-go/internal/database"
@@ -26,96 +27,50 @@ func NewCommand() *cobra.Command {
 		Long:  `Create, inspect, export, import, list, and delete configuration profiles`,
 	}
 
+	showCmd := cliutil.ResolvedConfigCmd("show <id|slug|name>", "Show profile details", cobra.ExactArgs(1), func(cmd *cobra.Command, args []string, cfgPath string) error {
+		return runShow(cmd, args[0], cfgPath)
+	})
+	showCmd.Flags().Bool("effective", false, "Print full merged redacted configuration YAML")
+
+	createCmd := cliutil.ResolvedConfigCmd("create <name>", "Create a new profile", cobra.ExactArgs(1), func(cmd *cobra.Command, args []string, cfgPath string) error {
+		return runCreate(cmd, args[0], cfgPath)
+	})
+	createCmd.Flags().String("slug", "", "Custom URL-friendly slug (defaults to normalized name)")
+	createCmd.Flags().String("description", "", "Profile description")
+	createCmd.Flags().String("source-dir", "", "Default source directory for this profile")
+	createCmd.Flags().String("dest-dir", "", "Default destination directory for this profile")
+	createCmd.Flags().String("clone-from", "", "Clone overrides and defaults from an existing profile (id, slug, or name)")
+
+	exportCmd := cliutil.ResolvedConfigCmd("export <id|slug|name>", "Export a profile as YAML", cobra.ExactArgs(1), func(cmd *cobra.Command, args []string, cfgPath string) error {
+		return runExport(cmd, args[0], cfgPath)
+	})
+	exportCmd.Flags().StringP("output", "o", "", "Output file path (default: stdout)")
+
 	profileCmd.AddCommand(
-		newListCommand(),
-		newShowCommand(),
-		newCreateCommand(),
-		newDeleteCommand(),
-		newExportCommand(),
-		newImportCommand(),
+		cliutil.ResolvedConfigCmd("list", "List all profiles", cobra.NoArgs, func(cmd *cobra.Command, _ []string, cfgPath string) error {
+			return runList(cmd, cfgPath)
+		}),
+		showCmd,
+		createCmd,
+		cliutil.ResolvedConfigCmd("delete <id|slug|name>", "Delete a profile", cobra.ExactArgs(1), func(cmd *cobra.Command, args []string, cfgPath string) error {
+			return runDelete(cmd, args[0], cfgPath)
+		}),
+		exportCmd,
+		cliutil.ResolvedConfigCmd("import <file>", "Import a profile from YAML (use - for stdin)", cobra.ExactArgs(1), func(cmd *cobra.Command, args []string, cfgPath string) error {
+			return runImport(cmd, args[0], cfgPath)
+		}),
 	)
 
 	return profileCmd
 }
 
-func newListCommand() *cobra.Command {
-	return &cobra.Command{
-		Use:   "list",
-		Short: "List all profiles",
-		Args:  cobra.NoArgs,
-		RunE: func(cmd *cobra.Command, args []string) error {
-			return runList(cmd, resolveConfigPath(cmd))
-		},
+func withProfileDB(ctx context.Context, configFile string, fn func(*config.Config, *database.DB) error) error {
+	baseCfg, db, err := openBaseConfigAndDB(ctx, configFile)
+	if err != nil {
+		return err
 	}
-}
-
-func newShowCommand() *cobra.Command {
-	cmd := &cobra.Command{
-		Use:   "show <id|slug|name>",
-		Short: "Show profile details",
-		Args:  cobra.ExactArgs(1),
-		RunE: func(cmd *cobra.Command, args []string) error {
-			return runShow(cmd, args[0], resolveConfigPath(cmd))
-		},
-	}
-	cmd.Flags().Bool("effective", false, "Print full merged redacted configuration YAML")
-	return cmd
-}
-
-func newCreateCommand() *cobra.Command {
-	cmd := &cobra.Command{
-		Use:   "create <name>",
-		Short: "Create a new profile",
-		Args:  cobra.ExactArgs(1),
-		RunE: func(cmd *cobra.Command, args []string) error {
-			return runCreate(cmd, args[0], resolveConfigPath(cmd))
-		},
-	}
-	cmd.Flags().String("slug", "", "Custom URL-friendly slug (defaults to normalized name)")
-	cmd.Flags().String("description", "", "Profile description")
-	cmd.Flags().String("source-dir", "", "Default source directory for this profile")
-	cmd.Flags().String("dest-dir", "", "Default destination directory for this profile")
-	cmd.Flags().String("clone-from", "", "Clone overrides and defaults from an existing profile (id, slug, or name)")
-	return cmd
-}
-
-func newDeleteCommand() *cobra.Command {
-	return &cobra.Command{
-		Use:   "delete <id|slug|name>",
-		Short: "Delete a profile",
-		Args:  cobra.ExactArgs(1),
-		RunE: func(cmd *cobra.Command, args []string) error {
-			return runDelete(cmd, args[0], resolveConfigPath(cmd))
-		},
-	}
-}
-
-func newExportCommand() *cobra.Command {
-	cmd := &cobra.Command{
-		Use:   "export <id|slug|name>",
-		Short: "Export a profile as YAML",
-		Args:  cobra.ExactArgs(1),
-		RunE: func(cmd *cobra.Command, args []string) error {
-			return runExport(cmd, args[0], resolveConfigPath(cmd))
-		},
-	}
-	cmd.Flags().StringP("output", "o", "", "Output file path (default: stdout)")
-	return cmd
-}
-
-func newImportCommand() *cobra.Command {
-	return &cobra.Command{
-		Use:   "import <file>",
-		Short: "Import a profile from YAML (use - for stdin)",
-		Args:  cobra.ExactArgs(1),
-		RunE: func(cmd *cobra.Command, args []string) error {
-			return runImport(cmd, args[0], resolveConfigPath(cmd))
-		},
-	}
-}
-
-func resolveConfigPath(cmd *cobra.Command) string {
-	return commandutil.ResolveConfigPath(cmd)
+	defer func() { _ = db.Close() }()
+	return fn(baseCfg, db)
 }
 
 func openBaseConfigAndDB(ctx context.Context, configFile string) (*config.Config, *database.DB, error) {
@@ -147,210 +102,178 @@ func displayOrDash(v string) string {
 
 func runList(cmd *cobra.Command, configFile string) error {
 	ctx := cmd.Context()
-	_, db, err := openBaseConfigAndDB(ctx, configFile)
-	if err != nil {
-		return err
-	}
-	defer func() { _ = db.Close() }()
-
-	repo := database.NewProfileRepository(db)
-	rows, err := repo.List(ctx)
-	if err != nil {
-		return fmt.Errorf("failed to list profiles: %w", err)
-	}
-
-	w := cmd.OutOrStdout()
-	if len(rows) == 0 {
-		_, err := fmt.Fprintln(w, "No profiles configured.")
-		return err
-	}
-
-	var buf bytes.Buffer
-	tw := tabwriter.NewWriter(&buf, 0, 0, 2, ' ', 0)
-	_, _ = fmt.Fprintln(tw, "SLUG\tNAME\tSOURCE DIR\tDESTINATION DIR\tOVERRIDES\tVERSION")
-	for i := range rows {
-		p, decErr := profile.DecodeModel(&rows[i])
-		if decErr != nil {
-			return fmt.Errorf("failed to decode profile %q: %w", rows[i].Slug, decErr)
+	return withProfileDB(ctx, configFile, func(_ *config.Config, db *database.DB) error {
+		rows, err := database.NewProfileRepository(db).List(ctx)
+		if err != nil {
+			return fmt.Errorf("failed to list profiles: %w", err)
 		}
-		sections := profile.OverriddenSections(p.Overrides)
-		overridesText := "none"
-		if len(sections) > 0 {
-			overridesText = strings.Join(sections, ",")
+
+		w := cmd.OutOrStdout()
+		if len(rows) == 0 {
+			_, err := fmt.Fprintln(w, "No profiles configured.")
+			return err
 		}
-		_, _ = fmt.Fprintf(
-			tw,
-			"%s\t%s\t%s\t%s\t%s\tv%d\n",
-			p.Slug,
-			p.Name,
-			displayOrDash(p.SourceDir),
-			displayOrDash(p.DestinationDir),
-			overridesText,
-			p.Version,
-		)
-	}
-	_ = tw.Flush()
-	if _, err := w.Write(buf.Bytes()); err != nil {
+
+		var buf bytes.Buffer
+		tw := tabwriter.NewWriter(&buf, 0, 0, 2, ' ', 0)
+		_, _ = fmt.Fprintln(tw, "SLUG\tNAME\tSOURCE DIR\tDESTINATION DIR\tOVERRIDES\tVERSION")
+		for i := range rows {
+			p, decErr := profile.DecodeModel(&rows[i])
+			if decErr != nil {
+				return fmt.Errorf("failed to decode profile %q: %w", rows[i].Slug, decErr)
+			}
+			sections := profile.OverriddenSections(p.Overrides)
+			overridesText := "none"
+			if len(sections) > 0 {
+				overridesText = strings.Join(sections, ",")
+			}
+			_, _ = fmt.Fprintf(tw, "%s\t%s\t%s\t%s\t%s\tv%d\n",
+				p.Slug, p.Name, displayOrDash(p.SourceDir), displayOrDash(p.DestinationDir), overridesText, p.Version)
+		}
+		_ = tw.Flush()
+		if _, err := w.Write(buf.Bytes()); err != nil {
+			return err
+		}
+		_, err = fmt.Fprintf(w, "\nTotal: %d profile(s)\n", len(rows))
 		return err
-	}
-	_, err = fmt.Fprintf(w, "\nTotal: %d profile(s)\n", len(rows))
-	return err
+	})
 }
 
 func runShow(cmd *cobra.Command, key, configFile string) error {
 	ctx := cmd.Context()
-	baseCfg, db, err := openBaseConfigAndDB(ctx, configFile)
-	if err != nil {
-		return err
-	}
-	defer func() { _ = db.Close() }()
-
-	p, err := commandutil.LoadProfileByKeyWithDB(ctx, db, key)
-	if err != nil {
-		return err
-	}
-
-	effective, _ := cmd.Flags().GetBool("effective")
-	w := cmd.OutOrStdout()
-	if effective {
-		mergedCfg, _, err := commandutil.ResolveEffectiveConfig(baseCfg, p, nil, fmt.Sprintf("invalid merged config for profile %q", p.Slug))
+	return withProfileDB(ctx, configFile, func(baseCfg *config.Config, db *database.DB) error {
+		p, err := commandutil.LoadProfileByKeyWithDB(ctx, db, key)
 		if err != nil {
 			return err
 		}
-		yamlBytes, _ := yaml.Marshal(mergedCfg.WithScraperDefaults().Redact())
-		_, err = w.Write(yamlBytes)
-		return err
-	}
 
-	sections := profile.OverriddenSections(p.Overrides)
-	overridesText := "none"
-	if len(sections) > 0 {
-		overridesText = strings.Join(sections, ", ")
-	}
-	scrapersText := "-"
-	if len(p.SelectedScrapers) > 0 {
-		scrapersText = strings.Join(p.SelectedScrapers, ", ")
-	}
-
-	lines := []struct {
-		label string
-		value string
-	}{
-		{"ID", p.ID},
-		{"Slug", p.Slug},
-		{"Name", p.Name},
-		{"Version", fmt.Sprintf("%d", p.Version)},
-		{"Description", displayOrDash(p.Description)},
-		{"Source Dir", displayOrDash(p.SourceDir)},
-		{"Destination Dir", displayOrDash(p.DestinationDir)},
-		{"Selected Scrapers", scrapersText},
-		{"Overridden Sections", overridesText},
-	}
-	for _, line := range lines {
-		if _, err := fmt.Fprintf(w, "%-21s %s\n", line.label+":", line.value); err != nil {
+		effective, _ := cmd.Flags().GetBool("effective")
+		w := cmd.OutOrStdout()
+		if effective {
+			mergedCfg, _, err := commandutil.ResolveEffectiveConfig(baseCfg, p, nil, fmt.Sprintf("invalid merged config for profile %q", p.Slug))
+			if err != nil {
+				return err
+			}
+			yamlBytes, _ := yaml.Marshal(mergedCfg.WithScraperDefaults().Redact())
+			_, err = w.Write(yamlBytes)
 			return err
 		}
-	}
 
-	if len(sections) > 0 || p.DefaultApplyPlan != nil {
-		yamlBytes, _ := profile.MarshalYAML(p)
-		if _, err := fmt.Fprintln(w); err != nil {
-			return err
+		sections := profile.OverriddenSections(p.Overrides)
+		overridesText := "none"
+		if len(sections) > 0 {
+			overridesText = strings.Join(sections, ", ")
 		}
-		if _, err := w.Write(yamlBytes); err != nil {
-			return err
+		scrapersText := "-"
+		if len(p.SelectedScrapers) > 0 {
+			scrapersText = strings.Join(p.SelectedScrapers, ", ")
 		}
-	}
-	return nil
+
+		lines := []struct{ label, value string }{
+			{"ID", p.ID},
+			{"Slug", p.Slug},
+			{"Name", p.Name},
+			{"Version", fmt.Sprintf("%d", p.Version)},
+			{"Description", displayOrDash(p.Description)},
+			{"Source Dir", displayOrDash(p.SourceDir)},
+			{"Destination Dir", displayOrDash(p.DestinationDir)},
+			{"Selected Scrapers", scrapersText},
+			{"Overridden Sections", overridesText},
+		}
+		for _, line := range lines {
+			if _, err := fmt.Fprintf(w, "%-21s %s\n", line.label+":", line.value); err != nil {
+				return err
+			}
+		}
+
+		if len(sections) > 0 || p.DefaultApplyPlan != nil {
+			yamlBytes, _ := profile.MarshalYAML(p)
+			if _, err := fmt.Fprintln(w); err != nil {
+				return err
+			}
+			if _, err := w.Write(yamlBytes); err != nil {
+				return err
+			}
+		}
+		return nil
+	})
 }
 
 func runCreate(cmd *cobra.Command, rawName, configFile string) error {
 	ctx := cmd.Context()
-	baseCfg, db, err := openBaseConfigAndDB(ctx, configFile)
-	if err != nil {
-		return err
-	}
-	defer func() { _ = db.Close() }()
+	return withProfileDB(ctx, configFile, func(baseCfg *config.Config, db *database.DB) error {
+		repo := database.NewProfileRepository(db)
+		p := &profile.Profile{}
 
-	repo := database.NewProfileRepository(db)
-	p := &profile.Profile{}
-
-	cloneFrom, _ := cmd.Flags().GetString("clone-from")
-	if strings.TrimSpace(cloneFrom) != "" {
-		src, err := commandutil.LoadProfileFromRepo(ctx, repo, cloneFrom)
-		if err != nil {
-			return fmt.Errorf("source profile lookup failed: %w", err)
+		if cloneFrom, _ := cmd.Flags().GetString("clone-from"); strings.TrimSpace(cloneFrom) != "" {
+			src, err := commandutil.LoadProfileFromRepo(ctx, repo, cloneFrom)
+			if err != nil {
+				return fmt.Errorf("source profile lookup failed: %w", err)
+			}
+			p.CopyDefaultsFrom(src)
 		}
-		p.CopyDefaultsFrom(src)
-	}
 
-	p.Name = rawName
-	p.Slug, _ = cmd.Flags().GetString("slug")
-	profile.PrepareNew(p)
-	if cmd.Flags().Changed("description") {
-		p.Description, _ = cmd.Flags().GetString("description")
-	}
-	if cmd.Flags().Changed("source-dir") {
-		p.SourceDir, _ = cmd.Flags().GetString("source-dir")
-	}
-	if cmd.Flags().Changed("dest-dir") {
-		p.DestinationDir, _ = cmd.Flags().GetString("dest-dir")
-	}
+		p.Name = rawName
+		p.Slug, _ = cmd.Flags().GetString("slug")
+		profile.PrepareNew(p)
+		for _, field := range []struct {
+			flag string
+			dst  *string
+		}{
+			{"description", &p.Description},
+			{"source-dir", &p.SourceDir},
+			{"dest-dir", &p.DestinationDir},
+		} {
+			if cmd.Flags().Changed(field.flag) {
+				*field.dst, _ = cmd.Flags().GetString(field.flag)
+			}
+		}
 
-	if err := persistNewProfile(ctx, baseCfg, repo, p); err != nil {
+		if err := persistNewProfile(ctx, baseCfg, repo, p); err != nil {
+			return err
+		}
+		_, err := fmt.Fprintf(cmd.OutOrStdout(), "Created profile %q (slug: %s, id: %s)\n", p.Name, p.Slug, p.ID)
 		return err
-	}
-
-	_, err = fmt.Fprintf(cmd.OutOrStdout(), "Created profile %q (slug: %s, id: %s)\n", p.Name, p.Slug, p.ID)
-	return err
+	})
 }
 
 func runDelete(cmd *cobra.Command, key, configFile string) error {
 	ctx := cmd.Context()
-	_, db, err := openBaseConfigAndDB(ctx, configFile)
-	if err != nil {
+	return withProfileDB(ctx, configFile, func(_ *config.Config, db *database.DB) error {
+		repo := database.NewProfileRepository(db)
+		existing, err := commandutil.LoadProfileFromRepo(ctx, repo, key)
+		if err != nil {
+			return err
+		}
+		if err := repo.Delete(ctx, existing.ID); err != nil {
+			return fmt.Errorf("failed to delete profile %q: %w", key, err)
+		}
+		_, err = fmt.Fprintf(cmd.OutOrStdout(), "Deleted profile %q (slug: %s, id: %s)\n", existing.Name, existing.Slug, existing.ID)
 		return err
-	}
-	defer func() { _ = db.Close() }()
-
-	repo := database.NewProfileRepository(db)
-	existing, err := commandutil.LoadProfileFromRepo(ctx, repo, key)
-	if err != nil {
-		return err
-	}
-	if err := repo.Delete(ctx, existing.ID); err != nil {
-		return fmt.Errorf("failed to delete profile %q: %w", key, err)
-	}
-	_, err = fmt.Fprintf(cmd.OutOrStdout(), "Deleted profile %q (slug: %s, id: %s)\n", existing.Name, existing.Slug, existing.ID)
-	return err
+	})
 }
 
 func runExport(cmd *cobra.Command, key, configFile string) error {
 	ctx := cmd.Context()
-	_, db, err := openBaseConfigAndDB(ctx, configFile)
-	if err != nil {
-		return err
-	}
-	defer func() { _ = db.Close() }()
+	return withProfileDB(ctx, configFile, func(_ *config.Config, db *database.DB) error {
+		p, err := commandutil.LoadProfileByKeyWithDB(ctx, db, key)
+		if err != nil {
+			return err
+		}
+		yamlBytes, _ := profile.MarshalYAML(p)
 
-	p, err := commandutil.LoadProfileByKeyWithDB(ctx, db, key)
-	if err != nil {
+		outputPath, _ := cmd.Flags().GetString("output")
+		trimmedOut := strings.TrimSpace(outputPath)
+		if trimmedOut == "" || trimmedOut == "-" {
+			_, err := cmd.OutOrStdout().Write(yamlBytes)
+			return err
+		}
+		if err := os.WriteFile(trimmedOut, yamlBytes, 0o644); err != nil {
+			return fmt.Errorf("failed to write profile YAML to %s: %w", trimmedOut, err)
+		}
+		_, err = fmt.Fprintf(cmd.OutOrStdout(), "Exported profile %q to %s\n", p.Slug, trimmedOut)
 		return err
-	}
-	yamlBytes, _ := profile.MarshalYAML(p)
-
-	outputPath, _ := cmd.Flags().GetString("output")
-	trimmedOut := strings.TrimSpace(outputPath)
-	if trimmedOut == "" || trimmedOut == "-" {
-		_, err := cmd.OutOrStdout().Write(yamlBytes)
-		return err
-	}
-
-	if err := os.WriteFile(trimmedOut, yamlBytes, 0o644); err != nil {
-		return fmt.Errorf("failed to write profile YAML to %s: %w", trimmedOut, err)
-	}
-	_, err = fmt.Fprintf(cmd.OutOrStdout(), "Exported profile %q to %s\n", p.Slug, trimmedOut)
-	return err
+	})
 }
 
 func runImport(cmd *cobra.Command, inputPath, configFile string) error {
@@ -372,17 +295,11 @@ func runImport(cmd *cobra.Command, inputPath, configFile string) error {
 	profile.PrepareNew(p)
 
 	ctx := cmd.Context()
-	baseCfg, db, err := openBaseConfigAndDB(ctx, configFile)
-	if err != nil {
+	return withProfileDB(ctx, configFile, func(baseCfg *config.Config, db *database.DB) error {
+		if err := persistNewProfile(ctx, baseCfg, database.NewProfileRepository(db), p); err != nil {
+			return err
+		}
+		_, err := fmt.Fprintf(cmd.OutOrStdout(), "Imported profile %q (slug: %s, id: %s)\n", p.Name, p.Slug, p.ID)
 		return err
-	}
-	defer func() { _ = db.Close() }()
-
-	repo := database.NewProfileRepository(db)
-	if err := persistNewProfile(ctx, baseCfg, repo, p); err != nil {
-		return err
-	}
-
-	_, err = fmt.Fprintf(cmd.OutOrStdout(), "Imported profile %q (slug: %s, id: %s)\n", p.Name, p.Slug, p.ID)
-	return err
+	})
 }

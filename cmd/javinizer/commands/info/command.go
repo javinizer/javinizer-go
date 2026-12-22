@@ -5,6 +5,7 @@ import (
 
 	"github.com/spf13/cobra"
 
+	"github.com/javinizer/javinizer-go/cmd/javinizer/commands/internal/cliutil"
 	"github.com/javinizer/javinizer-go/internal/commandutil"
 	"github.com/javinizer/javinizer-go/internal/config"
 	"github.com/javinizer/javinizer-go/internal/update"
@@ -13,13 +14,9 @@ import (
 
 // NewCommand creates the info command
 func NewCommand() *cobra.Command {
-	infoCmd := &cobra.Command{
-		Use:   "info",
-		Short: "Show configuration and scraper information",
-		RunE: func(cmd *cobra.Command, args []string) error {
-			return run(cmd, commandutil.ResolveConfigPath(cmd))
-		},
-	}
+	infoCmd := cliutil.ResolvedConfigCmd("info", "Show configuration and scraper information", nil, func(cmd *cobra.Command, _ []string, configFile string) error {
+		return run(cmd, configFile)
+	})
 	infoCmd.Flags().String("profile", "", "Profile name, slug, or ID to inspect")
 	return infoCmd
 }
@@ -31,38 +28,27 @@ func run(cmd *cobra.Command, configFile string) error {
 		return err
 	}
 
-	if _, err := fmt.Fprintln(cmd.OutOrStdout(), "=== Javinizer Configuration ==="); err != nil {
-		return err
-	}
-	if _, err := fmt.Fprintf(cmd.OutOrStdout(), "Config file: %s\n", configFile); err != nil {
-		return err
+	w := cmd.OutOrStdout()
+	headerLines := []string{
+		"=== Javinizer Configuration ===",
+		fmt.Sprintf("Config file: %s", configFile),
 	}
 	if prof != nil {
-		if _, err := fmt.Fprintf(cmd.OutOrStdout(), "Profile: %s (%s)\n", prof.Name, prof.Slug); err != nil {
-			return err
-		}
+		headerLines = append(headerLines, fmt.Sprintf("Profile: %s (%s)", prof.Name, prof.Slug))
 		if prof.SourceDir != "" {
-			if _, err := fmt.Fprintf(cmd.OutOrStdout(), "Profile source dir: %s\n", prof.SourceDir); err != nil {
-				return err
-			}
+			headerLines = append(headerLines, fmt.Sprintf("Profile source dir: %s", prof.SourceDir))
 		}
 		if prof.DestinationDir != "" {
-			if _, err := fmt.Fprintf(cmd.OutOrStdout(), "Profile destination dir: %s\n", prof.DestinationDir); err != nil {
-				return err
-			}
+			headerLines = append(headerLines, fmt.Sprintf("Profile destination dir: %s", prof.DestinationDir))
 		}
 	}
-	if _, err := fmt.Fprintf(cmd.OutOrStdout(), "Database: %s (%s)\n", cfg.Database.DSN, cfg.Database.Type); err != nil {
-		return err
-	}
-	if _, err := fmt.Fprintf(cmd.OutOrStdout(), "Server: %s:%d\n\n", cfg.Server.Host, cfg.Server.Port); err != nil {
-		return err
-	}
-
-	if _, err := fmt.Fprintln(cmd.OutOrStdout(), "Scrapers:"); err != nil {
-		return err
-	}
-	if _, err := fmt.Fprintf(cmd.OutOrStdout(), "  Priority: %v\n", cfg.Scrapers.Priority); err != nil {
+	headerLines = append(headerLines,
+		fmt.Sprintf("Database: %s (%s)", cfg.Database.DSN, cfg.Database.Type),
+		fmt.Sprintf("Server: %s:%d\n", cfg.Server.Host, cfg.Server.Port),
+		"Scrapers:",
+		fmt.Sprintf("  Priority: %v", cfg.Scrapers.Priority),
+	)
+	if err := cliutil.WriteLines(w, headerLines...); err != nil {
 		return err
 	}
 
@@ -72,54 +58,38 @@ func run(cmd *cobra.Command, configFile string) error {
 	}
 	defer func() { _ = deps.Close() }()
 
+	lines := make([]string, 0, len(cfg.Scrapers.Priority)+6)
 	for _, name := range cfg.Scrapers.Priority {
 		settings := cfg.Scrapers.ResolvedSettings(name)
 		displayName := name
 		if provider, exists := deps.ScraperRegistry.GetOptions(name); exists {
 			displayName = provider.DisplayTitle
 		}
-		if _, err := fmt.Fprintf(cmd.OutOrStdout(), "  - %s: %v\n", displayName, settings.Enabled); err != nil {
-			return err
-		}
+		lines = append(lines, fmt.Sprintf("  - %s: %v", displayName, settings.Enabled))
 	}
-	if _, err := fmt.Fprintln(cmd.OutOrStdout()); err != nil {
+	lines = append(lines,
+		"",
+		"Output:",
+		fmt.Sprintf("  - Folder format: %s", cfg.Output.Template.FolderFormat),
+		fmt.Sprintf("  - File format: %s", cfg.Output.Template.FileFormat),
+		fmt.Sprintf("  - Download cover: %v", cfg.Output.Download.DownloadCover),
+		fmt.Sprintf("  - Download extrafanart: %v", cfg.Output.Download.DownloadExtrafanart),
+	)
+	if err := cliutil.WriteLines(w, lines...); err != nil {
 		return err
 	}
 
-	if _, err := fmt.Fprintln(cmd.OutOrStdout(), "Output:"); err != nil {
-		return err
-	}
-	if _, err := fmt.Fprintf(cmd.OutOrStdout(), "  - Folder format: %s\n", cfg.Output.Template.FolderFormat); err != nil {
-		return err
-	}
-	if _, err := fmt.Fprintf(cmd.OutOrStdout(), "  - File format: %s\n", cfg.Output.Template.FileFormat); err != nil {
-		return err
-	}
-	if _, err := fmt.Fprintf(cmd.OutOrStdout(), "  - Download cover: %v\n", cfg.Output.Download.DownloadCover); err != nil {
-		return err
-	}
-	if _, err := fmt.Fprintf(cmd.OutOrStdout(), "  - Download extrafanart: %v\n", cfg.Output.Download.DownloadExtrafanart); err != nil {
-		return err
-	}
-
-	if err := printUpdateStatus(cmd, cfg); err != nil {
-		return err
-	}
-
-	return nil
+	return printUpdateStatus(cmd, cfg)
 }
 
 func printUpdateStatus(cmd *cobra.Command, cfg *config.Config) error {
-	if _, err := fmt.Fprintln(cmd.OutOrStdout(), "\nUpdate:"); err != nil {
-		return err
-	}
-	if _, err := fmt.Fprintf(cmd.OutOrStdout(), "  - Current version: %s\n", version.Short()); err != nil {
-		return err
-	}
-	if _, err := fmt.Fprintf(cmd.OutOrStdout(), "  - Update enabled: %v\n", cfg.System.VersionCheckEnabled); err != nil {
-		return err
-	}
-	if _, err := fmt.Fprintf(cmd.OutOrStdout(), "  - Check interval: %d hours\n", cfg.System.VersionCheckIntervalHours); err != nil {
+	w := cmd.OutOrStdout()
+	if err := cliutil.WriteLines(w,
+		"\nUpdate:",
+		fmt.Sprintf("  - Current version: %s", version.Short()),
+		fmt.Sprintf("  - Update enabled: %v", cfg.System.VersionCheckEnabled),
+		fmt.Sprintf("  - Check interval: %d hours", cfg.System.VersionCheckIntervalHours),
+	); err != nil {
 		return err
 	}
 
@@ -128,37 +98,22 @@ func printUpdateStatus(cmd *cobra.Command, cfg *config.Config) error {
 		VersionCheckIntervalHours: cfg.System.VersionCheckIntervalHours,
 		StableOnly:                cfg.System.VersionCheckStableOnly,
 	})
-	ctx := cmd.Context()
-	state, _ := service.GetStatus(ctx)
+	state, _ := service.GetStatus(cmd.Context())
 
 	if state.Source == update.UpdateSourceDisabled {
-		_, err := fmt.Fprintln(cmd.OutOrStdout(), "  - Updates are disabled in config")
-		return err
+		return cliutil.WriteLines(w, "  - Updates are disabled in config")
 	}
-
 	if state.Source == update.UpdateSourceNone || state.CheckedAt == "" {
-		if _, err := fmt.Fprintln(cmd.OutOrStdout(), "  - Last checked: never"); err != nil {
-			return err
-		}
-		_, err := fmt.Fprintln(cmd.OutOrStdout(), "  - Latest version: (unknown)")
-		return err
+		return cliutil.WriteLines(w, "  - Last checked: never", "  - Latest version: (unknown)")
 	}
 
-	if _, err := fmt.Fprintf(cmd.OutOrStdout(), "  - Last checked: %s\n", state.CheckedAt); err != nil {
-		return err
+	lines := []string{
+		fmt.Sprintf("  - Last checked: %s", state.CheckedAt),
+		fmt.Sprintf("  - Latest version: %s", state.Version),
+		fmt.Sprintf("  - Update available: %v", state.Available),
 	}
-	if _, err := fmt.Fprintf(cmd.OutOrStdout(), "  - Latest version: %s\n", state.Version); err != nil {
-		return err
-	}
-	if _, err := fmt.Fprintf(cmd.OutOrStdout(), "  - Update available: %v\n", state.Available); err != nil {
-		return err
-	}
-
 	if state.Prerelease && !update.IsPrerelease(version.Short()) {
-		if _, err := fmt.Fprintln(cmd.OutOrStdout(), "  - Warning: Latest version is a prerelease"); err != nil {
-			return err
-		}
+		lines = append(lines, "  - Warning: Latest version is a prerelease")
 	}
-
-	return nil
+	return cliutil.WriteLines(w, lines...)
 }

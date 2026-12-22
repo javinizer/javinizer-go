@@ -9,6 +9,7 @@ import (
 	"os"
 	"strings"
 
+	"github.com/javinizer/javinizer-go/cmd/javinizer/commands/internal/cliutil"
 	"github.com/javinizer/javinizer-go/internal/commandutil"
 	"github.com/javinizer/javinizer-go/internal/config"
 	"github.com/javinizer/javinizer-go/internal/logging"
@@ -40,12 +41,24 @@ Subcommands:
   search    Look up a dvd_id or content_id locally (for verification).`,
 	}
 	cmd.AddCommand(
-		newDownloadCmd(),
+		cliutil.ResolvedConfigCmd("download", "Download the latest r18.dev dump and build the lookup database", nil, func(c *cobra.Command, _ []string, cfgFile string) error {
+			return runDownload(c.Context(), c.OutOrStdout(), cfgFile, false)
+		}),
 		newUpdateCmd(),
-		newStatusCmd(),
-		newSearchCmd(),
+		cliutil.ResolvedConfigCmd("status", "Show local dump statistics (rows, source date, size)", nil, func(c *cobra.Command, _ []string, cfgFile string) error {
+			return runStatus(c.OutOrStdout(), cfgFile)
+		}),
+		cliutil.ResolvedConfigCmd("search <id>", "Look up a dvd_id or content_id in the local dump", cobra.ExactArgs(1), func(c *cobra.Command, args []string, cfgFile string) error {
+			return runSearch(c.OutOrStdout(), cfgFile, args[0])
+		}),
 	)
 	return cmd
+}
+
+func newUpdateCmd() *cobra.Command {
+	return cliutil.ResolvedConfigCmd("update", "Re-download the dump only if a newer version is available", nil, func(c *cobra.Command, _ []string, cfgFile string) error {
+		return runDownload(c.Context(), c.OutOrStdout(), cfgFile, true)
+	})
 }
 
 func resolveDumpPath(cfg *config.Config) string {
@@ -54,51 +67,6 @@ func resolveDumpPath(cfg *config.Config) string {
 		path = commandutil.DefaultR18DevDumpPath
 	}
 	return path
-}
-
-func newDownloadCmd() *cobra.Command {
-	return &cobra.Command{
-		Use:   "download",
-		Short: "Download the latest r18.dev dump and build the lookup database",
-		RunE: func(cmd *cobra.Command, args []string) error {
-			configFile := commandutil.ResolveConfigPath(cmd)
-			return runDownload(cmd.Context(), cmd.OutOrStdout(), configFile, false)
-		},
-	}
-}
-
-func newUpdateCmd() *cobra.Command {
-	return &cobra.Command{
-		Use:   "update",
-		Short: "Re-download the dump only if a newer version is available",
-		RunE: func(cmd *cobra.Command, args []string) error {
-			configFile := commandutil.ResolveConfigPath(cmd)
-			return runDownload(cmd.Context(), cmd.OutOrStdout(), configFile, true)
-		},
-	}
-}
-
-func newStatusCmd() *cobra.Command {
-	return &cobra.Command{
-		Use:   "status",
-		Short: "Show local dump statistics (rows, source date, size)",
-		RunE: func(cmd *cobra.Command, args []string) error {
-			configFile := commandutil.ResolveConfigPath(cmd)
-			return runStatus(cmd.OutOrStdout(), configFile)
-		},
-	}
-}
-
-func newSearchCmd() *cobra.Command {
-	return &cobra.Command{
-		Use:   "search <id>",
-		Short: "Look up a dvd_id or content_id in the local dump",
-		Args:  cobra.ExactArgs(1),
-		RunE: func(cmd *cobra.Command, args []string) error {
-			configFile := commandutil.ResolveConfigPath(cmd)
-			return runSearch(cmd.OutOrStdout(), configFile, args[0])
-		},
-	}
 }
 
 func runDownload(ctx context.Context, w io.Writer, configFile string, updateOnly bool) error {

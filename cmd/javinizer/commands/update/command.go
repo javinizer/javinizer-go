@@ -7,6 +7,7 @@ import (
 
 	"github.com/spf13/cobra"
 
+	"github.com/javinizer/javinizer-go/cmd/javinizer/commands/internal/cliutil"
 	"github.com/javinizer/javinizer-go/internal/commandutil"
 	"github.com/javinizer/javinizer-go/internal/workflow"
 )
@@ -70,16 +71,8 @@ func Run(cmd *cobra.Command, args []string, configFile string) error {
 	scalarStrategyStr, _ := cmd.Flags().GetString("scalar-strategy")
 	arrayStrategyStr, _ := cmd.Flags().GetString("array-strategy")
 
-	var downloadOverride *bool
-	if cmd.Flags().Changed("download") {
-		v := downloadMedia
-		downloadOverride = &v
-	}
-	var extrafanartOverride *bool
-	if cmd.Flags().Changed("extrafanart") {
-		v := downloadExtrafanart
-		extrafanartOverride = &v
-	}
+	downloadOverride := cliutil.ChangedBoolPtr(cmd, "download", downloadMedia)
+	extrafanartOverride := cliutil.ChangedBoolPtr(cmd, "extrafanart", downloadExtrafanart)
 
 	if preset != "" {
 		fmt.Fprintf(w, "Using preset: %s\n", preset)

@@ -1,19 +1,13 @@
 package tui
 
-import (
-	tea "github.com/charmbracelet/bubbletea"
-
-	"github.com/javinizer/javinizer-go/internal/tui/localization"
-)
+import tea "github.com/charmbracelet/bubbletea"
 
 type console struct {
-	width      int
-	height     int
+	panelBase
 	entries    []string
 	maxEntries int
 	autoScroll bool
 	scroll     int
-	localizer  *localization.Localizer
 }
 
 func newConsole() *console {
@@ -21,28 +15,7 @@ func newConsole() *console {
 		entries:    make([]string, 0),
 		maxEntries: 1000,
 		autoScroll: true,
-		scroll:     0,
 	}
-}
-
-func (c *console) SetLocalizer(l *localization.Localizer) {
-	c.localizer = l
-}
-
-func (c *console) loc(id string, template ...map[string]any) string {
-	if c.localizer == nil {
-		return id
-	}
-	return c.localizer.Localize(id, template...)
-}
-
-func (c *console) SetSize(width, height int) {
-	c.width = width
-	c.height = height
-}
-
-func (c *console) Init() tea.Cmd {
-	return nil
 }
 
 func (c *console) Update(msg tea.Msg) (tea.Model, tea.Cmd) {

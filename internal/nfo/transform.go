@@ -235,6 +235,22 @@ func (g *Generator) resolveCreditDisplayName(credit models.MovieCredit) string {
 	return name
 }
 
+func (g *Generator) applyActorDisplayFields(act *actor, actress *models.Actress, name string, skipSelfAlt bool) {
+	if g.config.AddGenericRole {
+		act.Role = "Actress"
+	}
+	if actress == nil {
+		return
+	}
+	if g.config.AltNameRole && actress.JapaneseName != "" &&
+		(!skipSelfAlt || models.NormalizeActressNameKey(actress.JapaneseName) != normalizeActressNameForDedup(name)) {
+		act.Role = actress.JapaneseName
+	}
+	if g.config.IncludeActressImages && actress.ThumbURL != "" {
+		act.Thumb = actress.ThumbURL
+	}
+}
+
 func (g *Generator) buildActorsFromCreditsForMovie(credits []models.MovieCredit, contentID string, authority []models.MovieCredit) []actor {
 	if len(credits) == 0 {
 		return nil
@@ -243,29 +259,20 @@ func (g *Generator) buildActorsFromCreditsForMovie(credits []models.MovieCredit,
 	seen := make(map[string]struct{}, len(credits))
 	for i := range credits {
 		credit := credits[i]
-		if credit.Suppressed {
+		if credit.Suppressed || (credit.Actress != nil && !credit.Actress.Verified && credit.Actress.AmbiguityQuarantined) {
 			continue
-		}
-		if credit.Actress != nil {
-			if !credit.Actress.Verified && credit.Actress.AmbiguityQuarantined {
-				continue
-			}
 		}
 		name := g.resolveCreditDisplayName(credit)
 		if strings.TrimSpace(name) == "" {
 			continue
 		}
-		nameKey := normalizeActressNameForDedup(name)
-		if nameKey != "" {
+		if nameKey := normalizeActressNameForDedup(name); nameKey != "" {
 			if _, exists := seen[nameKey]; exists {
 				continue
 			}
 			seen[nameKey] = struct{}{}
 		}
-		act := actor{
-			Name:  name,
-			Order: len(actors),
-		}
+		act := actor{Name: name, Order: len(actors)}
 		if contentID != "" && credit.ID != 0 && credit.MovieContentID == contentID {
 			selection := "canonical"
 			canonical := ""
@@ -280,17 +287,7 @@ func (g *Generator) buildActorsFromCreditsForMovie(credits []models.MovieCredit,
 			}
 			act.PresentationLinks = []actorPresentationLink{{Selection: selection, Version: "1", MovieContentID: contentID, CreditID: strconv.FormatUint(uint64(credit.ID), 10)}}
 		}
-		if g.config.AddGenericRole {
-			act.Role = "Actress"
-		}
-		actress := credit.Actress
-		if g.config.AltNameRole && actress != nil && actress.JapaneseName != "" &&
-			models.NormalizeActressNameKey(actress.JapaneseName) != normalizeActressNameForDedup(name) {
-			act.Role = actress.JapaneseName
-		}
-		if g.config.IncludeActressImages && actress != nil && actress.ThumbURL != "" {
-			act.Thumb = actress.ThumbURL
-		}
+		g.applyActorDisplayFields(&act, credit.Actress, name, true)
 		actors = append(actors, act)
 	}
 	stripAmbiguousGeneratedLinks(actors, authority, contentID)
@@ -330,23 +327,8 @@ func (g *Generator) buildActors(movieActresses []models.Actress) []actor {
 			seenNames[nameKey] = struct{}{}
 		}
 
-		act := actor{
-			Name:  actorName,
-			Order: len(actors),
-		}
-
-		if g.config.AddGenericRole {
-			act.Role = "Actress"
-		}
-
-		if g.config.AltNameRole && a.JapaneseName != "" {
-			act.Role = a.JapaneseName
-		}
-
-		if g.config.IncludeActressImages && a.ThumbURL != "" {
-			act.Thumb = a.ThumbURL
-		}
-
+		act := actor{Name: actorName, Order: len(actors)}
+		g.applyActorDisplayFields(&act, &a, actorName, false)
 		actors = append(actors, act)
 	}
 
@@ -400,80 +382,41 @@ func (g *Generator) buildNFO(input nfoInput) *Movie {
 		Maker:         input.maker,
 		Label:         input.label,
 		Set:           SetString(input.series),
+		ReleaseDate:   input.releaseDate,
+		Premiered:     input.releaseDate,
+		Fanart:        input.fanart,
+		Trailer:       input.trailerURL,
+		FileInfo:      input.fileInfo,
+		OriginalPath:  input.originalPath,
+		Tagline:       input.tagline,
+		Credits:       input.credits,
 	}
 
 	if input.contentID != "" {
-		nfo.UniqueID = append(nfo.UniqueID, uniqueID{
-			Type:    "contentid",
-			Default: true,
-			Value:   input.contentID,
-		})
-	}
-
-	if input.releaseDate != "" {
-		nfo.ReleaseDate = input.releaseDate
-		nfo.Premiered = input.releaseDate
+		nfo.UniqueID = []uniqueID{{Type: "contentid", Default: true, Value: input.contentID}}
 	}
 	if input.year > 0 {
 		nfo.Year = input.year
 	}
-
 	if input.runtime > 0 {
 		nfo.Runtime = input.runtime
 	}
-
 	if input.rating != nil {
-		nfo.Ratings = ratings{
-			Rating: []rating{
-				{
-					Name:    input.rating.source,
-					Max:     input.rating.max,
-					Default: true,
-					Value:   input.rating.score,
-					Votes:   input.rating.votes,
-				},
-			},
-		}
+		nfo.Ratings = ratings{Rating: []rating{{
+			Name: input.rating.source, Max: input.rating.max, Default: true, Value: input.rating.score, Votes: input.rating.votes,
+		}}}
 	}
-
 	if len(input.actors) > 0 {
 		nfo.Actors = input.actors
 	}
-
 	if len(input.genres) > 0 {
 		nfo.Genres = input.genres
 	}
-
 	if len(input.thumbs) > 0 {
 		nfo.Thumb = input.thumbs
 	}
-
-	if input.fanart != nil {
-		nfo.Fanart = input.fanart
-	}
-
-	if input.trailerURL != "" {
-		nfo.Trailer = input.trailerURL
-	}
-
-	if input.fileInfo != nil {
-		nfo.FileInfo = input.fileInfo
-	}
-
-	if input.originalPath != "" {
-		nfo.OriginalPath = input.originalPath
-	}
-
 	if len(input.tags) > 0 {
 		nfo.Tags = input.tags
-	}
-
-	if input.tagline != "" {
-		nfo.Tagline = input.tagline
-	}
-
-	if input.credits != "" {
-		nfo.Credits = input.credits
 	}
 
 	return nfo

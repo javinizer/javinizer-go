@@ -6,6 +6,7 @@ import (
 
 	"github.com/spf13/cobra"
 
+	"github.com/javinizer/javinizer-go/cmd/javinizer/commands/internal/cliutil"
 	"github.com/javinizer/javinizer-go/internal/commandutil"
 	"github.com/javinizer/javinizer-go/internal/workflow"
 )
@@ -73,26 +74,10 @@ func Run(cmd *cobra.Command, args []string, configFile string) error {
 		return fmt.Errorf("--link-mode can only be used when --move is disabled")
 	}
 
-	var moveOverride *bool
-	if cmd.Flags().Changed("move") {
-		v := moveFiles
-		moveOverride = &v
-	}
-	var nfoOverride *bool
-	if cmd.Flags().Changed("nfo") {
-		v := generateNFO
-		nfoOverride = &v
-	}
-	var downloadOverride *bool
-	if cmd.Flags().Changed("download") {
-		v := downloadMedia
-		downloadOverride = &v
-	}
-	var extrafanartOverride *bool
-	if cmd.Flags().Changed("extrafanart") {
-		v := downloadExtrafanart
-		extrafanartOverride = &v
-	}
+	moveOverride := cliutil.ChangedBoolPtr(cmd, "move", moveFiles)
+	nfoOverride := cliutil.ChangedBoolPtr(cmd, "nfo", generateNFO)
+	downloadOverride := cliutil.ChangedBoolPtr(cmd, "download", downloadMedia)
+	extrafanartOverride := cliutil.ChangedBoolPtr(cmd, "extrafanart", downloadExtrafanart)
 
 	operationLabel := "COPY"
 	if moveFiles {

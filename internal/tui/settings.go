@@ -5,7 +5,6 @@ import (
 	"strings"
 
 	tea "github.com/charmbracelet/bubbletea"
-	"github.com/javinizer/javinizer-go/internal/tui/localization"
 )
 
 const (
@@ -49,12 +48,10 @@ func (s *settingsView) languageDisplayName(lang string) string {
 }
 
 type settingsView struct {
-	width     int
-	height    int
-	cursor    int
-	settings  settingsSnapshot
-	language  string
-	localizer *localization.Localizer
+	panelBase
+	cursor   int
+	settings settingsSnapshot
+	language string
 }
 
 func newSettingsView() *settingsView {
@@ -69,30 +66,7 @@ func newSettingsView() *settingsView {
 	}
 }
 
-func (s *settingsView) SetSize(width, height int) {
-	s.width = width
-	s.height = height
-}
-
-func (s *settingsView) SetLocalizer(l *localization.Localizer) {
-	s.localizer = l
-}
-
-//nolint:unparam // variadic for API consistency with other components
-func (s *settingsView) loc(id string, template ...map[string]any) string {
-	if s.localizer == nil {
-		return id
-	}
-	return s.localizer.Localize(id, template...)
-}
-
-func (s *settingsView) Init() tea.Cmd {
-	return nil
-}
-
-func (s *settingsView) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
-	return s, nil
-}
+func (s *settingsView) Update(msg tea.Msg) (tea.Model, tea.Cmd) { return s, nil }
 
 func (s *settingsView) UpdateSettings(cursor int, settings settingsSnapshot, language string) {
 	s.cursor = cursor
@@ -149,28 +123,8 @@ func (s *settingsView) View() string {
 }
 
 func (s *settingsView) toggleEnabled(index int) bool {
-	switch index {
-	case 0:
-		return s.settings.DryRun
-	case 1:
-		return s.settings.ForceUpdate
-	case 2:
-		return s.settings.ForceRefresh
-	case 3:
-		return s.settings.MoveFiles
-	case 4:
-		return s.settings.ScrapeEnabled
-	case 5:
-		return s.settings.DownloadEnabled
-	case 6:
-		return s.settings.DownloadExtrafanart
-	case 7:
-		return s.settings.OrganizeEnabled
-	case 8:
-		return s.settings.NFOEnabled
-	case 9:
-		return s.settings.UpdateMode
-	default:
-		return false
+	if index >= 0 && index < len(settingToggles) {
+		return *settingToggles[index].field(&s.settings)
 	}
+	return false
 }

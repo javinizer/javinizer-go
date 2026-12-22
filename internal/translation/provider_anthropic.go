@@ -1,7 +1,6 @@
 package translation
 
 import (
-	"bytes"
 	"context"
 	"encoding/json"
 	"fmt"
@@ -30,10 +29,7 @@ func (p *AnthropicProvider) Translate(ctx context.Context, sourceLang, targetLan
 	if p == nil {
 		return nil, fmt.Errorf("nil receiver: *AnthropicProvider")
 	}
-	baseURL := strings.TrimRight(strings.TrimSpace(p.cfg.Anthropic.BaseURL), "/")
-	if baseURL == "" {
-		baseURL = "https://api.anthropic.com"
-	}
+	baseURL := resolveBaseURL(p.cfg.Anthropic.BaseURL, "https://api.anthropic.com")
 
 	apiKey := strings.TrimSpace(p.cfg.Anthropic.APIKey)
 	if apiKey == "" {
@@ -70,16 +66,10 @@ func (a *anthropicChatAdapter) BuildRequest(ctx context.Context, baseURL, model 
 		"system":     systemPrompt,
 		"messages":   []anthropicMessage{{Role: "user", Content: userPrompt}},
 	}
-	body, _ := json.Marshal(requestBody)
-
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, baseURL+"/v1/messages", bytes.NewReader(body))
-	if err != nil {
-		return nil, err
-	}
-	req.Header.Set("x-api-key", a.apiKey)
-	req.Header.Set("anthropic-version", "2023-06-01")
-	req.Header.Set("Content-Type", "application/json")
-	return req, nil
+	return newJSONPostRequest(ctx, baseURL+"/v1/messages", requestBody, map[string]string{
+		"x-api-key":         a.apiKey,
+		"anthropic-version": "2023-06-01",
+	})
 }
 
 func (a *anthropicChatAdapter) DecodeResponse(providerName string, respBody []byte, textCount int) (*translationResult, error) {

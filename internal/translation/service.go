@@ -70,43 +70,38 @@ func fieldKey(f TranslationField) string {
 	return f.FieldName
 }
 
+type translationStringFieldSpec struct {
+	name      string
+	enabled   func(Config) bool
+	moviePtr  func(*models.Movie) *string
+	recordPtr func(*models.MovieTranslation) *string
+}
+
+var translationStringFieldSpecs = []translationStringFieldSpec{
+	{"title", func(c Config) bool { return c.Fields.Title }, func(m *models.Movie) *string { return &m.Title }, func(r *models.MovieTranslation) *string { return &r.Title }},
+	{"original_title", func(c Config) bool { return c.Fields.OriginalTitle }, func(m *models.Movie) *string { return &m.OriginalTitle }, func(r *models.MovieTranslation) *string { return &r.OriginalTitle }},
+	{"description", func(c Config) bool { return c.Fields.Description }, func(m *models.Movie) *string { return &m.Description }, func(r *models.MovieTranslation) *string { return &r.Description }},
+	{"director", func(c Config) bool { return c.Fields.Director }, func(m *models.Movie) *string { return &m.Director }, func(r *models.MovieTranslation) *string { return &r.Director }},
+	{"maker", func(c Config) bool { return c.Fields.Maker }, func(m *models.Movie) *string { return &m.Maker }, func(r *models.MovieTranslation) *string { return &r.Maker }},
+	{"label", func(c Config) bool { return c.Fields.Label }, func(m *models.Movie) *string { return &m.Label }, func(r *models.MovieTranslation) *string { return &r.Label }},
+	{"series", func(c Config) bool { return c.Fields.Series }, func(m *models.Movie) *string { return &m.Series }, func(r *models.MovieTranslation) *string { return &r.Series }},
+}
+
 // BuildTranslationPlan creates a TranslationPlan from the movie based on config.
 func (s *Service) BuildTranslationPlan(scraped *models.Movie, targetLang, sourceLang, sourceLabel string) TranslationPlan {
 	fields := s.cfg.Fields
 	var planFields []TranslationField
 
 	queue := func(fieldName, text string, idx int) {
-		trimmed := strings.TrimSpace(text)
-		if trimmed == "" {
-			return
+		if trimmed := strings.TrimSpace(text); trimmed != "" {
+			planFields = append(planFields, TranslationField{FieldName: fieldName, Index: idx, Text: trimmed})
 		}
-		planFields = append(planFields, TranslationField{
-			FieldName: fieldName,
-			Index:     idx,
-			Text:      trimmed,
-		})
 	}
 
-	if fields.Title {
-		queue("title", scraped.Title, -1)
-	}
-	if fields.OriginalTitle {
-		queue("original_title", scraped.OriginalTitle, -1)
-	}
-	if fields.Description {
-		queue("description", scraped.Description, -1)
-	}
-	if fields.Director {
-		queue("director", scraped.Director, -1)
-	}
-	if fields.Maker {
-		queue("maker", scraped.Maker, -1)
-	}
-	if fields.Label {
-		queue("label", scraped.Label, -1)
-	}
-	if fields.Series {
-		queue("series", scraped.Series, -1)
+	for _, spec := range translationStringFieldSpecs {
+		if spec.enabled(s.cfg) {
+			queue(spec.name, *spec.moviePtr(scraped), -1)
+		}
 	}
 	if fields.Genres {
 		for i := range scraped.Genres {
@@ -115,11 +110,7 @@ func (s *Service) BuildTranslationPlan(scraped *models.Movie, targetLang, source
 	}
 	if fields.Actresses {
 		for i := range scraped.Actresses {
-			name := actressDisplayTitle(scraped.Actresses[i])
-			if strings.TrimSpace(name) == "" {
-				continue
-			}
-			queue("actress", name, i)
+			queue("actress", actressDisplayTitle(scraped.Actresses[i]), i)
 		}
 	}
 
@@ -158,42 +149,17 @@ func applyTranslatedField(scraped *models.Movie, field TranslationField, transla
 		translatedRecord.SourceName = plan.SourceLabel
 	}
 
+	for _, spec := range translationStringFieldSpecs {
+		if spec.name == field.FieldName {
+			*spec.recordPtr(translatedRecord) = translated
+			if plan.ApplyToPrimary {
+				*spec.moviePtr(scraped) = translated
+			}
+			return
+		}
+	}
+
 	switch field.FieldName {
-	case "title":
-		translatedRecord.Title = translated
-		if plan.ApplyToPrimary {
-			scraped.Title = translated
-		}
-	case "original_title":
-		translatedRecord.OriginalTitle = translated
-		if plan.ApplyToPrimary {
-			scraped.OriginalTitle = translated
-		}
-	case "description":
-		translatedRecord.Description = translated
-		if plan.ApplyToPrimary {
-			scraped.Description = translated
-		}
-	case "director":
-		translatedRecord.Director = translated
-		if plan.ApplyToPrimary {
-			scraped.Director = translated
-		}
-	case "maker":
-		translatedRecord.Maker = translated
-		if plan.ApplyToPrimary {
-			scraped.Maker = translated
-		}
-	case "label":
-		translatedRecord.Label = translated
-		if plan.ApplyToPrimary {
-			scraped.Label = translated
-		}
-	case "series":
-		translatedRecord.Series = translated
-		if plan.ApplyToPrimary {
-			scraped.Series = translated
-		}
 	case "genre":
 		state.genreTranslations = append(state.genreTranslations, models.GenreTranslationData{
 			GenreIndex: field.Index,

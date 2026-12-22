@@ -115,8 +115,7 @@ func (p *PriorityConfig) PerFieldOverride(fieldKey string) []string {
 	return nil
 }
 
-// MarshalJSON serializes PriorityConfig as a flat JSON object.
-func (p PriorityConfig) MarshalJSON() ([]byte, error) {
+func (p PriorityConfig) toFlatMap() map[string]any {
 	m := make(map[string]any, 1+len(p.Fields))
 	if p.Priority != nil {
 		m[priorityKey] = p.Priority
@@ -124,7 +123,12 @@ func (p PriorityConfig) MarshalJSON() ([]byte, error) {
 	for k, v := range p.Fields {
 		m[k] = v
 	}
-	return json.Marshal(m)
+	return m
+}
+
+// MarshalJSON serializes PriorityConfig as a flat JSON object.
+func (p PriorityConfig) MarshalJSON() ([]byte, error) {
+	return json.Marshal(p.toFlatMap())
 }
 
 // UnmarshalJSON deserializes PriorityConfig from a flat JSON object.
@@ -138,14 +142,7 @@ func (p *PriorityConfig) UnmarshalJSON(data []byte) error {
 
 // MarshalYAML serializes PriorityConfig as a flat YAML mapping.
 func (p PriorityConfig) MarshalYAML() (interface{}, error) {
-	m := make(map[string]any, 1+len(p.Fields))
-	if p.Priority != nil {
-		m[priorityKey] = p.Priority
-	}
-	for k, v := range p.Fields {
-		m[k] = v
-	}
-	return m, nil
+	return p.toFlatMap(), nil
 }
 
 // UnmarshalYAML deserializes PriorityConfig from a YAML mapping node.
@@ -160,44 +157,38 @@ func (p *PriorityConfig) UnmarshalYAML(node *yaml.Node) error {
 	return p.decodeFromMap(raw)
 }
 
+func decodeAnyStringSlice(value any) ([]string, bool) {
+	arr, ok := value.([]any)
+	if !ok {
+		return nil, false
+	}
+	out := make([]string, 0, len(arr))
+	for _, elem := range arr {
+		if s, ok := elem.(string); ok {
+			out = append(out, s)
+		}
+	}
+	return out, true
+}
+
 func (p *PriorityConfig) decodeFromMap(raw map[string]any) error {
 	p.Fields = make(map[string][]string)
 	for key, value := range raw {
-		if key == priorityKey {
-			if value == nil {
-				p.Priority = nil
-				continue
-			}
-			arr, ok := value.([]any)
-			if !ok {
-				continue
-			}
-			p.Priority = make([]string, 0, len(arr))
-			for _, elem := range arr {
-				s, ok := elem.(string)
-				if !ok {
-					continue
-				}
-				p.Priority = append(p.Priority, s)
-			}
-			continue
-		}
 		if value == nil {
+			if key == priorityKey {
+				p.Priority = nil
+			}
 			continue
 		}
-		arr, ok := value.([]any)
+		list, ok := decodeAnyStringSlice(value)
 		if !ok {
 			continue
 		}
-		fieldPriority := make([]string, 0, len(arr))
-		for _, elem := range arr {
-			s, ok := elem.(string)
-			if !ok {
-				continue
-			}
-			fieldPriority = append(fieldPriority, s)
+		if key == priorityKey {
+			p.Priority = list
+		} else {
+			p.Fields[key] = list
 		}
-		p.Fields[key] = fieldPriority
 	}
 	return nil
 }

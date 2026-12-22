@@ -20,6 +20,15 @@ func (o OutputConfig) MarshalJSON() ([]byte, error) {
 	})
 }
 
+func unmarshalJSONTargets(data []byte, targets ...any) error {
+	for _, target := range targets {
+		if err := json.Unmarshal(data, target); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
 // UnmarshalJSON accepts the flat JSON shape emitted by MarshalJSON (and used by the WebUI).
 func (o *OutputConfig) UnmarshalJSON(data []byte) error {
 	var probe map[string]json.RawMessage
@@ -50,17 +59,5 @@ func (o *OutputConfig) UnmarshalJSON(data []byte) error {
 		}
 	}
 
-	if err := json.Unmarshal(data, &o.Template); err != nil {
-		return err
-	}
-	if err := json.Unmarshal(data, &o.Operation); err != nil {
-		return err
-	}
-	if err := json.Unmarshal(data, &o.MediaFormat); err != nil {
-		return err
-	}
-	if err := json.Unmarshal(data, &o.Download); err != nil {
-		return err
-	}
-	return nil
+	return unmarshalJSONTargets(data, &o.Template, &o.Operation, &o.MediaFormat, &o.Download)
 }

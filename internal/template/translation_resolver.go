@@ -3,6 +3,8 @@ package template
 import (
 	"strconv"
 	"strings"
+
+	"github.com/javinizer/javinizer-go/internal/models"
 )
 
 type translationResolver struct {
@@ -70,49 +72,52 @@ func (r *translationResolver) isNumericModifier(modifier string) bool {
 	return err == nil && n > 0
 }
 
+func isASCIILangTag(s string) bool {
+	if len(s) < 2 || len(s) > 3 {
+		return false
+	}
+	for _, r := range strings.ToLower(s) {
+		if r < 'a' || r > 'z' {
+			return false
+		}
+	}
+	return true
+}
+
 func (r *translationResolver) looksLikeLanguageSpec(modifier string) bool {
 	if modifier == "" {
 		return false
 	}
-
 	if strings.Contains(modifier, "|") {
 		return true
 	}
-
 	trimmed := strings.TrimSpace(modifier)
 	if idx := strings.IndexAny(trimmed, "-_"); idx > 0 {
-		prefix := trimmed[:idx]
-		if len(prefix) >= 2 && len(prefix) <= 3 {
-			for _, r := range strings.ToLower(prefix) {
-				if r < 'a' || r > 'z' {
-					return false
-				}
-			}
-			return true
-		}
-		return false
+		return isASCIILangTag(trimmed[:idx])
 	}
+	return isASCIILangTag(trimmed)
+}
 
-	lower := strings.ToLower(trimmed)
-	if len(lower) >= 2 && len(lower) <= 3 {
-		for _, r := range lower {
-			if r < 'a' || r > 'z' {
-				return false
-			}
-		}
-		return true
-	}
+type translatableFieldAccessor struct {
+	fromCtx         func(*Context) string
+	fromTranslation func(*models.MovieTranslation) string
+}
 
-	return false
+var translatableTagAccessors = map[string]translatableFieldAccessor{
+	"TITLE":         {func(c *Context) string { return c.Title }, func(t *models.MovieTranslation) string { return t.Title }},
+	"ORIGINALTITLE": {func(c *Context) string { return c.OriginalTitle }, func(t *models.MovieTranslation) string { return t.OriginalTitle }},
+	"DIRECTOR":      {func(c *Context) string { return c.Director }, func(t *models.MovieTranslation) string { return t.Director }},
+	"MAKER":         {func(c *Context) string { return c.Maker }, func(t *models.MovieTranslation) string { return t.Maker }},
+	"STUDIO":        {func(c *Context) string { return c.Maker }, func(t *models.MovieTranslation) string { return t.Maker }},
+	"LABEL":         {func(c *Context) string { return c.Label }, func(t *models.MovieTranslation) string { return t.Label }},
+	"SERIES":        {func(c *Context) string { return c.Series }, func(t *models.MovieTranslation) string { return t.Series }},
+	"SET":           {func(c *Context) string { return c.Series }, func(t *models.MovieTranslation) string { return t.Series }},
+	"DESCRIPTION":   {func(c *Context) string { return c.Description }, func(t *models.MovieTranslation) string { return t.Description }},
 }
 
 func (r *translationResolver) isTranslatableTag(tagName string) bool {
-	switch tagName {
-	case "TITLE", "ORIGINALTITLE", "DIRECTOR", "MAKER", "STUDIO", "LABEL", "SERIES", "SET", "DESCRIPTION":
-		return true
-	default:
-		return false
-	}
+	_, ok := translatableTagAccessors[tagName]
+	return ok
 }
 
 func (r *translationResolver) languageCandidates(explicitLang string, ctx *Context) []string {
@@ -166,54 +171,24 @@ func (r *translationResolver) resolveTranslatedTag(tagName, explicitLang string,
 }
 
 func (r *translationResolver) resolveBaseTag(tagName string, ctx *Context) string {
-	switch tagName {
-	case "TITLE":
-		return ctx.Title
-	case "ORIGINALTITLE":
-		return ctx.OriginalTitle
-	case "DIRECTOR":
-		return ctx.Director
-	case "MAKER", "STUDIO":
-		return ctx.Maker
-	case "LABEL":
-		return ctx.Label
-	case "SERIES", "SET":
-		return ctx.Series
-	case "DESCRIPTION":
-		return ctx.Description
-	default:
-		return ""
+	if acc, ok := translatableTagAccessors[tagName]; ok {
+		return acc.fromCtx(ctx)
 	}
+	return ""
 }
 
 func (r *translationResolver) translationFieldValue(tagName, lang string, ctx *Context) string {
 	if ctx.Translations == nil {
 		return ""
 	}
-
 	translation, ok := ctx.Translations[lang]
 	if !ok {
 		return ""
 	}
-
-	switch tagName {
-	case "TITLE":
-		return translation.Title
-	case "ORIGINALTITLE":
-		return translation.OriginalTitle
-	case "DIRECTOR":
-		return translation.Director
-	case "MAKER", "STUDIO":
-		return translation.Maker
-	case "LABEL":
-		return translation.Label
-	case "SERIES", "SET":
-		return translation.Series
-	case "DESCRIPTION":
-		return translation.Description
-	default:
-		return ""
+	if acc, ok := translatableTagAccessors[tagName]; ok {
+		return acc.fromTranslation(&translation)
 	}
+	return ""
 }
 
 func normalizeLanguageList(langs []string) []string {

@@ -206,15 +206,23 @@ func (r *resumeReader) resume() (io.ReadCloser, error) {
 	return nil, fmt.Errorf("resume failed after %d attempts: %w", maxResumeAttempts, lastErr)
 }
 
-func (r *resumeReader) openRange() (io.ReadCloser, error) {
-	req, err := http.NewRequestWithContext(r.ctx, http.MethodGet, r.url, nil)
+func (r *resumeReader) newRangeRequest(ctx context.Context, validator string) (*http.Request, error) {
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, r.url, nil)
 	if err != nil {
-		return nil, fmt.Errorf("build resume request: %w", err)
+		return nil, err
 	}
 	req.Header.Set("User-Agent", downloadUserAgent)
 	req.Header.Set("Accept", "*/*")
 	req.Header.Set("Range", fmt.Sprintf("bytes=%d-", r.offset))
-	req.Header.Set("If-Range", r.ifRangeValidator())
+	req.Header.Set("If-Range", validator)
+	return req, nil
+}
+
+func (r *resumeReader) openRange() (io.ReadCloser, error) {
+	req, err := r.newRangeRequest(r.ctx, r.ifRangeValidator())
+	if err != nil {
+		return nil, fmt.Errorf("build resume request: %w", err)
+	}
 	resp, err := r.client.Do(req)
 	if err != nil {
 		return nil, fmt.Errorf("resume request: %w", err)
@@ -245,23 +253,16 @@ func (r *resumeReader) openRange() (io.ReadCloser, error) {
 
 func (r *resumeReader) classifyUnknownEOF() bool {
 	validator := r.ifRangeValidator()
-	if validator == "" {
-		return true
-	}
-	if r.consecFailures >= maxResumeAttempts {
+	if validator == "" || r.consecFailures >= maxResumeAttempts {
 		return true
 	}
 	r.consecFailures++
 	probeCtx, cancelProbe := context.WithCancel(r.ctx)
-	req, err := http.NewRequestWithContext(probeCtx, http.MethodGet, r.url, nil)
+	req, err := r.newRangeRequest(probeCtx, validator)
 	if err != nil {
 		cancelProbe()
 		return true
 	}
-	req.Header.Set("User-Agent", downloadUserAgent)
-	req.Header.Set("Accept", "*/*")
-	req.Header.Set("Range", fmt.Sprintf("bytes=%d-", r.offset))
-	req.Header.Set("If-Range", validator)
 	if r.options.OnEOFProbeStart != nil {
 		r.options.OnEOFProbeStart()
 	}

@@ -261,10 +261,13 @@ func (ls *logState) snapshot() ([]logEntry, int, bool) {
 	return cp, ls.logScroll, ls.autoScroll
 }
 
+func (ls *logState) maxScroll() int {
+	return max(0, len(ls.logs)-10)
+}
+
 func (ls *logState) scrollUp() {
 	ls.mu.Lock()
 	defer ls.mu.Unlock()
-
 	if ls.logScroll > 0 {
 		ls.logScroll--
 	}
@@ -273,12 +276,7 @@ func (ls *logState) scrollUp() {
 func (ls *logState) scrollDown() {
 	ls.mu.Lock()
 	defer ls.mu.Unlock()
-
-	maxScroll := len(ls.logs) - 10
-	if maxScroll < 0 {
-		maxScroll = 0
-	}
-	if ls.logScroll < maxScroll {
+	if ls.logScroll < ls.maxScroll() {
 		ls.logScroll++
 	}
 }
@@ -286,25 +284,18 @@ func (ls *logState) scrollDown() {
 func (ls *logState) scrollToTop() {
 	ls.mu.Lock()
 	defer ls.mu.Unlock()
-
 	ls.logScroll = 0
 }
 
 func (ls *logState) scrollToBottom() {
 	ls.mu.Lock()
 	defer ls.mu.Unlock()
-
-	maxScroll := len(ls.logs) - 10
-	if maxScroll < 0 {
-		maxScroll = 0
-	}
-	ls.logScroll = maxScroll
+	ls.logScroll = ls.maxScroll()
 }
 
 func (ls *logState) toggleAutoScroll() {
 	ls.mu.Lock()
 	defer ls.mu.Unlock()
-
 	ls.autoScroll = !ls.autoScroll
 }
 
@@ -498,6 +489,24 @@ func (m *Model) Init() tea.Cmd {
 	return tea.Batch(cmds...)
 }
 
+func setSizeIfNonNil[T any, P interface {
+	*T
+	SetSize(int, int)
+}](p P, w, h int) {
+	if p != nil {
+		p.SetSize(w, h)
+	}
+}
+
+func setLocalizerIfNonNil[T any, P interface {
+	*T
+	SetLocalizer(*localization.Localizer)
+}](p P, loc *localization.Localizer) {
+	if p != nil {
+		p.SetLocalizer(loc)
+	}
+}
+
 // SetSize sets the window size
 func (m *Model) SetSize(width, height int) {
 	m.width = width
@@ -505,31 +514,16 @@ func (m *Model) SetSize(width, height int) {
 	m.ready = true
 
 	rightPanelHeight := (height - 6) / 2
-
 	if m.header != nil {
 		m.header.SetWidth(width)
 	}
-	if m.browser != nil {
-		m.browser.SetSize(width/2, height-6)
-	}
-	if m.taskList != nil {
-		m.taskList.SetSize(width/2, rightPanelHeight)
-	}
-	if m.console != nil {
-		m.console.SetSize(width/2, rightPanelHeight)
-	}
-	if m.dashboard != nil {
-		m.dashboard.SetSize(width, height-4)
-	}
-	if m.logViewer != nil {
-		m.logViewer.SetSize(width, height-4)
-	}
-	if m.settingsView != nil {
-		m.settingsView.SetSize(width, height-4)
-	}
-	if m.helpView != nil {
-		m.helpView.SetSize(width, height-4)
-	}
+	setSizeIfNonNil(m.browser, width/2, height-6)
+	setSizeIfNonNil(m.taskList, width/2, rightPanelHeight)
+	setSizeIfNonNil(m.console, width/2, rightPanelHeight)
+	setSizeIfNonNil(m.dashboard, width, height-4)
+	setSizeIfNonNil(m.logViewer, width, height-4)
+	setSizeIfNonNil(m.settingsView, width, height-4)
+	setSizeIfNonNil(m.helpView, width, height-4)
 }
 
 // SetFiles sets the files to display in the browser
@@ -688,27 +682,13 @@ func (m *Model) refreshLocalizers() {
 	if loc == nil {
 		return
 	}
-	if m.header != nil {
-		m.header.SetLocalizer(loc)
-	}
-	if m.browser != nil {
-		m.browser.SetLocalizer(loc)
-	}
-	if m.taskList != nil {
-		m.taskList.SetLocalizer(loc)
-	}
-	if m.dashboard != nil {
-		m.dashboard.SetLocalizer(loc)
-	}
-	if m.logViewer != nil {
-		m.logViewer.SetLocalizer(loc)
-	}
-	if m.settingsView != nil {
-		m.settingsView.SetLocalizer(loc)
-	}
-	if m.helpView != nil {
-		m.helpView.SetLocalizer(loc)
-	}
+	setLocalizerIfNonNil(m.header, loc)
+	setLocalizerIfNonNil(m.browser, loc)
+	setLocalizerIfNonNil(m.taskList, loc)
+	setLocalizerIfNonNil(m.dashboard, loc)
+	setLocalizerIfNonNil(m.logViewer, loc)
+	setLocalizerIfNonNil(m.settingsView, loc)
+	setLocalizerIfNonNil(m.helpView, loc)
 }
 
 func (m *Model) applyLanguageCycle(delta int) tea.Cmd {

@@ -210,7 +210,7 @@ func normalizeCodecName(codec string) string {
 	case strings.Contains(codec, "hevc"):
 		return codecH265
 	case strings.Contains(codec, "mpeg-4_visual"):
-		return "mpeg4"
+		return codecMPEG4
 	case strings.Contains(codec, "mpeg_video"):
 		return "mpeg"
 	}

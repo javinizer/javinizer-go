@@ -90,79 +90,76 @@ func mergeScalarFieldViaMerger[T comparable](fm *fieldMerger, fieldName string, 
 
 type stringMergeSpec struct {
 	name string
-	getS func(*models.Movie) string
-	getN func(*models.Movie) string
-	setM func(*models.Movie, string)
+	get  func(*models.Movie) string
+	set  func(*models.Movie, string)
 }
 
 type scalarMergeSpec[T comparable] struct {
 	name    string
-	getS    func(*models.Movie) T
-	getN    func(*models.Movie) T
-	setM    func(*models.Movie, T)
+	get     func(*models.Movie) T
+	set     func(*models.Movie, T)
 	isEmpty func(T) bool
 }
 
+func isZeroScalar[T comparable](v T) bool {
+	var zero T
+	return v == zero
+}
+
 var stringMergeSpecs = []stringMergeSpec{
-	{contentIDField, func(m *models.Movie) string { return m.ContentID }, func(m *models.Movie) string { return m.ContentID }, func(m *models.Movie, v string) { m.ContentID = v }},
-	{"ID", func(m *models.Movie) string { return m.ID }, func(m *models.Movie) string { return m.ID }, func(m *models.Movie, v string) { m.ID = v }},
-	{"DisplayTitle", func(m *models.Movie) string { return m.DisplayTitle }, func(m *models.Movie) string { return m.DisplayTitle }, func(m *models.Movie, v string) { m.DisplayTitle = v }},
-	{"Title", func(m *models.Movie) string { return m.Title }, func(m *models.Movie) string { return m.Title }, func(m *models.Movie, v string) { m.Title = v }},
-	{"OriginalTitle", func(m *models.Movie) string { return m.OriginalTitle }, func(m *models.Movie) string { return m.OriginalTitle }, func(m *models.Movie, v string) { m.OriginalTitle = v }},
-	{"Description", func(m *models.Movie) string { return m.Description }, func(m *models.Movie) string { return m.Description }, func(m *models.Movie, v string) { m.Description = v }},
-	{"Director", func(m *models.Movie) string { return m.Director }, func(m *models.Movie) string { return m.Director }, func(m *models.Movie, v string) { m.Director = v }},
-	{"Maker", func(m *models.Movie) string { return m.Maker }, func(m *models.Movie) string { return m.Maker }, func(m *models.Movie, v string) { m.Maker = v }},
-	{"Label", func(m *models.Movie) string { return m.Label }, func(m *models.Movie) string { return m.Label }, func(m *models.Movie, v string) { m.Label = v }},
-	{"Series", func(m *models.Movie) string { return m.Series }, func(m *models.Movie) string { return m.Series }, func(m *models.Movie, v string) { m.Series = v }},
-	{"PosterURL", func(m *models.Movie) string { return m.Poster.PosterURL }, func(m *models.Movie) string { return m.Poster.PosterURL }, func(m *models.Movie, v string) { m.Poster.PosterURL = v }},
-	{"CoverURL", func(m *models.Movie) string { return m.Poster.CoverURL }, func(m *models.Movie) string { return m.Poster.CoverURL }, func(m *models.Movie, v string) { m.Poster.CoverURL = v }},
-	{"TrailerURL", func(m *models.Movie) string { return m.TrailerURL }, func(m *models.Movie) string { return m.TrailerURL }, func(m *models.Movie, v string) { m.TrailerURL = v }},
-	{"OriginalFileName", func(m *models.Movie) string { return m.OriginalFileName }, func(m *models.Movie) string { return m.OriginalFileName }, func(m *models.Movie, v string) { m.OriginalFileName = v }},
-	{"SourceName", func(m *models.Movie) string { return m.SourceName }, func(m *models.Movie) string { return m.SourceName }, func(m *models.Movie, v string) { m.SourceName = v }},
-	{"SourceURL", func(m *models.Movie) string { return m.SourceURL }, func(m *models.Movie) string { return m.SourceURL }, func(m *models.Movie, v string) { m.SourceURL = v }},
-	{"OriginalPosterURL", func(m *models.Movie) string { return m.Poster.OriginalPosterURL }, func(m *models.Movie) string { return m.Poster.OriginalPosterURL }, func(m *models.Movie, v string) { m.Poster.OriginalPosterURL = v }},
-	{"OriginalCroppedPosterURL", func(m *models.Movie) string { return m.Poster.OriginalCroppedPosterURL }, func(m *models.Movie) string { return m.Poster.OriginalCroppedPosterURL }, func(m *models.Movie, v string) { m.Poster.OriginalCroppedPosterURL = v }},
-	{"OriginalCoverURL", func(m *models.Movie) string { return m.Poster.OriginalCoverURL }, func(m *models.Movie) string { return m.Poster.OriginalCoverURL }, func(m *models.Movie, v string) { m.Poster.OriginalCoverURL = v }},
+	{contentIDField, func(m *models.Movie) string { return m.ContentID }, func(m *models.Movie, v string) { m.ContentID = v }},
+	{"ID", func(m *models.Movie) string { return m.ID }, func(m *models.Movie, v string) { m.ID = v }},
+	{"DisplayTitle", func(m *models.Movie) string { return m.DisplayTitle }, func(m *models.Movie, v string) { m.DisplayTitle = v }},
+	{"Title", func(m *models.Movie) string { return m.Title }, func(m *models.Movie, v string) { m.Title = v }},
+	{"OriginalTitle", func(m *models.Movie) string { return m.OriginalTitle }, func(m *models.Movie, v string) { m.OriginalTitle = v }},
+	{"Description", func(m *models.Movie) string { return m.Description }, func(m *models.Movie, v string) { m.Description = v }},
+	{"Director", func(m *models.Movie) string { return m.Director }, func(m *models.Movie, v string) { m.Director = v }},
+	{"Maker", func(m *models.Movie) string { return m.Maker }, func(m *models.Movie, v string) { m.Maker = v }},
+	{"Label", func(m *models.Movie) string { return m.Label }, func(m *models.Movie, v string) { m.Label = v }},
+	{"Series", func(m *models.Movie) string { return m.Series }, func(m *models.Movie, v string) { m.Series = v }},
+	{"PosterURL", func(m *models.Movie) string { return m.Poster.PosterURL }, func(m *models.Movie, v string) { m.Poster.PosterURL = v }},
+	{"CoverURL", func(m *models.Movie) string { return m.Poster.CoverURL }, func(m *models.Movie, v string) { m.Poster.CoverURL = v }},
+	{"TrailerURL", func(m *models.Movie) string { return m.TrailerURL }, func(m *models.Movie, v string) { m.TrailerURL = v }},
+	{"OriginalFileName", func(m *models.Movie) string { return m.OriginalFileName }, func(m *models.Movie, v string) { m.OriginalFileName = v }},
+	{"SourceName", func(m *models.Movie) string { return m.SourceName }, func(m *models.Movie, v string) { m.SourceName = v }},
+	{"SourceURL", func(m *models.Movie) string { return m.SourceURL }, func(m *models.Movie, v string) { m.SourceURL = v }},
+	{"OriginalPosterURL", func(m *models.Movie) string { return m.Poster.OriginalPosterURL }, func(m *models.Movie, v string) { m.Poster.OriginalPosterURL = v }},
+	{"OriginalCroppedPosterURL", func(m *models.Movie) string { return m.Poster.OriginalCroppedPosterURL }, func(m *models.Movie, v string) { m.Poster.OriginalCroppedPosterURL = v }},
+	{"OriginalCoverURL", func(m *models.Movie) string { return m.Poster.OriginalCoverURL }, func(m *models.Movie, v string) { m.Poster.OriginalCoverURL = v }},
 }
 
 var intMergeSpecs = []scalarMergeSpec[int]{
-	{"ReleaseYear", func(m *models.Movie) int { return m.ReleaseYear }, func(m *models.Movie) int { return m.ReleaseYear }, func(m *models.Movie, v int) { m.ReleaseYear = v }, func(v int) bool { return v == 0 }},
-	{"Runtime", func(m *models.Movie) int { return m.Runtime }, func(m *models.Movie) int { return m.Runtime }, func(m *models.Movie, v int) { m.Runtime = v }, func(v int) bool { return v == 0 }},
-	{"RatingVotes", func(m *models.Movie) int { return m.RatingVotes }, func(m *models.Movie) int { return m.RatingVotes }, func(m *models.Movie, v int) { m.RatingVotes = v }, func(v int) bool { return v == 0 }},
+	{"ReleaseYear", func(m *models.Movie) int { return m.ReleaseYear }, func(m *models.Movie, v int) { m.ReleaseYear = v }, isZeroScalar[int]},
+	{"Runtime", func(m *models.Movie) int { return m.Runtime }, func(m *models.Movie, v int) { m.Runtime = v }, isZeroScalar[int]},
+	{"RatingVotes", func(m *models.Movie) int { return m.RatingVotes }, func(m *models.Movie, v int) { m.RatingVotes = v }, isZeroScalar[int]},
 }
 
 var float64MergeSpecs = []scalarMergeSpec[float64]{
-	{"RatingScore", func(m *models.Movie) float64 { return m.RatingScore }, func(m *models.Movie) float64 { return m.RatingScore }, func(m *models.Movie, v float64) { m.RatingScore = v }, func(v float64) bool { return v == 0 }},
+	{"RatingScore", func(m *models.Movie) float64 { return m.RatingScore }, func(m *models.Movie, v float64) { m.RatingScore = v }, isZeroScalar[float64]},
 }
 
 var boolMergeSpecs = []scalarMergeSpec[bool]{
-	{"ShouldCropPoster", func(m *models.Movie) bool { return m.Poster.ShouldCropPoster }, func(m *models.Movie) bool { return m.Poster.ShouldCropPoster }, func(m *models.Movie, v bool) { m.Poster.ShouldCropPoster = v }, func(v bool) bool { return !v }},
-}
-
-type boolPtrEmptySpec struct {
-	name    string
-	get     func(*models.Movie) *bool
-	isEmpty func(*bool) bool
-}
-
-var boolPtrEmptySpecs = []boolPtrEmptySpec{
-	{"OriginalShouldCropPoster", func(m *models.Movie) *bool { return m.Poster.OriginalShouldCropPoster }, func(v *bool) bool { return v == nil || !*v }},
-}
-
-type sliceIsEmptySpec struct {
-	name    string
-	isEmpty func(*models.Movie) bool
-}
-
-var sliceIsEmptySpecs = []sliceIsEmptySpec{
-	{"Actresses", func(m *models.Movie) bool { return len(m.Actresses) == 0 }},
-	{"Genres", func(m *models.Movie) bool { return len(m.Genres) == 0 }},
-	{"Screenshots", func(m *models.Movie) bool { return len(m.Screenshots) == 0 }},
-	{"Translations", func(m *models.Movie) bool { return len(m.Translations) == 0 }},
+	{"ShouldCropPoster", func(m *models.Movie) bool { return m.Poster.ShouldCropPoster }, func(m *models.Movie, v bool) { m.Poster.ShouldCropPoster = v }, isZeroScalar[bool]},
 }
 
 var timePtrMergeSpecs = []scalarMergeSpec[*time.Time]{
-	{"ReleaseDate", func(m *models.Movie) *time.Time { return m.ReleaseDate }, func(m *models.Movie) *time.Time { return m.ReleaseDate }, func(m *models.Movie, v *time.Time) { m.ReleaseDate = v }, func(v *time.Time) bool { return v == nil || v.IsZero() }},
+	{"ReleaseDate", func(m *models.Movie) *time.Time { return m.ReleaseDate }, func(m *models.Movie, v *time.Time) { m.ReleaseDate = v }, func(v *time.Time) bool { return v == nil || v.IsZero() }},
+}
+
+func mergeScalarSpecs[T comparable](fm *fieldMerger, merged, scraped, nfo *models.Movie, strategy MergeStrategy, specs []scalarMergeSpec[T]) {
+	for _, spec := range specs {
+		spec.set(merged, mergeScalarFieldViaMerger(fm, spec.name, spec.get(scraped), spec.get(nfo), strategy, spec.isEmpty))
+	}
+}
+
+func movieTimestamp(m *models.Movie) time.Time {
+	if !m.UpdatedAt.IsZero() {
+		return m.UpdatedAt
+	}
+	if !m.CreatedAt.IsZero() {
+		return m.CreatedAt
+	}
+	return time.Now()
 }
 
 // MergeMovieMetadataWithOptions merges scraped and NFO data with granular control
@@ -211,32 +208,16 @@ func mergeAvailableMovieMetadata(scraped, nfo *models.Movie, scalarStrategy Merg
 	provenance := make(map[string]DataSource)
 	stats := MergeStats{}
 
-	scrapedTS := scraped.UpdatedAt
-	if scrapedTS.IsZero() && !scraped.CreatedAt.IsZero() {
-		scrapedTS = scraped.CreatedAt
-	}
-	if scrapedTS.IsZero() {
-		scrapedTS = time.Now()
-	}
-
-	nfoTS := nfo.UpdatedAt
-	if nfoTS.IsZero() && !nfo.CreatedAt.IsZero() {
-		nfoTS = nfo.CreatedAt
-	}
-	if nfoTS.IsZero() {
-		nfoTS = time.Now()
-	}
-
-	fm := newFieldMerger(&stats, provenance, scrapedTS, nfoTS)
+	fm := newFieldMerger(&stats, provenance, movieTimestamp(scraped), movieTimestamp(nfo))
 
 	ownsCredits := scraped.ContentID != "" && slices.ContainsFunc(scraped.Credits, func(c models.MovieCredit) bool { return c.ID != 0 && c.MovieContentID == scraped.ContentID })
 	for _, spec := range stringMergeSpecs {
 		if spec.name == contentIDField && ownsCredits {
-			spec.setM(merged, scraped.ContentID)
+			spec.set(merged, scraped.ContentID)
 			fm.recordScraper(spec.name)
 			continue
 		}
-		spec.setM(merged, fm.mergeString(spec.name, spec.getS(scraped), spec.getN(nfo), scalarStrategy))
+		spec.set(merged, fm.mergeString(spec.name, spec.get(scraped), spec.get(nfo), scalarStrategy))
 	}
 
 	merged.Poster.CroppedPosterURL = scraped.Poster.CroppedPosterURL
@@ -246,21 +227,10 @@ func mergeAvailableMovieMetadata(scraped, nfo *models.Movie, scalarStrategy Merg
 		fm.recordScraper("CroppedPosterURL")
 	}
 
-	for _, spec := range intMergeSpecs {
-		spec.setM(merged, mergeScalarFieldViaMerger(fm, spec.name, spec.getS(scraped), spec.getN(nfo), scalarStrategy, spec.isEmpty))
-	}
-
-	for _, spec := range float64MergeSpecs {
-		spec.setM(merged, mergeScalarFieldViaMerger(fm, spec.name, spec.getS(scraped), spec.getN(nfo), scalarStrategy, spec.isEmpty))
-	}
-
-	for _, spec := range boolMergeSpecs {
-		spec.setM(merged, mergeScalarFieldViaMerger(fm, spec.name, spec.getS(scraped), spec.getN(nfo), scalarStrategy, spec.isEmpty))
-	}
-
-	for _, spec := range timePtrMergeSpecs {
-		spec.setM(merged, mergeScalarFieldViaMerger(fm, spec.name, spec.getS(scraped), spec.getN(nfo), scalarStrategy, spec.isEmpty))
-	}
+	mergeScalarSpecs(fm, merged, scraped, nfo, scalarStrategy, intMergeSpecs)
+	mergeScalarSpecs(fm, merged, scraped, nfo, scalarStrategy, float64MergeSpecs)
+	mergeScalarSpecs(fm, merged, scraped, nfo, scalarStrategy, boolMergeSpecs)
+	mergeScalarSpecs(fm, merged, scraped, nfo, scalarStrategy, timePtrMergeSpecs)
 
 	arrayStrategy := scalarStrategy
 	if mergeArrays {
@@ -484,44 +454,40 @@ var metadataFields = []string{
 	"SourceName", "SourceURL",
 }
 
-func isFieldEmptySpec(fieldName string, movie *models.Movie) bool {
-	if fieldName == "CroppedPosterURL" {
-		return strings.TrimSpace(movie.Poster.CroppedPosterURL) == ""
+var fieldEmptyCheckers = buildFieldEmptyCheckers()
+
+func addScalarEmptyCheckers[T comparable](m map[string]func(*models.Movie) bool, specs []scalarMergeSpec[T]) {
+	for _, spec := range specs {
+		s := spec
+		m[s.name] = func(movie *models.Movie) bool { return s.isEmpty(s.get(movie)) }
+	}
+}
+
+func buildFieldEmptyCheckers() map[string]func(*models.Movie) bool {
+	m := map[string]func(*models.Movie) bool{
+		"CroppedPosterURL": func(m *models.Movie) bool { return strings.TrimSpace(m.Poster.CroppedPosterURL) == "" },
+		"OriginalShouldCropPoster": func(m *models.Movie) bool {
+			return m.Poster.OriginalShouldCropPoster == nil || !*m.Poster.OriginalShouldCropPoster
+		},
+		"Actresses":    func(m *models.Movie) bool { return len(m.Actresses) == 0 },
+		"Genres":       func(m *models.Movie) bool { return len(m.Genres) == 0 },
+		"Screenshots":  func(m *models.Movie) bool { return len(m.Screenshots) == 0 },
+		"Translations": func(m *models.Movie) bool { return len(m.Translations) == 0 },
 	}
 	for _, spec := range stringMergeSpecs {
-		if spec.name == fieldName {
-			return strings.TrimSpace(spec.getS(movie)) == ""
-		}
+		s := spec
+		m[s.name] = func(movie *models.Movie) bool { return strings.TrimSpace(s.get(movie)) == "" }
 	}
-	for _, spec := range intMergeSpecs {
-		if spec.name == fieldName {
-			return spec.isEmpty(spec.getS(movie))
-		}
-	}
-	for _, spec := range float64MergeSpecs {
-		if spec.name == fieldName {
-			return spec.isEmpty(spec.getS(movie))
-		}
-	}
-	for _, spec := range boolMergeSpecs {
-		if spec.name == fieldName {
-			return spec.isEmpty(spec.getS(movie))
-		}
-	}
-	for _, spec := range boolPtrEmptySpecs {
-		if spec.name == fieldName {
-			return spec.isEmpty(spec.get(movie))
-		}
-	}
-	for _, spec := range timePtrMergeSpecs {
-		if spec.name == fieldName {
-			return spec.isEmpty(spec.getS(movie))
-		}
-	}
-	for _, spec := range sliceIsEmptySpecs {
-		if spec.name == fieldName {
-			return spec.isEmpty(movie)
-		}
+	addScalarEmptyCheckers(m, intMergeSpecs)
+	addScalarEmptyCheckers(m, float64MergeSpecs)
+	addScalarEmptyCheckers(m, boolMergeSpecs)
+	addScalarEmptyCheckers(m, timePtrMergeSpecs)
+	return m
+}
+
+func isFieldEmptySpec(fieldName string, movie *models.Movie) bool {
+	if check, ok := fieldEmptyCheckers[fieldName]; ok {
+		return check(movie)
 	}
 	return true
 }

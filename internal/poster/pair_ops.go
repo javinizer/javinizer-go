@@ -50,6 +50,36 @@ type PairBackup struct {
 	croppedUnreadable bool
 }
 
+func captureBackupLeg(fs afero.Fs, path string) (data []byte, existed, unreadable bool) {
+	data, err := afero.ReadFile(fs, path)
+	if err == nil {
+		return data, true, false
+	}
+	if !os.IsNotExist(err) {
+		logging.Warnf("poster rollback: %s unreadable (%v) — restore will leave it untouched", path, err)
+		return nil, false, true
+	}
+	return nil, false, false
+}
+
+func restoreBackupLeg(fs afero.Fs, path string, data []byte, existed, unreadable bool) bool {
+	if !existed && !unreadable {
+		if err := fs.Remove(path); err != nil && !os.IsNotExist(err) {
+			logging.Warnf("poster rollback: remove %s: %v", path, err)
+			return false
+		}
+		return true
+	}
+	if existed {
+		if err := afero.WriteFile(fs, path, data, 0o644); err != nil {
+			logging.Warnf("poster rollback: restore %s: %v", path, err)
+			return false
+		}
+		return true
+	}
+	return false
+}
+
 // BackupPair captures the current full and cropped temp poster bytes for posterID.
 func BackupPair(fs afero.Fs, tempDir, jobID, posterID string) *PairBackup {
 	fs = defaultFS(fs)
@@ -60,20 +90,8 @@ func BackupPair(fs afero.Fs, tempDir, jobID, posterID string) *PairBackup {
 		fullPath:    filepath.Join(dir, posterID+fullPosterSuffix),
 		croppedPath: filepath.Join(dir, posterID+croppedPosterSuffix),
 	}
-	if data, err := afero.ReadFile(fs, b.fullPath); err == nil {
-		b.fullBytes = data
-		b.fullExisted = true
-	} else if !os.IsNotExist(err) {
-		b.fullUnreadable = true
-		logging.Warnf("poster rollback: %s unreadable (%v) — restore will leave it untouched", b.fullPath, err)
-	}
-	if data, err := afero.ReadFile(fs, b.croppedPath); err == nil {
-		b.croppedBytes = data
-		b.croppedExists = true
-	} else if !os.IsNotExist(err) {
-		b.croppedUnreadable = true
-		logging.Warnf("poster rollback: %s unreadable (%v) — restore will leave it untouched", b.croppedPath, err)
-	}
+	b.fullBytes, b.fullExisted, b.fullUnreadable = captureBackupLeg(fs, b.fullPath)
+	b.croppedBytes, b.croppedExists, b.croppedUnreadable = captureBackupLeg(fs, b.croppedPath)
 	return b
 }
 
@@ -102,34 +120,9 @@ func (b *PairBackup) Hashes() map[string]string {
 
 // Restore rewinds both poster legs to their snapshotted state and reports whether all legs succeeded.
 func (b *PairBackup) Restore() bool {
-	complete := true
-	if !b.fullExisted && !b.fullUnreadable {
-		if err := b.fs.Remove(b.fullPath); err != nil && !os.IsNotExist(err) {
-			complete = false
-			logging.Warnf("poster rollback: remove %s: %v", b.fullPath, err)
-		}
-	} else if b.fullExisted {
-		if err := afero.WriteFile(b.fs, b.fullPath, b.fullBytes, 0o644); err != nil {
-			complete = false
-			logging.Warnf("poster rollback: restore %s: %v", b.fullPath, err)
-		}
-	} else {
-		complete = false
-	}
-	if !b.croppedExists && !b.croppedUnreadable {
-		if err := b.fs.Remove(b.croppedPath); err != nil && !os.IsNotExist(err) {
-			complete = false
-			logging.Warnf("poster rollback: remove %s: %v", b.croppedPath, err)
-		}
-	} else if b.croppedExists {
-		if err := afero.WriteFile(b.fs, b.croppedPath, b.croppedBytes, 0o644); err != nil {
-			complete = false
-			logging.Warnf("poster rollback: restore %s: %v", b.croppedPath, err)
-		}
-	} else {
-		complete = false
-	}
-	return complete
+	fullOK := restoreBackupLeg(b.fs, b.fullPath, b.fullBytes, b.fullExisted, b.fullUnreadable)
+	cropOK := restoreBackupLeg(b.fs, b.croppedPath, b.croppedBytes, b.croppedExists, b.croppedUnreadable)
+	return fullOK && cropOK
 }
 
 // StagePairForCrop copies existing canonical poster legs to stageID before running a staged crop.

@@ -121,6 +121,27 @@ func (pm *PosterManager) CropWithBounds(_ context.Context, jobID, posterID strin
 	return result, nil
 }
 
+func (pm *PosterManager) parkExistingPoster(path, label string) (string, bool, error) {
+	parked := uniqueStagedSibling(path, "dlbak")
+	if _, err := pm.fs.Stat(path); err == nil {
+		if rnErr := pm.fs.Rename(path, parked); rnErr != nil {
+			return "", false, fmt.Errorf("failed to park previous %s poster: %w", label, rnErr)
+		}
+		return parked, true, nil
+	} else if !os.IsNotExist(err) {
+		return "", false, fmt.Errorf("failed to inspect previous %s poster: %w", label, err)
+	}
+	return parked, false, nil
+}
+
+func (pm *PosterManager) restoreParkedPoster(parked, target string, had bool) {
+	if had {
+		if err := pm.fs.Rename(parked, target); err != nil {
+			logging.Warnf("poster restore %s: %v", target, err)
+		}
+	}
+}
+
 // DownloadFromURL downloads a poster image from rawURL, validates the URL with SSRF checks, writes the full image, and attempts an automatic crop (falling back to a simple copy if cropping fails).
 func (pm *PosterManager) DownloadFromURL(ctx context.Context, jobID, posterID, rawURL, userAgent, referer string) (*cropResult, error) {
 	target, err := pm.prepareDownloadTarget(jobID, posterID, rawURL)
@@ -135,50 +156,23 @@ func (pm *PosterManager) DownloadFromURL(ctx context.Context, jobID, posterID, r
 		return nil, err
 	}
 
-	fullParked := uniqueStagedSibling(tempFullPath, "dlbak")
-	hadFull := false
-	if _, stErr := pm.fs.Stat(tempFullPath); stErr == nil {
-		if rnErr := pm.fs.Rename(tempFullPath, fullParked); rnErr != nil {
-			_ = pm.fs.Remove(tempDownloadPath)
-			return nil, fmt.Errorf("failed to park previous full poster: %w", rnErr)
-		}
-		hadFull = true
-	} else if !os.IsNotExist(stErr) {
+	fullParked, hadFull, err := pm.parkExistingPoster(tempFullPath, "full")
+	if err != nil {
 		_ = pm.fs.Remove(tempDownloadPath)
-		return nil, fmt.Errorf("failed to inspect previous full poster: %w", stErr)
+		return nil, err
 	}
 	_ = pm.fs.Remove(tempFullPath)
 	if err := pm.fs.Rename(tempDownloadPath, tempFullPath); err != nil {
 		_ = pm.fs.Remove(tempDownloadPath)
-		if hadFull {
-			if rrErr := pm.fs.Rename(fullParked, tempFullPath); rrErr != nil {
-				logging.Warnf("poster restore %s: %v", tempFullPath, rrErr)
-			}
-		}
+		pm.restoreParkedPoster(fullParked, tempFullPath, hadFull)
 		return nil, fmt.Errorf("failed to finalize image download: %w", err)
 	}
 
-	cropParked := uniqueStagedSibling(tempCroppedPath, "dlbak")
-	hadCrop := false
-	if _, stErr := pm.fs.Stat(tempCroppedPath); stErr == nil {
-		if rnErr := pm.fs.Rename(tempCroppedPath, cropParked); rnErr != nil {
-			_ = pm.fs.Remove(tempFullPath)
-			if hadFull {
-				if rrErr := pm.fs.Rename(fullParked, tempFullPath); rrErr != nil {
-					logging.Warnf("poster restore %s: %v", tempFullPath, rrErr)
-				}
-			}
-			return nil, fmt.Errorf("failed to park previous cropped poster: %w", rnErr)
-		}
-		hadCrop = true
-	} else if !os.IsNotExist(stErr) {
+	cropParked, hadCrop, err := pm.parkExistingPoster(tempCroppedPath, "cropped")
+	if err != nil {
 		_ = pm.fs.Remove(tempFullPath)
-		if hadFull {
-			if rrErr := pm.fs.Rename(fullParked, tempFullPath); rrErr != nil {
-				logging.Warnf("poster restore %s: %v", tempFullPath, rrErr)
-			}
-		}
-		return nil, fmt.Errorf("failed to inspect previous cropped poster: %w", stErr)
+		pm.restoreParkedPoster(fullParked, tempFullPath, hadFull)
+		return nil, err
 	}
 
 	success := false
@@ -186,16 +180,8 @@ func (pm *PosterManager) DownloadFromURL(ctx context.Context, jobID, posterID, r
 		if !success {
 			_ = pm.fs.Remove(tempFullPath)
 			_ = pm.fs.Remove(tempCroppedPath)
-			if hadFull {
-				if rrErr := pm.fs.Rename(fullParked, tempFullPath); rrErr != nil {
-					logging.Warnf("poster restore %s: %v", tempFullPath, rrErr)
-				}
-			}
-			if hadCrop {
-				if rrErr := pm.fs.Rename(cropParked, tempCroppedPath); rrErr != nil {
-					logging.Warnf("poster restore %s: %v", tempCroppedPath, rrErr)
-				}
-			}
+			pm.restoreParkedPoster(fullParked, tempFullPath, hadFull)
+			pm.restoreParkedPoster(cropParked, tempCroppedPath, hadCrop)
 			return
 		}
 		_ = pm.fs.Remove(fullParked)
@@ -327,11 +313,15 @@ type manualCropSource struct {
 	identity          assetidentity.AssetRevision
 }
 
-func (pm *PosterManager) prepareManualCrop(jobID, posterID string) (manualCropSource, error) {
+func validateJobAndPosterID(jobID, posterID string) error {
 	if err := ValidateJobID(jobID); err != nil {
-		return manualCropSource{}, err
+		return err
 	}
-	if err := validatePosterID(posterID); err != nil {
+	return validatePosterID(posterID)
+}
+
+func (pm *PosterManager) prepareManualCrop(jobID, posterID string) (manualCropSource, error) {
+	if err := validateJobAndPosterID(jobID, posterID); err != nil {
 		return manualCropSource{}, err
 	}
 
@@ -364,10 +354,7 @@ type posterDownloadTarget struct {
 }
 
 func (pm *PosterManager) prepareDownloadTarget(jobID, posterID, rawURL string) (posterDownloadTarget, error) {
-	if err := ValidateJobID(jobID); err != nil {
-		return posterDownloadTarget{}, err
-	}
-	if err := validatePosterID(posterID); err != nil {
+	if err := validateJobAndPosterID(jobID, posterID); err != nil {
 		return posterDownloadTarget{}, err
 	}
 

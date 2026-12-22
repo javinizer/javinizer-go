@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"strings"
 
+	"github.com/javinizer/javinizer-go/cmd/javinizer/commands/internal/cliutil"
 	"github.com/javinizer/javinizer-go/internal/commandutil"
 	"github.com/javinizer/javinizer-go/internal/database"
 	"github.com/javinizer/javinizer-go/internal/models"
@@ -19,58 +20,19 @@ func NewCommand() *cobra.Command {
 		Long:  `Manage word replacements for uncensoring metadata strings`,
 	}
 
-	wordListCmd := &cobra.Command{
-		Use:   "list",
-		Short: "List all word replacements",
-		RunE: func(cmd *cobra.Command, args []string) error {
-			configFile, _ := cmd.Flags().GetString("config")
-			return runWordList(cmd, args, configFile)
-		},
-	}
+	wordAddCmd := cliutil.ConfigCmd("add <original> <replacement>", "Add a word replacement", cobra.ExactArgs(2), runWordAdd)
+	wordAddCmd.Flags().String("mode", models.MatchModeLiteral, "Match mode: literal or wildcard (#228)")
 
-	wordAddCmd := &cobra.Command{
-		Use:   "add <original> <replacement>",
-		Short: "Add a word replacement",
-		Args:  cobra.ExactArgs(2),
-		RunE: func(cmd *cobra.Command, args []string) error {
-			configFile, _ := cmd.Flags().GetString("config")
-			return runWordAdd(cmd, args, configFile)
-		},
-	}
-
-	wordRemoveCmd := &cobra.Command{
-		Use:   "remove <original>",
-		Short: "Remove a word replacement",
-		Args:  cobra.ExactArgs(1),
-		RunE: func(cmd *cobra.Command, args []string) error {
-			configFile, _ := cmd.Flags().GetString("config")
-			return runWordRemove(cmd, args, configFile)
-		},
-	}
-
-	wordExportCmd := &cobra.Command{
-		Use:   "export [output.json]",
-		Short: "Export word replacements",
-		Args:  cobra.MaximumNArgs(1),
-		RunE: func(cmd *cobra.Command, args []string) error {
-			configFile, _ := cmd.Flags().GetString("config")
-			return runWordExport(cmd, args, configFile)
-		},
-	}
-
-	wordImportCmd := &cobra.Command{
-		Use:   "import <input.json>",
-		Short: "Import word replacements from JSON",
-		Args:  cobra.ExactArgs(1),
-		RunE: func(cmd *cobra.Command, args []string) error {
-			configFile, _ := cmd.Flags().GetString("config")
-			return runWordImport(cmd, args, configFile)
-		},
-	}
+	wordImportCmd := cliutil.ConfigCmd("import <input.json>", "Import word replacements from JSON", cobra.ExactArgs(1), runWordImport)
 	wordImportCmd.Flags().Bool("include-defaults", false, "Include seeded default replacements in import")
 
-	wordAddCmd.Flags().String("mode", models.MatchModeLiteral, "Match mode: literal or wildcard (#228)")
-	wordCmd.AddCommand(wordListCmd, wordAddCmd, wordRemoveCmd, wordExportCmd, wordImportCmd)
+	wordCmd.AddCommand(
+		cliutil.ConfigCmd("list", "List all word replacements", nil, runWordList),
+		wordAddCmd,
+		cliutil.ConfigCmd("remove <original>", "Remove a word replacement", cobra.ExactArgs(1), runWordRemove),
+		cliutil.ConfigCmd("export [output.json]", "Export word replacements", cobra.MaximumNArgs(1), runWordExport),
+		wordImportCmd,
+	)
 	return wordCmd
 }
 

@@ -143,12 +143,7 @@ func (ms *manualSearchModal) View() string {
 }
 
 func (ms *manualSearchModal) ViewLocalized(loc *localization.Localizer) string {
-	l := func(id string, template ...map[string]any) string {
-		if loc == nil {
-			return id
-		}
-		return loc.Localize(id, template...)
-	}
+	l := func(id string, template ...map[string]any) string { return localizeOrKey(loc, id, template...) }
 	modalStyle := lipgloss.NewStyle().Border(lipgloss.RoundedBorder()).BorderForeground(lipgloss.Color("62")).Padding(1, 2).Width(60).Height(20)
 	msTitleStyle := lipgloss.NewStyle().Bold(true).Foreground(lipgloss.Color("62")).MarginBottom(1)
 	scraperList := []string{}

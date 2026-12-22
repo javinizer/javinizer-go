@@ -121,27 +121,17 @@ func (m *actressMerger) Merge(sources []actressSource, opts actressMergeOptions)
 
 	if len(ordered) > 0 {
 		actresses := make([]models.Actress, 0, len(ordered))
-
-		for _, actress := range ordered {
-			if actress.DMMID == 0 {
-				continue
+		for _, wantDMM := range []bool{true, false} {
+			for _, actress := range ordered {
+				if (actress.DMMID != 0) != wantDMM {
+					continue
+				}
+				if opts.AliasResolver != nil {
+					opts.AliasResolver.Resolve(actress)
+				}
+				actresses = append(actresses, *actress)
 			}
-			if opts.AliasResolver != nil {
-				opts.AliasResolver.Resolve(actress)
-			}
-			actresses = append(actresses, *actress)
 		}
-
-		for _, actress := range ordered {
-			if actress.DMMID != 0 {
-				continue
-			}
-			if opts.AliasResolver != nil {
-				opts.AliasResolver.Resolve(actress)
-			}
-			actresses = append(actresses, *actress)
-		}
-
 		return actresses
 	}
 

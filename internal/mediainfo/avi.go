@@ -65,6 +65,35 @@ type aviStreamHeader struct {
 	Frame               [4]uint16
 }
 
+func readAVIMainHeader(f io.ReadSeeker, info *VideoInfo) (int64, error) {
+	var mainHeader aviMainHeader
+	if err := binary.Read(f, binary.LittleEndian, &mainHeader); err != nil {
+		return 0, fmt.Errorf("failed to read avih: %w", err)
+	}
+	info.Width = int(mainHeader.Width)
+	info.Height = int(mainHeader.Height)
+	info.Duration = float64(uint64(mainHeader.TotalFrames)*uint64(mainHeader.MicroSecPerFrame)) / 1000000.0
+	if mainHeader.MicroSecPerFrame > 0 {
+		info.FrameRate = 1000000.0 / float64(mainHeader.MicroSecPerFrame)
+	}
+	return int64(binary.Size(mainHeader)), nil
+}
+
+func applyAVIStreamInfo(info *VideoInfo, s *streamInfo, videoFound, audioFound *bool) {
+	if s.isVideo && !*videoFound {
+		info.VideoCodec = s.codec
+		info.Width = s.width
+		info.Height = s.height
+		info.FrameRate = s.frameRate
+		*videoFound = true
+	} else if s.isAudio && !*audioFound {
+		info.AudioCodec = s.codec
+		info.AudioChannels = s.audioChannels
+		info.SampleRate = s.audioSampleRate
+		*audioFound = true
+	}
+}
+
 func analyzeAVI(f FileReader) (*VideoInfo, error) {
 	_, err := f.Seek(0, io.SeekStart)
 	if err != nil {
@@ -126,22 +155,11 @@ func analyzeAVI(f FileReader) (*VideoInfo, error) {
 					return nil, fmt.Errorf("failed to seek to end of hdrl list: %w", err)
 				}
 			case "strl":
-				streamInfo, err := parseStrlList(f, currentPos+4, chunk.Size-4)
+				s, err := parseStrlList(f, currentPos+4, chunk.Size-4)
 				if err != nil {
 					return nil, err
 				}
-				if streamInfo.isVideo && !videoStreamFound {
-					info.VideoCodec = streamInfo.codec
-					info.Width = streamInfo.width
-					info.Height = streamInfo.height
-					info.FrameRate = streamInfo.frameRate
-					videoStreamFound = true
-				} else if streamInfo.isAudio && !audioStreamFound {
-					info.AudioCodec = streamInfo.codec
-					info.AudioChannels = streamInfo.audioChannels
-					info.SampleRate = streamInfo.audioSampleRate
-					audioStreamFound = true
-				}
+				applyAVIStreamInfo(info, s, &videoStreamFound, &audioStreamFound)
 				if _, err := f.Seek(currentPos+int64(chunk.Size), io.SeekStart); err != nil {
 					return nil, fmt.Errorf("failed to seek to end of stream list: %w", err)
 				}
@@ -152,15 +170,8 @@ func analyzeAVI(f FileReader) (*VideoInfo, error) {
 			}
 
 		case "avih":
-			var mainHeader aviMainHeader
-			if err := binary.Read(f, binary.LittleEndian, &mainHeader); err != nil {
-				return nil, fmt.Errorf("failed to read avih: %w", err)
-			}
-			info.Width = int(mainHeader.Width)
-			info.Height = int(mainHeader.Height)
-			info.Duration = float64(uint64(mainHeader.TotalFrames)*uint64(mainHeader.MicroSecPerFrame)) / 1000000.0
-			if mainHeader.MicroSecPerFrame > 0 {
-				info.FrameRate = 1000000.0 / float64(mainHeader.MicroSecPerFrame)
+			if _, err := readAVIMainHeader(f, info); err != nil {
+				return nil, err
 			}
 
 		default:
@@ -176,11 +187,8 @@ func analyzeAVI(f FileReader) (*VideoInfo, error) {
 		}
 	}
 
-	fileInfo, statOk := f.(fileReaderStat)
-	if statOk {
-		if fi, err := fileInfo.Stat(); err == nil && info.Duration > 0 {
-			info.Bitrate = int(float64(fi.Size()*8) / info.Duration / 1000)
-		}
+	if fileSize := fileSizeFromReader(f); fileSize > 0 && info.Duration > 0 {
+		info.Bitrate = int(float64(fileSize*8) / info.Duration / 1000)
 	}
 
 	return info, nil
@@ -220,19 +228,11 @@ func parseHdrlList(f io.ReadSeeker, info *VideoInfo, startPos int64, size uint32
 
 		switch fourCC {
 		case "avih":
-			var mainHeader aviMainHeader
-			if err := binary.Read(f, binary.LittleEndian, &mainHeader); err != nil {
-				return fmt.Errorf("failed to read avih: %w", err)
+			headerSize, err := readAVIMainHeader(f, info)
+			if err != nil {
+				return err
 			}
-
-			info.Width = int(mainHeader.Width)
-			info.Height = int(mainHeader.Height)
-			info.Duration = float64(uint64(mainHeader.TotalFrames)*uint64(mainHeader.MicroSecPerFrame)) / 1000000.0
-
-			if mainHeader.MicroSecPerFrame > 0 {
-				info.FrameRate = 1000000.0 / float64(mainHeader.MicroSecPerFrame)
-			}
-			if int64(chunk.Size) > int64(binary.Size(mainHeader)) {
+			if int64(chunk.Size) > headerSize {
 				if _, err := f.Seek(chunkDataPos+int64(chunk.Size), io.SeekStart); err != nil {
 					return fmt.Errorf("failed to seek to end of avih: %w", err)
 				}
@@ -247,22 +247,11 @@ func parseHdrlList(f io.ReadSeeker, info *VideoInfo, startPos int64, size uint32
 				return fmt.Errorf("failed to read strl list type: %w", err)
 			}
 			if string(listType[:]) == "strl" {
-				streamInfo, err := parseStrlList(f, chunkDataPos+4, chunk.Size-4)
+				s, err := parseStrlList(f, chunkDataPos+4, chunk.Size-4)
 				if err != nil {
 					return err
 				}
-				if streamInfo.isVideo && !*videoStreamFound {
-					info.VideoCodec = streamInfo.codec
-					info.Width = streamInfo.width
-					info.Height = streamInfo.height
-					info.FrameRate = streamInfo.frameRate
-					*videoStreamFound = true
-				} else if streamInfo.isAudio && !*audioStreamFound {
-					info.AudioCodec = streamInfo.codec
-					info.AudioChannels = streamInfo.audioChannels
-					info.SampleRate = streamInfo.audioSampleRate
-					*audioStreamFound = true
-				}
+				applyAVIStreamInfo(info, s, videoStreamFound, audioStreamFound)
 			}
 			if _, err := f.Seek(chunkDataPos+int64(chunk.Size), io.SeekStart); err != nil {
 				return fmt.Errorf("failed to seek to end of list: %w", err)
@@ -394,80 +383,44 @@ func parseStrlList(f io.ReadSeeker, startPos int64, size uint32) (*streamInfo, e
 	return stream, nil
 }
 
+var aviVideoCodecs = map[string]string{
+	"H264": codecH264, "h264": codecH264, "X264": codecH264, "x264": codecH264, "AVC1": codecH264, "avc1": codecH264,
+	"H265": codecH265, "h265": codecH265, "HEVC": codecH265, "hevc": codecH265, "HVC1": codecH265, "hvc1": codecH265,
+	"XVID": "xvid", "xvid": "xvid", "DIVX": "divx", "divx": "divx", "DX50": "divx",
+	"MP42": codecMPEG4, "mp42": codecMPEG4, "MPG4": codecMPEG4, "mpg4": codecMPEG4,
+	"MP43": "mpeg4_v3", "mp43": "mpeg4_v3",
+	"WMV1": "wmv1", "wmv1": "wmv1", "WMV2": "wmv2", "wmv2": "wmv2", "WMV3": "wmv3", "wmv3": "wmv3",
+	"VP80": codecVP8, "vp80": codecVP8, "VP8 ": codecVP8, "vp8 ": codecVP8,
+	"VP90": codecVP9, "vp90": codecVP9, "VP9 ": codecVP9, "vp9 ": codecVP9,
+	"MJPG": codecMJPEG, "mjpg": codecMJPEG, "JPEG": codecMJPEG, "jpeg": codecMJPEG,
+	"dvsd": "dv", "DVSD": "dv", "FFV1": "ffv1", "ffv1": "ffv1",
+}
+
+var aviAudioCodecs = map[uint16]string{
+	0x0001: "pcm", 0x0002: "adpcm", 0x0003: "pcm_float",
+	0x0050: "mp2", 0x0055: "mp3",
+	0x0161: "wmav1", 0x0162: "wmav2", 0x0163: "wmav3",
+	0x2000: "ac3", 0x2001: "dts", 0x00FF: "aac", 0xFFFE: "aac",
+	0x0674: "vorbis", 0x6750: "opus", 0xF1AC: "flac",
+}
+
 func mapAVIVideoCodec(fourCC string) string {
 	codec := ""
 	for i := 0; i < len(fourCC) && fourCC[i] != 0; i++ {
 		codec += string(fourCC[i])
 	}
-
-	switch codec {
-	case "H264", "h264", "X264", "x264", "AVC1", "avc1":
-		return codecH264
-	case "H265", "h265", "HEVC", "hevc", "HVC1", "hvc1":
-		return codecH265
-	case "XVID", "xvid":
-		return "xvid"
-	case "DIVX", "divx", "DX50":
-		return "divx"
-	case "MP42", "mp42", "MPG4", "mpg4":
-		return "mpeg4"
-	case "MP43", "mp43":
-		return "mpeg4_v3"
-	case "WMV1", "wmv1":
-		return "wmv1"
-	case "WMV2", "wmv2":
-		return "wmv2"
-	case "WMV3", "wmv3":
-		return "wmv3"
-	case "VP80", "vp80", "VP8 ", "vp8 ":
-		return "vp8"
-	case "VP90", "vp90", "VP9 ", "vp9 ":
-		return "vp9"
-	case "MJPG", "mjpg", "JPEG", "jpeg":
-		return "mjpeg"
-	case "dvsd", "DVSD":
-		return "dv"
-	case "FFV1", "ffv1":
-		return "ffv1"
-	default:
-		if codec == "" {
-			return codecUnknown
-		}
-		return codec
+	if mapped, ok := aviVideoCodecs[codec]; ok {
+		return mapped
 	}
+	if codec == "" {
+		return codecUnknown
+	}
+	return codec
 }
 
 func mapAVIAudioCodec(formatTag uint16) string {
-	switch formatTag {
-	case 0x0001:
-		return "pcm"
-	case 0x0002:
-		return "adpcm"
-	case 0x0003:
-		return "pcm_float"
-	case 0x0050:
-		return "mp2"
-	case 0x0055:
-		return "mp3"
-	case 0x0161:
-		return "wmav1"
-	case 0x0162:
-		return "wmav2"
-	case 0x0163:
-		return "wmav3"
-	case 0x2000:
-		return "ac3"
-	case 0x2001:
-		return "dts"
-	case 0x00FF, 0xFFFE:
-		return "aac"
-	case 0x0674:
-		return "vorbis"
-	case 0x6750:
-		return "opus"
-	case 0xF1AC:
-		return "flac"
-	default:
-		return codecUnknown
+	if mapped, ok := aviAudioCodecs[formatTag]; ok {
+		return mapped
 	}
+	return codecUnknown
 }

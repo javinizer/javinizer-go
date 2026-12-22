@@ -134,28 +134,29 @@ func argsRequestJSONOutput(args []string) bool {
 	return false
 }
 
+func boolFlagEnabled(cmd *cobra.Command, name string) bool {
+	if !cmd.Flags().Changed(name) {
+		return false
+	}
+	val, _ := cmd.Flags().GetBool(name)
+	return val
+}
+
 // ApplyFlagOverrides applies CLI flag overrides to the config.
 func ApplyFlagOverrides(cmd *cobra.Command, cfg *config.Config) {
 	cfg.Scrapers.Normalize()
 	var dmmOpts []models.ScraperOverride
-	if cmd.Flags().Changed("scrape-actress") {
-		if val, _ := cmd.Flags().GetBool("scrape-actress"); val {
-			dmmOpts = append(dmmOpts, models.WithScrapeActress(true))
-		}
-	}
-	if cmd.Flags().Changed("no-scrape-actress") {
-		if val, _ := cmd.Flags().GetBool("no-scrape-actress"); val {
-			dmmOpts = append(dmmOpts, models.WithScrapeActress(false))
-		}
-	}
-	if cmd.Flags().Changed("browser") {
-		if val, _ := cmd.Flags().GetBool("browser"); val {
-			dmmOpts = append(dmmOpts, models.WithBrowser(true))
-		}
-	}
-	if cmd.Flags().Changed("no-browser") {
-		if val, _ := cmd.Flags().GetBool("no-browser"); val {
-			dmmOpts = append(dmmOpts, models.WithBrowser(false))
+	for _, opt := range []struct {
+		flag string
+		fn   models.ScraperOverride
+	}{
+		{"scrape-actress", models.WithScrapeActress(true)},
+		{"no-scrape-actress", models.WithScrapeActress(false)},
+		{"browser", models.WithBrowser(true)},
+		{"no-browser", models.WithBrowser(false)},
+	} {
+		if boolFlagEnabled(cmd, opt.flag) {
+			dmmOpts = append(dmmOpts, opt.fn)
 		}
 	}
 	if len(dmmOpts) > 0 {
@@ -166,24 +167,18 @@ func ApplyFlagOverrides(cmd *cobra.Command, cfg *config.Config) {
 			cfg.Scrapers.Browser.Timeout = val
 		}
 	}
-	if cmd.Flags().Changed("actress-db") {
-		if val, _ := cmd.Flags().GetBool("actress-db"); val {
-			cfg.Metadata.ActressDatabase.Enabled = true
-		}
-	}
-	if cmd.Flags().Changed("no-actress-db") {
-		if val, _ := cmd.Flags().GetBool("no-actress-db"); val {
-			cfg.Metadata.ActressDatabase.Enabled = false
-		}
-	}
-	if cmd.Flags().Changed("genre-replacement") {
-		if val, _ := cmd.Flags().GetBool("genre-replacement"); val {
-			cfg.Metadata.GenreReplacement.Enabled = true
-		}
-	}
-	if cmd.Flags().Changed("no-genre-replacement") {
-		if val, _ := cmd.Flags().GetBool("no-genre-replacement"); val {
-			cfg.Metadata.GenreReplacement.Enabled = false
+	for _, toggle := range []struct {
+		flag string
+		dst  *bool
+		val  bool
+	}{
+		{"actress-db", &cfg.Metadata.ActressDatabase.Enabled, true},
+		{"no-actress-db", &cfg.Metadata.ActressDatabase.Enabled, false},
+		{"genre-replacement", &cfg.Metadata.GenreReplacement.Enabled, true},
+		{"no-genre-replacement", &cfg.Metadata.GenreReplacement.Enabled, false},
+	} {
+		if boolFlagEnabled(cmd, toggle.flag) {
+			*toggle.dst = toggle.val
 		}
 	}
 }
@@ -373,38 +368,38 @@ func runScrape(cmd *cobra.Command, args []string, configFile string) error {
 	return nil
 }
 
+func failJSON(cmd *cobra.Command, message string) error {
+	writeJSONError(cmd, unknownErrorEnvelope(message))
+	return ErrJSONExit
+}
+
 func runScrapeJSON(cmd *cobra.Command, args []string, configFile string) error {
 	cmd.SilenceUsage = true
 	cmd.SilenceErrors = true
 	scrapersFlag, _ := cmd.Flags().GetStringSlice("scrapers")
 	forceRefresh, _ := cmd.Flags().GetBool("force")
 	if err := validateJSONMode(scrapersFlag, forceRefresh); err != nil {
-		writeJSONError(cmd, unknownErrorEnvelope(err.Error()))
-		return ErrJSONExit
+		return failJSON(cmd, err.Error())
 	}
 
 	catalogPath, _ := cmd.Flags().GetString("catalog-names")
 	if cmd.Flags().Changed("catalog-names") && (strings.TrimSpace(catalogPath) == "" || scrapersFlag[0] != "javlibrary") {
-		writeJSONError(cmd, unknownErrorEnvelope("--catalog-names requires a non-empty SQLite file path and --scrapers javlibrary"))
-		return ErrJSONExit
+		return failJSON(cmd, "--catalog-names requires a non-empty SQLite file path and --scrapers javlibrary")
 	}
 	var catalog *catalogname.Snapshot
 	if catalogPath != "" {
 		var err error
 		catalog, err = catalogname.Load(cmd.Context(), catalogPath)
 		if err != nil {
-			writeJSONError(cmd, unknownErrorEnvelope(fmt.Sprintf("failed to read name catalog: %v", err)))
-			return ErrJSONExit
+			return failJSON(cmd, fmt.Sprintf("failed to read name catalog: %v", err))
 		}
 	}
 	ids, err := resolveScrapeIDs(args)
 	if err != nil {
-		writeJSONError(cmd, unknownErrorEnvelope(err.Error()))
-		return ErrJSONExit
+		return failJSON(cmd, err.Error())
 	}
 	if len(ids) != 1 {
-		writeJSONError(cmd, unknownErrorEnvelope("json output supports only a single movie ID"))
-		return ErrJSONExit
+		return failJSON(cmd, "json output supports only a single movie ID")
 	}
 	id := ids[0]
 
@@ -424,8 +419,7 @@ func runScrapeJSON(cmd *cobra.Command, args []string, configFile string) error {
 		ApplyFlagOverrides(cmd, cfg)
 	})
 	if err != nil {
-		writeJSONError(cmd, unknownErrorEnvelope(err.Error()))
-		return ErrJSONExit
+		return failJSON(cmd, err.Error())
 	}
 
 	if cfg.System.Umask != "" {
@@ -454,14 +448,12 @@ func runScrapeJSON(cmd *cobra.Command, args []string, configFile string) error {
 		Compress:   cfg.Logging.Compress,
 	}
 	if err := logging.InitLogger(loggingCfg); err != nil {
-		writeJSONError(cmd, unknownErrorEnvelope(fmt.Sprintf("failed to initialize logger: %v", err)))
-		return ErrJSONExit
+		return failJSON(cmd, fmt.Sprintf("failed to initialize logger: %v", err))
 	}
 
 	deps, err := bootstrapQueryOnlyDeps(cfg)
 	if err != nil {
-		writeJSONError(cmd, unknownErrorEnvelope(fmt.Sprintf("failed to bootstrap: %v", err)))
-		return ErrJSONExit
+		return failJSON(cmd, fmt.Sprintf("failed to bootstrap: %v", err))
 	}
 	defer func() { _ = deps.Close() }()
 
@@ -487,8 +479,7 @@ func runScrapeJSON(cmd *cobra.Command, args []string, configFile string) error {
 	}
 
 	if result == nil {
-		writeJSONError(cmd, unknownErrorEnvelope("scraper returned no result"))
-		return ErrJSONExit
+		return failJSON(cmd, "scraper returned no result")
 	}
 
 	var output any = result
@@ -497,8 +488,7 @@ func runScrapeJSON(cmd *cobra.Command, args []string, configFile string) error {
 	}
 	data, err := marshalScraperResult(output)
 	if err != nil {
-		writeJSONError(cmd, unknownErrorEnvelope(fmt.Sprintf("failed to marshal result: %v", err)))
-		return ErrJSONExit
+		return failJSON(cmd, fmt.Sprintf("failed to marshal result: %v", err))
 	}
 	_, _ = fmt.Fprintln(cmd.OutOrStdout(), string(data))
 	return nil

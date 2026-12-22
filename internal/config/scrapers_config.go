@@ -162,88 +162,66 @@ func (s *ScrapersConfig) UnmarshalYAML(node *yaml.Node) error {
 
 	s.Overrides = make(map[string]*models.ScraperSettings)
 
+	staticDecoders := map[string]struct {
+		dst    any
+		errFmt string
+	}{
+		"timeout_seconds":         {&s.TimeoutSeconds, "timeout_seconds must be an integer: %w"},
+		"request_timeout_seconds": {&s.RequestTimeoutSeconds, "request_timeout_seconds must be an integer: %w"},
+		"proxy":                   {&s.Proxy, "failed to decode proxy: %w"},
+		"flaresolverr":            {&s.FlareSolverr, "failed to decode flaresolverr: %w"},
+		"scrape_actress":          {&s.ScrapeActress, "scrape_actress must be a boolean: %w"},
+		"browser":                 {&s.Browser, "failed to decode browser: %w"},
+	}
+
 	for i := 0; i < len(node.Content); i += 2 {
 		keyNode := node.Content[i]
 		valNode := node.Content[i+1]
 		key := keyNode.Value
+
+		if dec, ok := staticDecoders[key]; ok {
+			if err := valNode.Decode(dec.dst); err != nil {
+				return fmt.Errorf(dec.errFmt, err)
+			}
+			continue
+		}
 
 		switch key {
 		case "user_agent":
 			s.UserAgent = valNode.Value
 		case "referer":
 			s.Referer = valNode.Value
-		case "timeout_seconds":
-			var v int
-			if err := valNode.Decode(&v); err != nil {
-				return fmt.Errorf("timeout_seconds must be an integer: %w", err)
-			}
-			s.TimeoutSeconds = v
-		case "request_timeout_seconds":
-			var v int
-			if err := valNode.Decode(&v); err != nil {
-				return fmt.Errorf("request_timeout_seconds must be an integer: %w", err)
-			}
-			s.RequestTimeoutSeconds = v
 		case priorityKey:
 			if valNode.Kind == yaml.ScalarNode && valNode.Value == "" {
 				s.Priority = nil
 				continue
 			}
-			var v []string
-			if err := valNode.Decode(&v); err != nil {
+			if err := valNode.Decode(&s.Priority); err != nil {
 				return fmt.Errorf("priority must be an array of strings: %w", err)
-			}
-			s.Priority = v
-		case "proxy":
-			if err := valNode.Decode(&s.Proxy); err != nil {
-				return fmt.Errorf("failed to decode proxy: %w", err)
-			}
-		case "flaresolverr":
-			if err := valNode.Decode(&s.FlareSolverr); err != nil {
-				return fmt.Errorf("failed to decode flaresolverr: %w", err)
-			}
-		case "scrape_actress":
-			var v bool
-			if err := valNode.Decode(&v); err != nil {
-				return fmt.Errorf("scrape_actress must be a boolean: %w", err)
-			}
-			s.ScrapeActress = v
-		case "browser":
-			if err := valNode.Decode(&s.Browser); err != nil {
-				return fmt.Errorf("failed to decode browser: %w", err)
 			}
 		case "trusted_media_cidrs":
 			if isNullScalar(valNode) {
 				s.TrustedMediaCIDRs = nil
 				continue
 			}
-			var v []string
-			if err := valNode.Decode(&v); err != nil {
+			if err := valNode.Decode(&s.TrustedMediaCIDRs); err != nil {
 				return fmt.Errorf("trusted_media_cidrs must be an array of strings: %w", err)
 			}
-			s.TrustedMediaCIDRs = v
 		default:
-			if valNode.Kind == yaml.MappingNode && len(valNode.Content) == 0 {
+			if (valNode.Kind == yaml.MappingNode && len(valNode.Content) == 0) || isNullScalar(valNode) {
 				continue
 			}
-			if valNode.Kind == yaml.ScalarNode && valNode.Tag == "!!null" {
-				continue
-			}
-
 			if s.resolver != nil && !s.resolver.IsRegistered(key) {
 				return fmt.Errorf("unknown scraper %q", key)
 			}
-
 			var ss models.ScraperSettings
 			if err := valNode.Decode(&ss); err != nil {
 				return fmt.Errorf("failed to decode config for scraper %q: %w", key, err)
 			}
 			ss.SetEnabledPresence(scraperYAMLHasEnabledKey(valNode))
-
 			if err := s.validateYAMLScraperKeys(key, valNode); err != nil {
 				return err
 			}
-
 			s.Overrides[key] = &ss
 		}
 	}

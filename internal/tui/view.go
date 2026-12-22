@@ -132,54 +132,30 @@ func (m *Model) renderTabs() string {
 }
 
 func (m *Model) renderFooter() string {
-	var keys []string
-
+	var pairs [][2]string
 	switch m.viewMgr.currentView() {
 	case viewBrowser:
-		keys = []string{
-			helpKey("f", m.loc("TUIHintSource")),
-			helpKey("o", m.loc("TUIHintOutput")),
-			helpKey("m", m.loc("TUIHintManualSearch")),
-			helpKey("M", m.loc("TUIHintMergeActress")),
-			helpKey("r", m.loc("TUIHintRefresh")),
-			helpKey("↑↓/jk", m.loc("TUIHintNavigate")),
-			helpKey("space", m.loc("TUIHintSelect")),
-			helpKey("a/A", m.loc("TUIHintSelectAllNone")),
-			helpKey("enter", m.loc("TUIHintProcess")),
-			helpKey("tab", m.loc("TUIHintSwitchView")),
-			helpKey("?", m.loc("TUIHintHelp")),
-			helpKey("q", m.loc("TUIHintQuit")),
-		}
-	case viewDashboard:
-		keys = []string{
-			helpKey("tab", m.loc("TUIHintSwitchView")),
-			helpKey("?", m.loc("TUIHintHelp")),
-			helpKey("q", m.loc("TUIHintQuit")),
+		pairs = [][2]string{
+			{"f", "TUIHintSource"}, {"o", "TUIHintOutput"}, {"m", "TUIHintManualSearch"},
+			{"M", "TUIHintMergeActress"}, {"r", "TUIHintRefresh"}, {"↑↓/jk", "TUIHintNavigate"},
+			{keySpace, "TUIHintSelect"}, {"a/A", "TUIHintSelectAllNone"}, {keyEnter, "TUIHintProcess"},
 		}
 	case viewLogs:
-		keys = []string{
-			helpKey("↑↓/jk", m.loc("TUIHintScroll")),
-			helpKey("g/G", m.loc("TUIHintTopBottom")),
-			helpKey("a", m.loc("TUIHintAutoScroll")),
-			helpKey("tab", m.loc("TUIHintSwitchView")),
-			helpKey("?", m.loc("TUIHintHelp")),
-			helpKey("q", m.loc("TUIHintQuit")),
+		pairs = [][2]string{
+			{"↑↓/jk", "TUIHintScroll"}, {"g/G", "TUIHintTopBottom"}, {"a", "TUIHintAutoScroll"},
 		}
 	case viewSettings:
-		keys = []string{
-			helpKey("↑↓/jk", m.loc("TUIHintNavigate")),
-			helpKey("space", m.loc("TUIHintToggle")),
-			helpKey("tab", m.loc("TUIHintSwitchView")),
-			helpKey("?", m.loc("TUIHintHelp")),
-			helpKey("q", m.loc("TUIHintQuit")),
-		}
+		pairs = [][2]string{{"↑↓/jk", "TUIHintNavigate"}, {keySpace, "TUIHintToggle"}}
 	case viewHelp:
-		keys = []string{
-			helpKey("?", m.loc("TUIHintCloseHelp")),
-			helpKey("q", m.loc("TUIHintQuit")),
-		}
+		pairs = [][2]string{{"?", "TUIHintCloseHelp"}, {"q", "TUIHintQuit"}}
 	}
-
+	if m.viewMgr.currentView() != viewHelp {
+		pairs = append(pairs, [2]string{keyTab, "TUIHintSwitchView"}, [2]string{"?", "TUIHintHelp"}, [2]string{"q", "TUIHintQuit"})
+	}
+	keys := make([]string, 0, len(pairs))
+	for _, p := range pairs {
+		keys = append(keys, helpKey(p[0], m.loc(p[1])))
+	}
 	return helpSeparatorStyle.Render(strings.Join(keys, " │ "))
 }
 
@@ -317,11 +293,7 @@ func (m *Model) loc(id string, template ...map[string]any) string {
 	if m == nil {
 		return id
 	}
-	loc := m.localizer.Load()
-	if loc == nil {
-		return id
-	}
-	return loc.Localize(id, template...)
+	return localizeOrKey(m.localizer.Load(), id, template...)
 }
 
 func (m *Model) plural(id string, count interface{}, template ...map[string]any) string {

@@ -1,31 +1,15 @@
 package tui
 
-import (
-	tea "github.com/charmbracelet/bubbletea"
-	"github.com/javinizer/javinizer-go/internal/tui/localization"
-)
+import tea "github.com/charmbracelet/bubbletea"
 
 type header struct {
-	width     int
-	stats     jobStats
-	localizer *localization.Localizer
+	panelBase
+	stats jobStats
 }
 
-func newHeader() *header {
-	return &header{}
-}
-
-func (h *header) SetWidth(width int) {
-	h.width = width
-}
-
-func (h *header) SetLocalizer(l *localization.Localizer) {
-	h.localizer = l
-}
-
-func (h *header) UpdateStats(stats jobStats) {
-	h.stats = stats
-}
+func newHeader() *header                 { return &header{} }
+func (h *header) SetWidth(width int)     { h.width = width }
+func (h *header) UpdateStats(s jobStats) { h.stats = s }
 
 func (h *header) View() string {
 	title := "Javinizer TUI"
@@ -37,5 +21,4 @@ func (h *header) View() string {
 
 var _ tea.Model = (*header)(nil)
 
-func (h *header) Init() tea.Cmd                           { return nil }
 func (h *header) Update(msg tea.Msg) (tea.Model, tea.Cmd) { return h, nil }

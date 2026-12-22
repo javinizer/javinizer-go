@@ -204,8 +204,28 @@ func ValidateScraperOverrides(c *Config) error {
 	return nil
 }
 
+func validateOptionalHTTPBaseURL(path, raw string) error {
+	if strings.TrimSpace(raw) == "" {
+		return nil
+	}
+	return validateHTTPBaseURL(path, raw)
+}
+
+func validateRequiredEndpointAndModel(prefix, provider, baseURL, model string) error {
+	if strings.TrimSpace(baseURL) == "" {
+		return fmt.Errorf("%s.base_url is required when provider=%s", prefix, provider)
+	}
+	if err := validateHTTPBaseURL(prefix+".base_url", baseURL); err != nil {
+		return err
+	}
+	if strings.TrimSpace(model) == "" {
+		return fmt.Errorf("%s.model is required when provider=%s", prefix, provider)
+	}
+	return nil
+}
+
 func validateTranslationProviderExcludingCredentials(c *Config) error {
-	if c == nil {
+	if c == nil || !c.Metadata.Translation.Enabled {
 		return nil
 	}
 	t := c.Metadata.Translation
@@ -214,88 +234,51 @@ func validateTranslationProviderExcludingCredentials(c *Config) error {
 	if provider == "" {
 		provider = translationProviderOpenAI
 	}
-
 	timeoutSeconds := t.TimeoutSeconds
 	if timeoutSeconds <= 0 {
 		timeoutSeconds = 60
 	}
-
-	openAIBaseURL := strings.TrimSpace(t.OpenAI.BaseURL)
-	if openAIBaseURL == "" {
-		openAIBaseURL = "https://api.openai.com/v1"
-	}
-
-	deepLMode := models.DeepLMode(strings.ToLower(strings.TrimSpace(string(t.DeepL.Mode))))
-	if deepLMode == "" {
-		deepLMode = models.DeepLModeFree
-	}
-
-	googleMode := models.GoogleMode(strings.ToLower(strings.TrimSpace(string(t.Google.Mode))))
-	if googleMode == "" {
-		googleMode = models.GoogleModeFree
-	}
-
-	if !t.Enabled {
-		return nil
-	}
-
 	if timeoutSeconds < 5 || timeoutSeconds > 300 {
 		return fmt.Errorf("metadata.translation.timeout_seconds must be between 5 and 300")
 	}
 
 	switch provider {
 	case translationProviderOpenAI:
-		if err := validateHTTPBaseURL("metadata.translation.openai.base_url", openAIBaseURL); err != nil {
-			return err
+		openAIBaseURL := strings.TrimSpace(t.OpenAI.BaseURL)
+		if openAIBaseURL == "" {
+			openAIBaseURL = "https://api.openai.com/v1"
 		}
+		return validateHTTPBaseURL("metadata.translation.openai.base_url", openAIBaseURL)
 	case "deepl":
+		deepLMode := models.DeepLMode(strings.ToLower(strings.TrimSpace(string(t.DeepL.Mode))))
+		if deepLMode == "" {
+			deepLMode = models.DeepLModeFree
+		}
 		if deepLMode != models.DeepLModeFree && deepLMode != models.DeepLModePro {
 			return fmt.Errorf("metadata.translation.deepl.mode must be either 'free' or 'pro'")
 		}
-		if strings.TrimSpace(t.DeepL.BaseURL) != "" {
-			if err := validateHTTPBaseURL("metadata.translation.deepl.base_url", t.DeepL.BaseURL); err != nil {
-				return err
-			}
-		}
+		return validateOptionalHTTPBaseURL("metadata.translation.deepl.base_url", t.DeepL.BaseURL)
 	case "google":
+		googleMode := t.EffectiveGoogleMode()
 		if googleMode != models.GoogleModeFree && googleMode != models.GoogleModePaid {
 			return fmt.Errorf("metadata.translation.google.mode must be either 'free' or 'paid'")
 		}
-		if strings.TrimSpace(t.Google.BaseURL) != "" {
-			if err := validateHTTPBaseURL("metadata.translation.google.base_url", t.Google.BaseURL); err != nil {
-				return err
-			}
-		}
+		return validateOptionalHTTPBaseURL("metadata.translation.google.base_url", t.Google.BaseURL)
 	case "openai-compatible":
-		if strings.TrimSpace(t.OpenAICompatible.BaseURL) == "" {
-			return fmt.Errorf("metadata.translation.openai_compatible.base_url is required when provider=openai-compatible")
-		}
-		if err := validateHTTPBaseURL("metadata.translation.openai_compatible.base_url", t.OpenAICompatible.BaseURL); err != nil {
+		if err := validateRequiredEndpointAndModel("metadata.translation.openai_compatible", "openai-compatible", t.OpenAICompatible.BaseURL, t.OpenAICompatible.Model); err != nil {
 			return err
-		}
-		if strings.TrimSpace(t.OpenAICompatible.Model) == "" {
-			return fmt.Errorf("metadata.translation.openai_compatible.model is required when provider=openai-compatible")
 		}
 		switch t.OpenAICompatible.NormalizedBackendType() {
 		case "", "vllm", "ollama", "llama.cpp", "other":
+			return nil
 		default:
 			return fmt.Errorf("metadata.translation.openai_compatible.backend_type must be one of: auto, vllm, ollama, llama.cpp, other")
 		}
 	case "anthropic":
-		if strings.TrimSpace(t.Anthropic.BaseURL) == "" {
-			return fmt.Errorf("metadata.translation.anthropic.base_url is required when provider=anthropic")
-		}
-		if err := validateHTTPBaseURL("metadata.translation.anthropic.base_url", t.Anthropic.BaseURL); err != nil {
-			return err
-		}
-		if strings.TrimSpace(t.Anthropic.Model) == "" {
-			return fmt.Errorf("metadata.translation.anthropic.model is required when provider=anthropic")
-		}
+		return validateRequiredEndpointAndModel("metadata.translation.anthropic", "anthropic", t.Anthropic.BaseURL, t.Anthropic.Model)
 	default:
 		return fmt.Errorf("metadata.translation.provider must be one of: openai, openai-compatible, anthropic, deepl, google")
 	}
-
-	return nil
 }
 
 const dbTypeSQLite = "sqlite"
@@ -332,7 +315,6 @@ func validateConfigStructure(cfg *Config) error {
 	if err := cfg.Scrapers.FlareSolverr.Validate("scrapers.flaresolverr"); err != nil {
 		return err
 	}
-
 	if err := cfg.Scrapers.Browser.Validate("scrapers.browser"); err != nil {
 		return err
 	}
@@ -344,19 +326,22 @@ func validateConfigStructure(cfg *Config) error {
 	if referer == "" {
 		referer = dmmBaseURL
 	}
-	u, err := url.Parse(referer)
-	if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" {
+	if u, err := url.Parse(referer); err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" {
 		return fmt.Errorf("scrapers.referer must be a valid http(s) URL with a host")
 	}
 
-	if cfg.Performance.MaxWorkers < 1 || cfg.Performance.MaxWorkers > 100 {
-		return fmt.Errorf("performance.max_workers must be between 1 and 100")
-	}
-	if cfg.Performance.WorkerTimeout < 10 || cfg.Performance.WorkerTimeout > 3600 {
-		return fmt.Errorf("performance.worker_timeout must be between 10 and 3600")
-	}
-	if cfg.Performance.UpdateInterval < 10 || cfg.Performance.UpdateInterval > 5000 {
-		return fmt.Errorf("performance.update_interval must be between 10 and 5000")
+	for _, rc := range []struct {
+		path     string
+		val      int
+		min, max int
+	}{
+		{"performance.max_workers", cfg.Performance.MaxWorkers, 1, 100},
+		{"performance.worker_timeout", cfg.Performance.WorkerTimeout, 10, 3600},
+		{"performance.update_interval", cfg.Performance.UpdateInterval, 10, 5000},
+	} {
+		if rc.val < rc.min || rc.val > rc.max {
+			return fmt.Errorf("%s must be between %d and %d", rc.path, rc.min, rc.max)
+		}
 	}
 
 	if cfg.System.VersionCheckIntervalHours != 0 && (cfg.System.VersionCheckIntervalHours < 1 || cfg.System.VersionCheckIntervalHours > 168) {
@@ -371,7 +356,6 @@ func validateConfigStructure(cfg *Config) error {
 	if cfg.System.ImageCacheMaxSizeMB < 0 {
 		return fmt.Errorf("system.image_cache_max_size_mb must be >= 0 (0 disables the quota)")
 	}
-
 	if cfg.Server.Port < 0 || cfg.Server.Port > 65535 {
 		return fmt.Errorf("server.port must be between 0 and 65535")
 	}
@@ -395,14 +379,17 @@ func validateConfigStructure(cfg *Config) error {
 		return fmt.Errorf("logging.format must be one of: text, json")
 	}
 
-	if cfg.Logging.MaxSizeMB < 0 {
-		return fmt.Errorf("logging.max_size_mb must be >= 0")
-	}
-	if cfg.Logging.MaxBackups < 0 {
-		return fmt.Errorf("logging.max_backups must be >= 0")
-	}
-	if cfg.Logging.MaxAgeDays < 0 {
-		return fmt.Errorf("logging.max_age_days must be >= 0")
+	for _, nc := range []struct {
+		path string
+		val  int
+	}{
+		{"logging.max_size_mb", cfg.Logging.MaxSizeMB},
+		{"logging.max_backups", cfg.Logging.MaxBackups},
+		{"logging.max_age_days", cfg.Logging.MaxAgeDays},
+	} {
+		if nc.val < 0 {
+			return fmt.Errorf("%s must be >= 0", nc.path)
+		}
 	}
 
 	if v := cfg.WebUI.DefaultReviewView; v != "" {

@@ -1,11 +1,9 @@
 package translation
 
 import (
-	"bytes"
 	"context"
 	"encoding/json"
 	"fmt"
-	"net/http"
 	"strings"
 
 	"github.com/javinizer/javinizer-go/internal/httpclient"
@@ -45,14 +43,11 @@ func (p *DeepLProvider) Translate(ctx context.Context, sourceLang, targetLang st
 		mode = models.DeepLModeFree
 	}
 
-	baseURL := strings.TrimRight(strings.TrimSpace(p.cfg.DeepL.BaseURL), "/")
-	if baseURL == "" {
-		if mode == models.DeepLModePro {
-			baseURL = "https://api.deepl.com"
-		} else {
-			baseURL = "https://api-free.deepl.com"
-		}
+	defaultBase := "https://api-free.deepl.com"
+	if mode == models.DeepLModePro {
+		defaultBase = "https://api.deepl.com"
 	}
+	baseURL := resolveBaseURL(p.cfg.DeepL.BaseURL, defaultBase)
 
 	apiKey := strings.TrimSpace(p.cfg.DeepL.APIKey)
 	if apiKey == "" {
@@ -78,14 +73,12 @@ func (p *DeepLProvider) Translate(ctx context.Context, sourceLang, targetLang st
 		reqBody.SourceLang = strings.ToUpper(normalizedSourceLang)
 	}
 
-	jsonBody, _ := json.Marshal(reqBody)
-
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, baseURL+"/v2/translate", bytes.NewReader(jsonBody))
+	req, err := newJSONPostRequest(ctx, baseURL+"/v2/translate", reqBody, map[string]string{
+		"Authorization": "DeepL-Auth-Key " + apiKey,
+	})
 	if err != nil {
 		return nil, &translationError{Kind: TranslationErrorProvider, Message: "deepl translation: failed to build request"}
 	}
-	req.Header.Set("Content-Type", "application/json")
-	req.Header.Set("Authorization", "DeepL-Auth-Key "+apiKey)
 
 	respBody, err := executeTranslationRequest(p.httpClient, req, "deepl")
 	if err != nil {

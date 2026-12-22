@@ -71,41 +71,37 @@ func AnalyzeProfileWithOptions(path string, opts ReportOptions) (Summary, error)
 	return analyze(file, opts)
 }
 
-func analyze(r io.Reader, opts ReportOptions) (Summary, error) {
-	scanner := bufio.NewScanner(r)
-	scanner.Buffer(make([]byte, 0, 64*1024), 1024*1024)
-
-	if !scanner.Scan() {
-		if err := scanner.Err(); err != nil {
-			return Summary{}, fmt.Errorf("read profile header: %w", err)
-		}
-		return Summary{}, fmt.Errorf("empty coverage profile")
-	}
-
-	header := strings.TrimSpace(scanner.Text())
-	if !strings.HasPrefix(header, "mode:") {
-		return Summary{}, fmt.Errorf("invalid coverage profile header: %q", header)
-	}
-
-	ignoreRes := make([]*regexp.Regexp, 0, len(opts.IgnoreGlobs))
-	for _, g := range opts.IgnoreGlobs {
-		re, err := compileIgnoreGlob(g)
-		if err != nil {
-			return Summary{}, fmt.Errorf("invalid ignore glob %q: %w", g, err)
-		}
+func compileIgnoreMatcher(globs []string, modulePrefix string) func(string) bool {
+	ignoreRes := make([]*regexp.Regexp, 0, len(globs))
+	for _, g := range globs {
+		re, _ := compileIgnoreGlob(g)
 		ignoreRes = append(ignoreRes, re)
 	}
-	isIgnored := func(profileFile string) bool {
-		if len(ignoreRes) == 0 {
-			return false
-		}
-		repoPath := strings.TrimPrefix(profileFile, opts.ModulePrefix)
+	return func(profileFile string) bool {
+		repoPath := strings.TrimPrefix(profileFile, modulePrefix)
 		for _, re := range ignoreRes {
 			if re.MatchString(repoPath) {
 				return true
 			}
 		}
 		return false
+	}
+}
+
+func readMergedBlocks(r io.Reader) (map[blockKey]block, error) {
+	scanner := bufio.NewScanner(r)
+	scanner.Buffer(make([]byte, 0, 64*1024), 1024*1024)
+
+	if !scanner.Scan() {
+		if err := scanner.Err(); err != nil {
+			return nil, fmt.Errorf("read profile header: %w", err)
+		}
+		return nil, fmt.Errorf("empty coverage profile")
+	}
+
+	header := strings.TrimSpace(scanner.Text())
+	if !strings.HasPrefix(header, "mode:") {
+		return nil, fmt.Errorf("invalid coverage profile header: %q", header)
 	}
 
 	merged := make(map[blockKey]block)
@@ -117,11 +113,7 @@ func analyze(r io.Reader, opts ReportOptions) (Summary, error) {
 
 		parsed, key, err := parseBlock(line)
 		if err != nil {
-			return Summary{}, fmt.Errorf("parse profile line %d: %w", lineNo, err)
-		}
-
-		if isIgnored(parsed.file) {
-			continue
+			return nil, fmt.Errorf("parse profile line %d: %w", lineNo, err)
 		}
 
 		if existing, ok := merged[key]; ok {
@@ -132,54 +124,75 @@ func analyze(r io.Reader, opts ReportOptions) (Summary, error) {
 		merged[key] = parsed
 	}
 	if err := scanner.Err(); err != nil {
-		return Summary{}, fmt.Errorf("read coverage profile: %w", err)
+		return nil, fmt.Errorf("read coverage profile: %w", err)
+	}
+	return merged, nil
+}
+
+func recordBlockLines(fileLines map[string]map[int]*lineState, file string, entry block, filter map[int]bool) {
+	lines := fileLines[file]
+	if lines == nil {
+		lines = make(map[int]*lineState)
+		fileLines[file] = lines
+	}
+	for line := entry.startLine; line <= entry.endLine; line++ {
+		if filter != nil && !filter[line] {
+			continue
+		}
+		state := lines[line]
+		if state == nil {
+			state = &lineState{}
+			lines[line] = state
+		}
+		if entry.count > 0 {
+			state.hasCovered = true
+		} else {
+			state.hasUncovered = true
+		}
+	}
+}
+
+func summarizeFileLines(fileLines map[string]map[int]*lineState) LineSummary {
+	var summary LineSummary
+	for _, lines := range fileLines {
+		for _, state := range lines {
+			summary.Total++
+			switch {
+			case state.hasCovered && state.hasUncovered:
+				summary.Partial++
+			case state.hasCovered:
+				summary.Hit++
+			default:
+				summary.Miss++
+			}
+		}
+	}
+	summary.Percent = percentage(summary.Hit, summary.Total)
+	return summary
+}
+
+func analyze(r io.Reader, opts ReportOptions) (Summary, error) {
+	isIgnored := compileIgnoreMatcher(opts.IgnoreGlobs, opts.ModulePrefix)
+	merged, err := readMergedBlocks(r)
+	if err != nil {
+		return Summary{}, err
 	}
 
 	var summary Summary
 	fileLines := make(map[string]map[int]*lineState)
 
 	for _, entry := range merged {
+		if isIgnored(entry.file) {
+			continue
+		}
 		summary.Statement.Total += entry.statements
 		if entry.count > 0 {
 			summary.Statement.Covered += entry.statements
 		}
-
-		lines := fileLines[entry.file]
-		if lines == nil {
-			lines = make(map[int]*lineState)
-			fileLines[entry.file] = lines
-		}
-
-		for line := entry.startLine; line <= entry.endLine; line++ {
-			state := lines[line]
-			if state == nil {
-				state = &lineState{}
-				lines[line] = state
-			}
-
-			if entry.count > 0 {
-				state.hasCovered = true
-			} else {
-				state.hasUncovered = true
-			}
-		}
+		recordBlockLines(fileLines, entry.file, entry, nil)
 	}
 
-	for _, lines := range fileLines {
-		for _, state := range lines {
-			summary.Line.Total++
-			switch {
-			case state.hasCovered && state.hasUncovered:
-				summary.Line.Partial++
-			case state.hasCovered:
-				summary.Line.Hit++
-			default:
-				summary.Line.Miss++
-			}
-		}
-	}
-
-	summary.Line.Percent = percentage(summary.Line.Hit, summary.Line.Total)
+	summary.Line = summarizeFileLines(fileLines)
 	summary.Statement.Percent = percentage(summary.Statement.Covered, summary.Statement.Total)
 
 	return summary, nil

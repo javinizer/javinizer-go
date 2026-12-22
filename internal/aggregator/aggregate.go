@@ -55,21 +55,27 @@ var stringFieldSpecs = []stringFieldSpec{
 	{"trailer_url", "TrailerURL", func(r *models.ScraperResult) string { return r.TrailerURL }, func(m *models.Movie, v string) { m.TrailerURL = v }},
 }
 
-func assignStringFields(movie *models.Movie, resultsBySource map[string]*models.ScraperResult, priorityFunc func(field string) []string, fieldSources map[string]string) {
-	assignString := func(fieldKey string, priority []string, getter func(*models.ScraperResult) string) string {
-		for _, source := range priority {
-			if result, exists := resultsBySource[source]; exists {
-				if value := getter(result); value != "" {
-					fieldSources[fieldKey] = source
-					return value
-				}
+func pickByPriority[T any](resultsBySource map[string]*models.ScraperResult, priority []string, extract func(*models.ScraperResult) (T, bool)) (T, string, bool) {
+	for _, source := range priority {
+		if result, exists := resultsBySource[source]; exists {
+			if val, ok := extract(result); ok {
+				return val, source, true
 			}
 		}
-		return ""
 	}
+	var zero T
+	return zero, "", false
+}
 
+func assignStringFields(movie *models.Movie, resultsBySource map[string]*models.ScraperResult, priorityFunc func(field string) []string, fieldSources map[string]string) {
 	for _, spec := range stringFieldSpecs {
-		spec.setter(movie, assignString(spec.fieldKey, priorityFunc(spec.priorityKey), spec.getter))
+		if val, source, ok := pickByPriority(resultsBySource, priorityFunc(spec.priorityKey), func(r *models.ScraperResult) (string, bool) {
+			v := spec.getter(r)
+			return v, v != ""
+		}); ok {
+			fieldSources[spec.fieldKey] = source
+			spec.setter(movie, val)
+		}
 	}
 }
 
@@ -130,59 +136,41 @@ func (a *Aggregator) aggregateWithPriority(results []*models.ScraperResult, prio
 }
 
 func (a *Aggregator) assignTitle(movie *models.Movie, resultsBySource map[string]*models.ScraperResult, priorityFunc func(string) []string, fieldSources map[string]string) {
-	priority := priorityFunc("Title")
-	titleSource := ""
-	for _, source := range priority {
-		if result, exists := resultsBySource[source]; exists {
-			if result.Title != "" {
-				fieldSources["title"] = source
-				movie.Title = result.Title
-				titleSource = source
-				break
-			}
-		}
-	}
-	if titleSource != "" {
-		fieldSources["display_title"] = titleSource
+	if title, source, ok := pickByPriority(resultsBySource, priorityFunc("Title"), func(r *models.ScraperResult) (string, bool) {
+		return r.Title, r.Title != ""
+	}); ok {
+		fieldSources["title"] = source
+		fieldSources["display_title"] = source
+		movie.Title = title
 	}
 }
 
 func (a *Aggregator) assignShouldCropPoster(movie *models.Movie, resultsBySource map[string]*models.ScraperResult, priorityFunc func(string) []string, fieldSources map[string]string) {
-	priority := priorityFunc("PosterURL")
-	for _, source := range priority {
-		if result, exists := resultsBySource[source]; exists && result.PosterURL != "" {
-			movie.Poster.ShouldCropPoster = result.ShouldCropPoster
-			if result.ShouldCropPoster {
-				fieldSources["should_crop_poster"] = source
-			}
-			break
+	if crop, source, ok := pickByPriority(resultsBySource, priorityFunc("PosterURL"), func(r *models.ScraperResult) (bool, bool) {
+		return r.ShouldCropPoster, r.PosterURL != ""
+	}); ok {
+		movie.Poster.ShouldCropPoster = crop
+		if crop {
+			fieldSources["should_crop_poster"] = source
 		}
 	}
 }
 
 func (a *Aggregator) assignRuntime(movie *models.Movie, resultsBySource map[string]*models.ScraperResult, priorityFunc func(string) []string, fieldSources map[string]string) {
-	priority := priorityFunc("Runtime")
-	for _, source := range priority {
-		if result, exists := resultsBySource[source]; exists {
-			if v := result.Runtime; v > 0 {
-				fieldSources["runtime"] = source
-				movie.Runtime = v
-				break
-			}
-		}
+	if runtime, source, ok := pickByPriority(resultsBySource, priorityFunc("Runtime"), func(r *models.ScraperResult) (int, bool) {
+		return r.Runtime, r.Runtime > 0
+	}); ok {
+		fieldSources["runtime"] = source
+		movie.Runtime = runtime
 	}
 }
 
 func (a *Aggregator) assignReleaseDate(movie *models.Movie, resultsBySource map[string]*models.ScraperResult, priorityFunc func(string) []string, fieldSources map[string]string) {
-	priority := priorityFunc("ReleaseDate")
-	for _, source := range priority {
-		if result, exists := resultsBySource[source]; exists {
-			if v := result.ReleaseDate; v != nil {
-				fieldSources["release_date"] = source
-				movie.ReleaseDate = v
-				break
-			}
-		}
+	if releaseDate, source, ok := pickByPriority(resultsBySource, priorityFunc("ReleaseDate"), func(r *models.ScraperResult) (*time.Time, bool) {
+		return r.ReleaseDate, r.ReleaseDate != nil
+	}); ok {
+		fieldSources["release_date"] = source
+		movie.ReleaseDate = releaseDate
 	}
 }
 
@@ -292,19 +280,10 @@ func isUnknownActress(info models.ActressInfo, nameKey string, unknownText strin
 	if unknownText == "" {
 		return false
 	}
-	if nameKey == unknownText {
-		return true
-	}
-	if models.NormalizeActressNameKey(info.JapaneseName) == unknownText {
-		return true
-	}
-	if models.NormalizeActressNameKey(info.FirstName) == unknownText {
-		return true
-	}
-	if models.NormalizeActressNameKey(info.LastName) == unknownText {
-		return true
-	}
-	return false
+	return nameKey == unknownText ||
+		models.NormalizeActressNameKey(info.JapaneseName) == unknownText ||
+		models.NormalizeActressNameKey(info.FirstName) == unknownText ||
+		models.NormalizeActressNameKey(info.LastName) == unknownText
 }
 
 func resolveNameKey(japaneseName, firstName, lastName string) string {

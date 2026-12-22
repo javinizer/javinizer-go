@@ -5,19 +5,16 @@ import (
 	"strings"
 
 	tea "github.com/charmbracelet/bubbletea"
-	"github.com/javinizer/javinizer-go/internal/tui/localization"
 )
 
 type browser struct {
+	panelBase
 	items       []fileItem
 	cursor      int
-	width       int
-	height      int
 	selected    map[string]bool
 	sourcePath  string
 	destPath    string
 	pathDisplay string
-	localizer   *localization.Localizer
 }
 
 func newBrowser() *browser {
@@ -25,11 +22,6 @@ func newBrowser() *browser {
 		items:    make([]fileItem, 0),
 		selected: make(map[string]bool),
 	}
-}
-
-func (b *browser) SetSize(width, height int) {
-	b.width = width
-	b.height = height
 }
 
 func (b *browser) SetItems(items []fileItem) {
@@ -59,17 +51,6 @@ func (b *browser) SetSourcePath(path string) {
 
 func (b *browser) SetDestPath(path string) {
 	b.destPath = path
-}
-
-func (b *browser) SetLocalizer(l *localization.Localizer) {
-	b.localizer = l
-}
-
-func (b *browser) loc(id string, template ...map[string]any) string {
-	if b.localizer == nil {
-		return id
-	}
-	return b.localizer.Localize(id, template...)
 }
 
 func (b *browser) CursorUp() {
@@ -123,10 +104,6 @@ func (b *browser) SelectAll() {
 
 func (b *browser) DeselectAll() {
 	b.selected = make(map[string]bool)
-}
-
-func (b *browser) Init() tea.Cmd {
-	return nil
 }
 
 func (b *browser) Update(msg tea.Msg) (tea.Model, tea.Cmd) {

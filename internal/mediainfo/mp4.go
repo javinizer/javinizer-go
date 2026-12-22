@@ -40,12 +40,7 @@ func analyzeMP4(f FileReader) (*VideoInfo, error) {
 		return analyzeMP4Fallback(f)
 	}
 
-	var fileSize int64
-	if stat, ok := f.(fileReaderStat); ok {
-		if fi, err := stat.Stat(); err == nil {
-			fileSize = fi.Size()
-		}
-	}
+	fileSize := fileSizeFromReader(f)
 
 	var movieDuration uint64
 	var movieTimescale uint64
@@ -87,15 +82,17 @@ func analyzeMP4(f FileReader) (*VideoInfo, error) {
 		info.Duration = float64(movieDuration) / float64(movieTimescale)
 	}
 
-	if info.Duration > 0 && fileSize > 0 {
-		info.Bitrate = int((float64(fileSize) * 8) / info.Duration / 1000)
-	}
-
-	if info.Width > 0 && info.Height > 0 {
-		info.AspectRatio = float64(info.Width) / float64(info.Height)
-	}
+	finalizeVideoMetrics(info, fileSize)
 
 	return info, nil
+}
+
+func sumStts(stts *mp4.SttsBox) (totalSamples uint32, totalDelta uint64) {
+	for i := range stts.SampleCount {
+		totalSamples += stts.SampleCount[i]
+		totalDelta += uint64(stts.SampleCount[i]) * uint64(stts.SampleTimeDelta[i])
+	}
+	return totalSamples, totalDelta
 }
 
 func calcMP4FrameRate(trak *mp4.TrakBox) float64 {
@@ -107,24 +104,13 @@ func calcMP4FrameRate(trak *mp4.TrakBox) float64 {
 		return 0
 	}
 
-	var totalSamples uint32
-	var totalDelta uint64
-	for i := range stts.SampleCount {
-		totalSamples += stts.SampleCount[i]
-		totalDelta += uint64(stts.SampleCount[i]) * uint64(stts.SampleTimeDelta[i])
-	}
-
-	if totalDelta == 0 {
-		return 0
-	}
-
+	totalSamples, totalDelta := sumStts(stts)
 	timescale := trak.Mdia.Mdhd.Timescale
-	if timescale == 0 {
+	if totalDelta == 0 || timescale == 0 {
 		return 0
 	}
 
 	fps := float64(totalSamples) * float64(timescale) / float64(totalDelta)
-
 	if isFieldBasedStream(stts, timescale) {
 		fps /= 2
 	}
@@ -133,19 +119,11 @@ func calcMP4FrameRate(trak *mp4.TrakBox) float64 {
 }
 
 func isFieldBasedStream(stts *mp4.SttsBox, timescale uint32) bool {
-	var totalSamples uint32
-	for i := range stts.SampleCount {
-		totalSamples += stts.SampleCount[i]
-	}
+	totalSamples, totalDelta := sumStts(stts)
 	if totalSamples == 0 {
 		return false
 	}
-	var totalDelta uint64
-	for i := range stts.SampleCount {
-		totalDelta += uint64(stts.SampleCount[i]) * uint64(stts.SampleTimeDelta[i])
-	}
-	avgDelta := float64(totalDelta) / float64(totalSamples)
-	return isFieldBasedDelta(avgDelta, float64(timescale))
+	return isFieldBasedDelta(float64(totalDelta)/float64(totalSamples), float64(timescale))
 }
 
 func extractMP4VideoInfo(trak *mp4.TrakBox, info *VideoInfo) error {
@@ -166,11 +144,11 @@ func extractMP4VideoInfo(trak *mp4.TrakBox, info *VideoInfo) error {
 			for _, avcChild := range entry.Children {
 				switch avcChild.Type() {
 				case "avcC":
-					info.VideoCodec = "h264"
+					info.VideoCodec = codecH264
 				case "hvcC":
-					info.VideoCodec = "hevc"
+					info.VideoCodec = codecHEVC
 				case "vpcC":
-					info.VideoCodec = "vp9"
+					info.VideoCodec = codecVP9
 				}
 			}
 
@@ -198,7 +176,7 @@ func extractMP4AudioInfo(trak *mp4.TrakBox, info *VideoInfo) error {
 
 			for _, audioChild := range entry.Children {
 				if audioChild.Type() == "esds" {
-					info.AudioCodec = "aac"
+					info.AudioCodec = codecAAC
 				}
 			}
 
@@ -209,40 +187,26 @@ func extractMP4AudioInfo(trak *mp4.TrakBox, info *VideoInfo) error {
 	return fmt.Errorf("no audio sample entry found")
 }
 
+var mp4VideoCodecs = map[string]string{
+	"avc1": codecH264, "avc3": codecH264, "hvc1": codecHEVC, "hev1": codecHEVC,
+	"vp09": codecVP9, "vp08": codecVP8, "av01": "av1", "mp4v": codecMPEG4,
+}
+
+var mp4AudioCodecs = map[string]string{
+	"mp4a": codecAAC, ".mp3": codecMP3, "mp3 ": codecMP3,
+	"ac-3": "ac3", "ec-3": "eac3", "opus": codecOPUS, "fLaC": "flac",
+}
+
 func mapMP4VideoCodec(fourcc string) string {
-	switch fourcc {
-	case "avc1", "avc3":
-		return "h264"
-	case "hvc1", "hev1":
-		return "hevc"
-	case "vp09":
-		return "vp9"
-	case "vp08":
-		return "vp8"
-	case "av01":
-		return "av1"
-	case "mp4v":
-		return "mpeg4"
-	default:
-		return fourcc
+	if mapped, ok := mp4VideoCodecs[fourcc]; ok {
+		return mapped
 	}
+	return fourcc
 }
 
 func mapMP4AudioCodec(fourcc string) string {
-	switch fourcc {
-	case "mp4a":
-		return "aac"
-	case ".mp3", "mp3 ":
-		return "mp3"
-	case "ac-3":
-		return "ac3"
-	case "ec-3":
-		return "eac3"
-	case "opus":
-		return "opus"
-	case "fLaC":
-		return "flac"
-	default:
-		return fourcc
+	if mapped, ok := mp4AudioCodecs[fourcc]; ok {
+		return mapped
 	}
+	return fourcc
 }
