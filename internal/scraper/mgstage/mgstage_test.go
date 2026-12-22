@@ -607,6 +607,7 @@ func TestOfflineHTMLNestingLimit(t *testing.T) {
 			return httpResp(req, 200, body), nil
 		}), 0)
 		require.Empty(t, s.findProductInSearchResults(deep, "200GANA-1234"))
+		require.Empty(t, s.findProductInSearchResults(`<a href="/product/product_detail/OTHER-999/">OTHER</a>`, "200GANA-1234"))
 		require.False(t, s.checkDirectURL(context.Background(), "https://www.mgstage.com/product/product_detail/200GANA-1234/"))
 		require.Equal(t, 1, calls)
 		calls = 0

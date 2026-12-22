@@ -276,6 +276,7 @@ func TestCropBoundsValid(t *testing.T) {
 	t.Parallel()
 	base := CropBounds{X: 0.1, Y: 0.1, Width: 0.5, Height: 0.5}
 	for _, b := range []CropBounds{
+		{X: -0.1, Y: 0.1, Width: 0.5, Height: 0.5},
 		{X: 0.1, Y: 0.1, Width: 0.5, Height: 0.5, SourceAspect: math.NaN()},
 		{X: 0.1, Y: 0.1, Width: 0.5, Height: 0.5, SourceAspect: math.Inf(1)},
 		{X: 0.1, Y: 0.1, Width: 0.5, Height: 0.5, SourceFingerprint: "short"},

@@ -755,4 +755,6 @@ func TestGalleryFallbacksFilterInvalidMediaAndDeduplicate(t *testing.T) {
 	require.Equal(t, []string{"https://example.com/gallery.jpg", "https://example.com/sample.jpg"}, s.extractScreenshotURLs(h))
 	require.Equal(t, "https://example.com/clip.mp4", s.extractTrailerURL(`<video src="https://example.com/clip.mp4">sample</video>`))
 	require.Equal(t, "?v=valid123", s.extractMovieURLFromHTML(`<div class="video"><div class="id">ABC-123</div></div><div class="video" id="vid_valid123"><div class="id">ABC-123</div></div>`, "ABC-123"))
+	actresses, _ := s.extractActressesWithEvidence(`<span class="star"><a href="vl_star.php?s=aa"> </a></span><span class="star"><a href="vl_star.php?s=bb">Alice</a></span><span class="star"><a href="vl_star.php?s=cc">Alice</a></span>`)
+	require.Len(t, actresses, 1)
 }

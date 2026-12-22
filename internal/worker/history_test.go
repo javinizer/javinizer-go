@@ -73,6 +73,7 @@ func TestHistoryAuditMatrix(t *testing.T) {
 
 	failRepo := &failingHistoryRepo{err: errors.New("db down")}
 	assert.NotPanics(t, func() {
+		recordHistory(context.Background(), nil, models.History{MovieID: "N-1"})
 		recordHistory(context.Background(), failRepo, models.History{MovieID: "E-1", Operation: models.HistoryOpScrape, Status: models.HistoryStatusSuccess})
 	})
 	assert.Equal(t, 1, failRepo.callCount)
