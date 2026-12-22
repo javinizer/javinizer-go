@@ -90,22 +90,18 @@ export function createReviewRescrapeStore(deps: ReviewRescrapeStoreDeps) {
 		}
 	}
 
+	const PRESET_STRATEGIES: Record<
+		'conservative' | 'gap-fill' | 'aggressive',
+		[ScalarStrategy, ArrayStrategy]
+	> = {
+		conservative: ['preserve-existing', 'merge'],
+		'gap-fill': ['fill-missing-only', 'merge'],
+		aggressive: ['prefer-scraper', 'replace'],
+	};
+
 	function applyRescrapePreset(preset: 'conservative' | 'gap-fill' | 'aggressive') {
 		rescrapePreset = preset;
-		switch (preset) {
-			case 'conservative':
-				rescrapeScalarStrategy = 'preserve-existing';
-				rescrapeArrayStrategy = 'merge';
-				break;
-			case 'gap-fill':
-				rescrapeScalarStrategy = 'fill-missing-only';
-				rescrapeArrayStrategy = 'merge';
-				break;
-			case 'aggressive':
-				rescrapeScalarStrategy = 'prefer-scraper';
-				rescrapeArrayStrategy = 'replace';
-				break;
-		}
+		[rescrapeScalarStrategy, rescrapeArrayStrategy] = PRESET_STRATEGIES[preset];
 	}
 
 	async function ensureScrapersLoaded(

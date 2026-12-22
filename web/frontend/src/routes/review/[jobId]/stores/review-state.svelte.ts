@@ -126,11 +126,6 @@ export function createReviewState(
 		getJob: () => job,
 	});
 	let currentApplyRecovery: ApplyRecoveryState | null = null;
-	const readApplyRecovery = (targetJobId: string) => applyRecoveryStore.read(targetJobId);
-	const writeApplyRecovery = (recovery: ApplyRecoveryState) => applyRecoveryStore.write(recovery);
-	const clearApplyRecovery = (targetJobId: string) => applyRecoveryStore.clear(targetJobId);
-	const writeOwnedApplyRecovery = (recovery: ApplyRecoveryState) =>
-		applyRecoveryStore.writeOwned(recovery);
 
 	const queryClient = useQueryClient();
 
@@ -281,7 +276,7 @@ export function createReviewState(
 		getEffectiveOperationMode,
 		getRetryOptions: () =>
 			organizeController.retryOptions ??
-			(organizeController.hasApplyContext ? null : readApplyRecovery(jobId)),
+			(organizeController.hasApplyContext ? null : applyRecoveryStore.read(jobId)),
 		getFailedApplyPaths: failedApplyPaths,
 		buildReviewOverrides,
 	});
@@ -293,20 +288,35 @@ export function createReviewState(
 		organizing = next;
 	}
 
+	const setApplyFlags = (flags: Partial<ReturnType<typeof hydrateReviewApplyControls>>) => {
+		if (flags.destinationPath !== undefined) destinationPath = flags.destinationPath;
+		if (flags.forceOverwrite !== undefined) forceOverwrite = flags.forceOverwrite;
+		if (flags.preserveNfo !== undefined) preserveNfo = flags.preserveNfo;
+		if (flags.skipNfo !== undefined) skipNfo = flags.skipNfo;
+		if (flags.skipDownload !== undefined) skipDownload = flags.skipDownload;
+		if (flags.overwriteExistingMedia !== undefined)
+			overwriteExistingMedia = flags.overwriteExistingMedia;
+		applyPreset = flags.applyPreset;
+		if (flags.applyScalarStrategy !== undefined) applyScalarStrategy = flags.applyScalarStrategy;
+		if (flags.applyArrayStrategy !== undefined) applyArrayStrategy = flags.applyArrayStrategy;
+	};
+
 	$effect(() => {
 		const currentJobId = jobId;
 		if (activeApplyJobId === currentJobId) return;
 		untrack(() => {
 			acceptJobSnapshot(null);
-			destinationPath = '';
-			forceOverwrite = false;
-			preserveNfo = false;
-			skipNfo = false;
-			skipDownload = false;
-			overwriteExistingMedia = false;
-			applyPreset = undefined;
-			applyScalarStrategy = 'prefer-nfo';
-			applyArrayStrategy = 'merge';
+			setApplyFlags({
+				destinationPath: '',
+				forceOverwrite: false,
+				preserveNfo: false,
+				skipNfo: false,
+				skipDownload: false,
+				overwriteExistingMedia: false,
+				applyPreset: undefined,
+				applyScalarStrategy: 'prefer-nfo',
+				applyArrayStrategy: 'merge',
+			});
 			hydratedApplyPlanJobId = null;
 			activeApplyJobId = currentJobId;
 		});
@@ -317,16 +327,7 @@ export function createReviewState(
 		if (!jobData || !shouldHydrateReviewApplyControls(hydratedApplyPlanJobId, jobData, jobId))
 			return;
 		untrack(() => {
-			const controls = hydrateReviewApplyControls(jobData);
-			destinationPath = controls.destinationPath;
-			forceOverwrite = controls.forceOverwrite;
-			preserveNfo = controls.preserveNfo;
-			skipNfo = controls.skipNfo;
-			skipDownload = controls.skipDownload;
-			overwriteExistingMedia = controls.overwriteExistingMedia;
-			applyPreset = controls.applyPreset;
-			applyScalarStrategy = controls.applyScalarStrategy;
-			applyArrayStrategy = controls.applyArrayStrategy;
+			setApplyFlags(hydrateReviewApplyControls(jobData));
 			hydratedApplyPlanJobId = jobData.id;
 		});
 	});
@@ -821,22 +822,22 @@ export function createReviewState(
 			creditSync.clearCommittedWarnings();
 			if (!currentApplyRecovery || currentApplyRecovery.jobId !== jobId) return;
 			currentApplyRecovery.acceptedApplyGeneration = generation;
-			writeOwnedApplyRecovery(currentApplyRecovery);
+			applyRecoveryStore.writeOwned(currentApplyRecovery);
 		},
 		recordApplyFailure: (filePath, applyErr) => {
-			const recovery = currentApplyRecovery ?? readApplyRecovery(jobId);
+			const recovery = currentApplyRecovery ?? applyRecoveryStore.read(jobId);
 			if (recovery) {
 				recovery.failed[filePath] = applyErr ?? 'Operation failed';
-				writeOwnedApplyRecovery(recovery);
+				applyRecoveryStore.writeOwned(recovery);
 			}
 		},
 		recordApplySuccess: (filePath) => {
 			creditSync.rememberCommittedWarnings();
-			const recovery = currentApplyRecovery ?? readApplyRecovery(jobId);
+			const recovery = currentApplyRecovery ?? applyRecoveryStore.read(jobId);
 			if (recovery) {
 				delete recovery.failed[filePath];
 				if (!recovery.succeeded.includes(filePath)) recovery.succeeded.push(filePath);
-				writeOwnedApplyRecovery(recovery);
+				applyRecoveryStore.writeOwned(recovery);
 			}
 		},
 		onApplyRejected: () => {
@@ -1064,7 +1065,7 @@ export function createReviewState(
 
 	function prepareApplyRecovery(recovery: ApplyRecoveryState): boolean {
 		recovery = structuredClone(recovery);
-		if (writeApplyRecovery(recovery)) {
+		if (applyRecoveryStore.write(recovery)) {
 			currentApplyRecovery = recovery;
 			recoveryStorageError = null;
 			return true;
@@ -1169,7 +1170,9 @@ export function createReviewState(
 			return;
 		const targetJobId = jobId;
 		const currentOptions = organizeController.retryOptions;
-		const recovery = organizeController.hasApplyContext ? null : readApplyRecovery(targetJobId);
+		const recovery = organizeController.hasApplyContext
+			? null
+			: applyRecoveryStore.read(targetJobId);
 		const options = currentOptions ?? recovery;
 		if (!options) return;
 		const paths = failedApplyPaths(recovery);
@@ -1266,7 +1269,7 @@ export function createReviewState(
 		const loadedJob = job;
 		if (!loadedJob || loadedJob.id !== jobId || organizing || organizeController.hasApplyContext)
 			return;
-		const recovery = readApplyRecovery(loadedJob.id);
+		const recovery = applyRecoveryStore.read(loadedJob.id);
 		if (!recovery) return;
 		if (recovery.operation === 'organize') {
 			organizeOperation = recovery.organizeOperation;
@@ -1320,7 +1323,8 @@ export function createReviewState(
 			if (creditSync.pendingCreditMutationCount > 0) return;
 			const targetJobId = jobId;
 			const targetGeneration = routeGeneration;
-			if (recoveryStorageError && clearApplyRecovery(targetJobId)) recoveryStorageError = null;
+			if (recoveryStorageError && applyRecoveryStore.clear(targetJobId))
+				recoveryStorageError = null;
 			await creditSync.refreshAfterCollision('');
 			if (
 				jobId === targetJobId &&

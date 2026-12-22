@@ -2,6 +2,7 @@
 	import Button from '$lib/components/ui/Button.svelte';
 	import Card from '$lib/components/ui/Card.svelte';
 	import { FolderOpen } from 'lucide-svelte';
+	import { getOperationLabel } from '../review-utils';
 	import * as m from '$lib/paraglide/messages';
 
 	type OrganizeOperation = 'move' | 'copy' | 'hardlink' | 'softlink';
@@ -28,16 +29,6 @@
 
 	let opMode = $derived(effectiveOperationMode || 'organize');
 	let needsDestination = $derived(opMode === 'organize');
-
-	function getOperationLabel(mode?: string): string {
-		switch (mode) {
-			case 'in-place': return m.common_op_reorganize();
-			case 'in-place-norenamefolder': return m.common_op_rename_only();
-			case 'metadata-artwork': return m.common_op_metadata_artwork();
-			case 'organize': return m.common_op_organize();
-			default: return m.common_op_organize();
-		}
-	}
 </script>
 
 <Card class="p-4">

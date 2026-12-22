@@ -41,27 +41,15 @@
 		selected = selected.filter((s) => s !== name);
 	}
 
-	function moveUp(index: number) {
-		if (index > 0) {
-			const newSelected = [...selected];
-			[newSelected[index - 1], newSelected[index]] = [
-				newSelected[index],
-				newSelected[index - 1]
-			];
-			selected = newSelected;
-		}
-	}
-
-	function moveDown(index: number) {
-		if (index < selected.length - 1) {
-			const newSelected = [...selected];
-			[newSelected[index], newSelected[index + 1]] = [
-				newSelected[index + 1],
-				newSelected[index]
-			];
-			selected = newSelected;
-		}
-	}
+	const moveItem = (index: number, delta: -1 | 1) => {
+		const target = index + delta;
+		if (target < 0 || target >= selected.length) return;
+		const next = [...selected];
+		[next[index], next[target]] = [next[target], next[index]];
+		selected = next;
+	};
+	const moveUp = (index: number) => moveItem(index, -1);
+	const moveDown = (index: number) => moveItem(index, 1);
 
 	function selectAll() {
 		selected = scrapers.filter((s) => showAll || s.enabled).map((s) => s.name);

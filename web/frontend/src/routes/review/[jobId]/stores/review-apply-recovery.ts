@@ -239,39 +239,30 @@ export function buildVideoCollisionRequest(params: {
 		effectiveOperationMode,
 		organizeOperation,
 	} = params;
-	if (retryOptions?.operation === 'organize') {
-		return {
-			destination: retryOptions.destination,
-			operation_mode: retryOptions.operationMode as ReviewApplyOverrides['operation_mode'],
-			copy_only: retryOptions.organizeOperation !== 'move',
-			link_mode:
-				retryOptions.organizeOperation === 'hardlink'
-					? ('hard' as const)
-					: retryOptions.organizeOperation === 'softlink'
-						? ('soft' as const)
-						: undefined,
-			retry_file_paths: failedPaths,
-			overrides: {
-				...retryOptions.overrides,
-				video_collision_policy: currentOverrides.video_collision_policy,
-				video_collision_decisions: Object.fromEntries(
-					Object.entries(currentOverrides.video_collision_decisions ?? {}).filter(([path]) =>
-						failedPaths.includes(path),
-					),
-				),
-			},
-		};
-	}
+	const isRetry = retryOptions?.operation === 'organize';
+	const op = isRetry ? retryOptions.organizeOperation : organizeOperation;
+	const link_mode =
+		op === 'hardlink' ? ('hard' as const) : op === 'softlink' ? ('soft' as const) : undefined;
 	return {
-		destination: destinationPath,
-		operation_mode: effectiveOperationMode as ReviewApplyOverrides['operation_mode'],
-		copy_only: organizeOperation !== 'move',
-		link_mode:
-			organizeOperation === 'hardlink'
-				? ('hard' as const)
-				: organizeOperation === 'softlink'
-					? ('soft' as const)
-					: undefined,
-		overrides: currentOverrides,
+		destination: isRetry ? retryOptions.destination : destinationPath,
+		operation_mode: (isRetry
+			? retryOptions.operationMode
+			: effectiveOperationMode) as ReviewApplyOverrides['operation_mode'],
+		copy_only: op !== 'move',
+		link_mode,
+		...(isRetry
+			? {
+					retry_file_paths: failedPaths,
+					overrides: {
+						...retryOptions.overrides,
+						video_collision_policy: currentOverrides.video_collision_policy,
+						video_collision_decisions: Object.fromEntries(
+							Object.entries(currentOverrides.video_collision_decisions ?? {}).filter(([path]) =>
+								failedPaths.includes(path),
+							),
+						),
+					},
+				}
+			: { overrides: currentOverrides }),
 	};
 }

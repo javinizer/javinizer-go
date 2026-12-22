@@ -47,48 +47,21 @@ export function formatNumber(value: number, options?: Intl.NumberFormatOptions):
 export function formatRelativeTime(input: Date | string | number): string {
 	const date = toDate(input);
 	if (!date) return '';
-	const diffMs = date.getTime() - Date.now();
-	const seconds = Math.round(diffMs / 1000);
+	const seconds = Math.round((date.getTime() - Date.now()) / 1000);
 	const abs = Math.abs(seconds);
-	const units: Array<{ unit: Intl.RelativeTimeFormatUnit; limit: number }> = [
-		{ unit: 'second', limit: 60 },
-		{ unit: 'minute', limit: 3600 },
-		{ unit: 'hour', limit: 86400 },
-		{ unit: 'day', limit: 2592000 },
-		{ unit: 'month', limit: 31536000 },
-		{ unit: 'year', limit: Infinity },
+	const units: Array<{ unit: Intl.RelativeTimeFormatUnit; limit: number; divisor: number }> = [
+		{ unit: 'second', limit: 60, divisor: 1 },
+		{ unit: 'minute', limit: 3600, divisor: 60 },
+		{ unit: 'hour', limit: 86400, divisor: 3600 },
+		{ unit: 'day', limit: 2592000, divisor: 86400 },
+		{ unit: 'month', limit: 31536000, divisor: 2592000 },
+		{ unit: 'year', limit: Infinity, divisor: 31536000 },
 	];
-	let unit: Intl.RelativeTimeFormatUnit = 'second';
-	let value = seconds;
-	for (const u of units) {
-		if (abs < u.limit) {
-			unit = u.unit;
-			break;
-		}
-		value = seconds;
-	}
-	switch (unit) {
-		case 'minute':
-			value = Math.round(seconds / 60);
-			break;
-		case 'hour':
-			value = Math.round(seconds / 3600);
-			break;
-		case 'day':
-			value = Math.round(seconds / 86400);
-			break;
-		case 'month':
-			value = Math.round(seconds / 2592000);
-			break;
-		case 'year':
-			value = Math.round(seconds / 31536000);
-			break;
-	}
+	const { unit, divisor } = units.find((u) => abs < u.limit)!;
+	const value = Math.round(seconds / divisor);
 	try {
-		const rtf = new Intl.RelativeTimeFormat(activeLocale(), { numeric: 'auto' });
-		return rtf.format(value, unit);
+		return new Intl.RelativeTimeFormat(activeLocale(), { numeric: 'auto' }).format(value, unit);
 	} catch {
-		const rtf = new Intl.RelativeTimeFormat('en', { numeric: 'auto' });
-		return rtf.format(value, unit);
+		return new Intl.RelativeTimeFormat('en', { numeric: 'auto' }).format(value, unit);
 	}
 }

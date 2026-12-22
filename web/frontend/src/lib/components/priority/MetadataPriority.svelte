@@ -207,25 +207,6 @@
 		return metadataFields.filter((field) => isFieldOverridden(config, field.key)).length;
 	}
 
-	function getScraperUsageCount(scraperName: string): number {
-		let count = 0;
-
-		metadataFields.forEach((field) => {
-			const fieldPriority = getFieldPriority(config, field.key);
-			if (fieldPriority.includes(scraperName)) {
-				count++;
-			}
-		});
-
-		return count;
-	}
-
-	function getFieldsUsingScaper(scraperName: string): string[] {
-		return metadataFields
-			.filter((field) => getFieldPriority(config, field.key).includes(scraperName))
-			.map((field) => field.label);
-	}
-
 	function switchToAdvanced() {
 		mode = 'advanced';
 	}

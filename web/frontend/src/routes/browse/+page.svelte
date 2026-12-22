@@ -209,48 +209,26 @@
 					</button>
 				</div>
 				<div class="grid gap-2 sm:grid-cols-2">
-					<label
-						class="flex min-h-16 cursor-pointer items-center gap-3 rounded-md border border-border bg-background p-2.5 transition-colors hover:border-primary-soft hover:bg-accent-soft"
-					>
-						<input
-							type="checkbox"
-							bind:checked={store.forceRefresh}
-							class="h-4 w-4 rounded border-input text-primary focus:ring-2 focus:ring-primary"
-						/>
-						<div class="flex-1">
-							<span class="text-sm font-medium">{m.browse_force_refresh()}</span>
-							<p class="text-xs text-muted-foreground">{m.browse_force_refresh_desc()}</p>
-						</div>
-					</label>
-
-					<label
-						class="flex min-h-16 cursor-pointer items-center gap-3 rounded-md border border-border bg-background p-2.5 transition-colors hover:border-primary-soft hover:bg-accent-soft"
-					>
-						<input
-							type="checkbox"
-							bind:checked={store.showScraperSelector}
-							class="h-4 w-4 rounded border-input text-primary focus:ring-2 focus:ring-primary"
-						/>
-						<div class="flex-1">
-							<span class="text-sm font-medium">{m.browse_manual_scraper_selection()}</span>
-							<p class="text-xs text-muted-foreground">{m.browse_manual_scraper_selection_desc()}</p>
-						</div>
-					</label>
-
-					<label
-						class="flex min-h-16 cursor-pointer items-center gap-3 rounded-md border border-border bg-background p-2.5 transition-colors hover:border-primary-soft hover:bg-accent-soft"
-					>
-						<input
-							type="checkbox"
-							bind:checked={store.manualScrapeMode}
-							class="h-4 w-4 rounded border-input text-primary focus:ring-2 focus:ring-primary"
-						/>
-						<div class="flex-1">
-							<span class="text-sm font-medium">{m.browse_plan_manual_ids_urls()}</span>
-							<p class="text-xs text-muted-foreground">{m.browse_manual_scrape_desc()}</p>
-						</div>
-					</label>
-
+					{#each [
+						{ get: () => store.forceRefresh, set: (v: boolean) => (store.forceRefresh = v), label: m.browse_force_refresh(), desc: m.browse_force_refresh_desc() },
+						{ get: () => store.showScraperSelector, set: (v: boolean) => (store.showScraperSelector = v), label: m.browse_manual_scraper_selection(), desc: m.browse_manual_scraper_selection_desc() },
+						{ get: () => store.manualScrapeMode, set: (v: boolean) => (store.manualScrapeMode = v), label: m.browse_plan_manual_ids_urls(), desc: m.browse_manual_scrape_desc() },
+					] as opt (opt.label)}
+						<label
+							class="flex min-h-16 cursor-pointer items-center gap-3 rounded-md border border-border bg-background p-2.5 transition-colors hover:border-primary-soft hover:bg-accent-soft"
+						>
+							<input
+								type="checkbox"
+								checked={opt.get()}
+								onchange={(e) => opt.set(e.currentTarget.checked)}
+								class="h-4 w-4 rounded border-input text-primary focus:ring-2 focus:ring-primary"
+							/>
+							<div class="flex-1">
+								<span class="text-sm font-medium">{opt.label}</span>
+								<p class="text-xs text-muted-foreground">{opt.desc}</p>
+							</div>
+						</label>
+					{/each}
 				</div>
 
 				{#if !store.manualScrapeMode}

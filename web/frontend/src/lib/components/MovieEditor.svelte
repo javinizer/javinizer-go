@@ -56,6 +56,12 @@
 	const previewRequestKey = $derived(JSON.stringify([jobId ?? '', resultId ?? '', profileId ?? '', previewSignature]));
 	let previewTargetKey = '';
 
+	const resetPreview = () => {
+		previewDisplayTitle = null;
+		previewLoading = false;
+		previewError = false;
+	};
+
 	$effect(() => {
 		const [jid, rid] = JSON.parse(previewRequestKey) as [string, string, string, string];
 		const gen = ++previewGeneration;
@@ -63,14 +69,10 @@
 		const targetKey = JSON.stringify([jid, rid]);
 		if (targetKey !== previewTargetKey) {
 			previewTargetKey = targetKey;
-			previewDisplayTitle = null;
-			previewLoading = false;
-			previewError = false;
+			resetPreview();
 		}
 		if (!jid || !rid) {
-			previewDisplayTitle = null;
-			previewLoading = false;
-			previewError = false;
+			resetPreview();
 			return;
 		}
 		previewLoading = true;

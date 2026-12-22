@@ -136,62 +136,46 @@ export function createReviewMediaActions(deps: ReviewMediaActionsDeps) {
 		deps.updateCurrentMovie({ ...currentMovie, cover_url: original });
 	}
 
-	async function useScreenshotAsPoster(url: string) {
+	async function confirmScreenshotAction(
+		title: string,
+		body: string,
+		apply: (result: FileResult, movie: Movie) => void,
+	) {
 		const targetJobId = deps.getJobId();
 		const currentResult = deps.getCurrentResult();
-		const currentMovie = deps.getCurrentMovie();
-		if (!currentMovie || !currentResult) return;
-		const targetResultId = currentResult.result_id;
-		const targetFilePath = currentResult.file_path;
+		if (!deps.getCurrentMovie() || !currentResult) return;
+		if (!(await confirmDialog(title, body))) return;
+		const latestResult = deps.getCurrentResult();
+		const latestMovie = deps.getCurrentMovie();
+		if (
+			deps.getJobId() !== targetJobId ||
+			latestResult?.result_id !== currentResult.result_id ||
+			latestResult?.file_path !== currentResult.file_path ||
+			!latestMovie
+		) {
+			return;
+		}
+		apply(latestResult, latestMovie);
+	}
 
-		const confirmed = await confirmDialog(
+	const useScreenshotAsPoster = (url: string) =>
+		confirmScreenshotAction(
 			m.review_set_as_poster_title(),
 			m.screenshot_use_poster_body(),
+			(result) => {
+				deps.clearPosterPreviewOverride();
+				deps.applyPosterFromUrl(result.result_id, url);
+			},
 		);
-		if (!confirmed) return;
 
-		const latestResult = deps.getCurrentResult();
-		const latestMovie = deps.getCurrentMovie();
-		if (
-			deps.getJobId() !== targetJobId ||
-			latestResult?.result_id !== targetResultId ||
-			latestResult?.file_path !== targetFilePath ||
-			!latestMovie
-		) {
-			return;
-		}
-
-		deps.clearPosterPreviewOverride();
-		deps.applyPosterFromUrl(latestResult.result_id, url);
-	}
-
-	async function useScreenshotAsCover(url: string) {
-		const targetJobId = deps.getJobId();
-		const currentResult = deps.getCurrentResult();
-		const currentMovie = deps.getCurrentMovie();
-		if (!currentMovie || !currentResult) return;
-		const targetResultId = currentResult.result_id;
-		const targetFilePath = currentResult.file_path;
-
-		const confirmed = await confirmDialog(
+	const useScreenshotAsCover = (url: string) =>
+		confirmScreenshotAction(
 			m.review_set_as_cover_title(),
 			m.screenshot_use_cover_body(),
+			(_result, movie) => {
+				deps.updateCurrentMovie({ ...movie, cover_url: url });
+			},
 		);
-		if (!confirmed) return;
-
-		const latestResult = deps.getCurrentResult();
-		const latestMovie = deps.getCurrentMovie();
-		if (
-			deps.getJobId() !== targetJobId ||
-			latestResult?.result_id !== targetResultId ||
-			latestResult?.file_path !== targetFilePath ||
-			!latestMovie
-		) {
-			return;
-		}
-
-		deps.updateCurrentMovie({ ...latestMovie, cover_url: url });
-	}
 
 	function previewImageURL(url: string | undefined): string {
 		if (!url) return '';

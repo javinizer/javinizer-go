@@ -91,47 +91,24 @@
 	{onClose}
 	onSubmit={handleSubmit}
 >
-	<div>
-		<label for="create-profile-name" class="block text-sm font-medium mb-1">
-			{m.common_name()}
-		</label>
-		<input
-			id="create-profile-name"
-			type="text"
-			bind:value={name}
-			placeholder={m.settings_profile_name_placeholder()}
-			class={inputClass}
-			disabled={submitting}
-		/>
-	</div>
-
-	<div>
-		<label for="create-profile-slug" class="block text-sm font-medium mb-1">
-			{m.settings_profile_slug_label()}
-		</label>
-		<input
-			id="create-profile-slug"
-			type="text"
-			bind:value={slug}
-			placeholder={m.settings_profile_slug_placeholder()}
-			class="{inputClass} font-mono"
-			disabled={submitting}
-		/>
-	</div>
-
-	<div>
-		<label for="create-profile-description" class="block text-sm font-medium mb-1">
-			{m.settings_profile_description_label()}
-		</label>
-		<input
-			id="create-profile-description"
-			type="text"
-			bind:value={description}
-			placeholder={m.settings_profile_description_placeholder()}
-			class={inputClass}
-			disabled={submitting}
-		/>
-	</div>
+	{#each ([
+		{ id: 'create-profile-name', label: m.common_name(), placeholder: m.settings_profile_name_placeholder(), cls: inputClass, get: () => name, set: (v: string) => (name = v) },
+		{ id: 'create-profile-slug', label: m.settings_profile_slug_label(), placeholder: m.settings_profile_slug_placeholder(), cls: `${inputClass} font-mono`, get: () => slug, set: (v: string) => (slug = v) },
+		{ id: 'create-profile-description', label: m.settings_profile_description_label(), placeholder: m.settings_profile_description_placeholder(), cls: inputClass, get: () => description, set: (v: string) => (description = v) },
+	]) as field (field.id)}
+		<div>
+			<label for={field.id} class="block text-sm font-medium mb-1">{field.label}</label>
+			<input
+				id={field.id}
+				type="text"
+				value={field.get()}
+				oninput={(e) => field.set(e.currentTarget.value)}
+				placeholder={field.placeholder}
+				class={field.cls}
+				disabled={submitting}
+			/>
+		</div>
+	{/each}
 
 	<div>
 		<label for="create-profile-clone-from" class="block text-sm font-medium mb-1">

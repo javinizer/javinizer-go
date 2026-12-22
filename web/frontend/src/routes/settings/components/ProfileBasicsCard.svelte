@@ -34,18 +34,13 @@
 		onDestinationDirChange
 	}: Props = $props();
 
-	function sectionLabel(section: ProfileSectionName): string {
-		switch (section) {
-			case 'file_matching':
-				return m.profile_section_file_matching();
-			case 'metadata':
-				return m.common_metadata();
-			case 'output':
-				return m.profile_section_output();
-			case 'scrapers':
-				return m.common_scrapers();
-		}
-	}
+	const sectionLabels: Record<ProfileSectionName, () => string> = {
+		file_matching: m.profile_section_file_matching,
+		metadata: m.common_metadata,
+		output: m.profile_section_output,
+		scrapers: m.common_scrapers,
+	};
+	const sectionLabel = (section: ProfileSectionName) => sectionLabels[section]();
 </script>
 
 <Card class="p-6 space-y-4">

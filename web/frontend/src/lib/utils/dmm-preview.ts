@@ -59,3 +59,10 @@ export function retryDmmPreview(image: Element, original: string | undefined): b
 	image.setAttribute('src', candidates[idx + 1]);
 	return true;
 }
+
+const placeholderSvg = (label: string, width: number, height: number) =>
+	`data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='${width}' height='${height}' fill='%23374151'%3E%3Crect width='${width}' height='${height}'/%3E%3Ctext x='50%25' y='50%25' dominant-baseline='middle' text-anchor='middle' fill='%239CA3AF' font-family='system-ui' font-size='14'%3E${label}%3C/text%3E%3C/svg%3E`;
+
+export const PLACEHOLDER_POSTER_SVG = placeholderSvg('No Poster', 300, 450);
+export const PLACEHOLDER_COVER_SVG = placeholderSvg('No Cover', 400, 225);
+export const PLACEHOLDER_IMAGE_SVG = placeholderSvg('No Image', 200, 300);

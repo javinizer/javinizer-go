@@ -616,20 +616,14 @@ export function createBrowseStore(options: BrowseStoreOptions) {
 		saveStoredPath(STORAGE_KEY_INPUT, path);
 	}
 
-	function profileSectionLabel(section: ProfileSectionName): string {
-		switch (section) {
-			case 'file_matching':
-				return m.profile_section_file_matching();
-			case 'metadata':
-				return m.common_metadata();
-			case 'output':
-				return m.profile_section_output();
-			case 'scrapers':
-				return m.common_scrapers();
-			default:
-				return section;
-		}
-	}
+	const profileSectionLabels: Record<ProfileSectionName, () => string> = {
+		file_matching: m.profile_section_file_matching,
+		metadata: m.common_metadata,
+		output: m.profile_section_output,
+		scrapers: m.common_scrapers,
+	};
+	const profileSectionLabel = (section: ProfileSectionName) =>
+		profileSectionLabels[section]?.() ?? section;
 
 	async function handleProfileChange(nextId: string) {
 		const seq = ++profileChangeSeq;

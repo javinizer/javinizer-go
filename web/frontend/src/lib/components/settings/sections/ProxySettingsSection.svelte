@@ -8,18 +8,8 @@
 	import FormSelect from '$lib/components/settings/FormSelect.svelte';
 	import FormTextInput from '$lib/components/settings/FormTextInput.svelte';
 	import FormToggle from '$lib/components/settings/FormToggle.svelte';
-	import type {
-		SettingsConfig,
-		ProxyConfig as ProxyConfigType,
-		FlareSolverrConfig as FlareSolverrConfigType,
-	} from '$lib/api/types';
-
-	interface TestResult {
-		success: boolean;
-		timestamp: number;
-		message?: string;
-		configSnapshot?: string;
-	}
+	import type { SettingsConfig } from '$lib/api/types';
+	import type { TestResult } from '$lib/proxy/proxy-logic';
 
 	interface Props {
 		config: SettingsConfig;
@@ -81,15 +71,9 @@
 
 	const parseCIDRList = (raw: string) => raw.split(',').map((e) => e.trim()).filter(Boolean);
 
-	function ensureProxy() {
-		if (!config.scrapers.proxy) config.scrapers.proxy = {} as ProxyConfigType;
-		return config.scrapers.proxy;
-	}
-
-	function ensureFlareSolverr() {
-		if (!config.scrapers.flaresolverr) config.scrapers.flaresolverr = {} as FlareSolverrConfigType;
-		return config.scrapers.flaresolverr;
-	}
+	const ensureProxy = () => (config.scrapers.proxy ??= { enabled: false });
+	const ensureFlareSolverr = () =>
+		(config.scrapers.flaresolverr ??= { enabled: false, url: '', timeout: 30, max_retries: 3, session_ttl: 300 });
 
 	$effect(() => {
 		const cfgList = config?.scrapers?.trusted_media_cidrs ?? [];

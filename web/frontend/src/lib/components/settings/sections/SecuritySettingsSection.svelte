@@ -28,29 +28,17 @@
 		allowed_unc_servers: string[];
 	};
 
-	function snapshot(cfg: SettingsConfig): SecurityDraft {
-		const sec = cfg?.api?.security;
-		return {
-			allowed_directories: [...(sec?.allowed_directories ?? [])],
-			denied_directories: [...(sec?.denied_directories ?? [])],
-			allow_unc: sec?.allow_unc ?? false,
-			allowed_unc_servers: [...(sec?.allowed_unc_servers ?? [])],
-		};
-	}
+	const cloneDraft = (sec?: Partial<SecurityDraft>): SecurityDraft => ({
+		allowed_directories: [...(sec?.allowed_directories ?? [])],
+		denied_directories: [...(sec?.denied_directories ?? [])],
+		allow_unc: sec?.allow_unc ?? false,
+		allowed_unc_servers: [...(sec?.allowed_unc_servers ?? [])],
+	});
+	const snapshot = (cfg: SettingsConfig): SecurityDraft => cloneDraft(cfg?.api?.security);
 
 	let lastConfigRef: SettingsConfig | null = null;
-	let draft = $state<SecurityDraft>({
-		allowed_directories: [],
-		denied_directories: [],
-		allow_unc: false,
-		allowed_unc_servers: [],
-	});
-	let baseline = $state<SecurityDraft>({
-		allowed_directories: [],
-		denied_directories: [],
-		allow_unc: false,
-		allowed_unc_servers: [],
-	});
+	let draft = $state<SecurityDraft>(cloneDraft());
+	let baseline = $state<SecurityDraft>(cloneDraft());
 
 	$effect(() => {
 		const cfg = config;
@@ -108,19 +96,8 @@
 		},
 		onSuccess: (data) => {
 			const configAtSave = config;
-			const saved: SecurityDraft = {
-				allowed_directories: [...(data.security.allowed_directories ?? [])],
-				denied_directories: [...(data.security.denied_directories ?? [])],
-				allow_unc: data.security.allow_unc,
-				allowed_unc_servers: [...(data.security.allowed_unc_servers ?? [])],
-			};
-			draft = saved;
-			baseline = {
-				allowed_directories: [...saved.allowed_directories],
-				denied_directories: [...saved.denied_directories],
-				allow_unc: saved.allow_unc,
-				allowed_unc_servers: [...saved.allowed_unc_servers],
-			};
+			draft = cloneDraft(data.security);
+			baseline = cloneDraft(data.security);
 			toastStore.success(m.settings_security_saved_toast(), 4000);
 			void queryClient.invalidateQueries({ queryKey: ['config'] }).then(async () => {
 				const fresh = await queryClient.fetchQuery<Config>({

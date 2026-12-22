@@ -4,15 +4,7 @@
 	import Card from '$lib/components/ui/Card.svelte';
 	import Button from '$lib/components/ui/Button.svelte';
 	import * as m from '$lib/paraglide/messages';
-
-	type ActressForm = {
-		dmm_id: string;
-		first_name: string;
-		last_name: string;
-		japanese_name: string;
-		thumb_url: string;
-		aliases: string;
-	};
+	import type { ActressForm } from '../stores/actress-store.svelte';
 
 	let {
 		editingId,

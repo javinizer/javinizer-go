@@ -69,26 +69,20 @@
 		}
 	});
 
+	type StatusStyle = { label: () => string; ring: string; bar: string; icon: keyof typeof iconMap; iconClass: string };
+	const DEFAULT_STYLE: StatusStyle = { label: m.bgjob_processing, ring: 'ring-muted-foreground/20', bar: 'bg-muted-foreground', icon: 'spinner', iconClass: 'h-4 w-4 animate-spin shrink-0 text-muted-foreground' };
+	const STATUS_STYLES: Record<string, StatusStyle> = {
+		completed: { label: m.bgjob_scraping_complete, ring: 'ring-green-500/40 dark:ring-green-400/30', bar: 'bg-green-500 dark:bg-green-400', icon: 'check', iconClass: 'h-4 w-4 shrink-0 text-green-500 dark:text-green-400' },
+		failed: { label: m.bgjob_scraping_failed, ring: 'ring-red-500/40 dark:ring-red-400/30', bar: 'bg-red-500 dark:bg-red-400', icon: 'xcircle', iconClass: 'h-4 w-4 shrink-0 text-red-500 dark:text-red-400' },
+		cancelled: { label: m.bgjob_scraping_cancelled, ring: 'ring-amber-500/40 dark:ring-amber-400/30', bar: 'bg-amber-500 dark:bg-amber-400', icon: 'ban', iconClass: 'h-4 w-4 shrink-0 text-amber-500 dark:text-amber-400' },
+		organized: { label: m.bgjob_files_organized, ring: 'ring-green-500/40 dark:ring-green-400/30', bar: 'bg-green-500 dark:bg-green-400', icon: 'folder', iconClass: 'h-4 w-4 shrink-0 text-green-500 dark:text-green-400' },
+		reverted: { label: m.bgjob_revert_complete, ring: 'ring-amber-500/40 dark:ring-amber-400/30', bar: 'bg-amber-500 dark:bg-amber-400', icon: 'revert', iconClass: 'h-4 w-4 shrink-0 text-amber-500 dark:text-amber-400' },
+		pending: { label: m.bgjob_queued, ring: 'ring-muted-foreground/20', bar: 'bg-muted-foreground', icon: 'spinner', iconClass: 'h-4 w-4 shrink-0 text-muted-foreground' },
+		running: { label: m.bgjob_scraping_in_progress, ring: 'ring-primary/30', bar: 'bg-primary', icon: 'spinner', iconClass: 'h-4 w-4 animate-spin shrink-0 text-primary' },
+	};
 	const statusConfig = $derived.by(() => {
-		if (!job) return { label: m.bgjob_processing(), ring: 'ring-muted-foreground/20', bar: 'bg-muted-foreground', icon: 'spinner' as const, iconClass: 'h-4 w-4 animate-spin shrink-0 text-muted-foreground' };
-		switch (job.status) {
-			case 'completed':
-				return { label: m.bgjob_scraping_complete(), ring: 'ring-green-500/40 dark:ring-green-400/30', bar: 'bg-green-500 dark:bg-green-400', icon: 'check' as const, iconClass: 'h-4 w-4 shrink-0 text-green-500 dark:text-green-400' };
-			case 'failed':
-				return { label: m.bgjob_scraping_failed(), ring: 'ring-red-500/40 dark:ring-red-400/30', bar: 'bg-red-500 dark:bg-red-400', icon: 'xcircle' as const, iconClass: 'h-4 w-4 shrink-0 text-red-500 dark:text-red-400' };
-			case 'cancelled':
-				return { label: m.bgjob_scraping_cancelled(), ring: 'ring-amber-500/40 dark:ring-amber-400/30', bar: 'bg-amber-500 dark:bg-amber-400', icon: 'ban' as const, iconClass: 'h-4 w-4 shrink-0 text-amber-500 dark:text-amber-400' };
-			case 'organized':
-				return { label: m.bgjob_files_organized(), ring: 'ring-green-500/40 dark:ring-green-400/30', bar: 'bg-green-500 dark:bg-green-400', icon: 'folder' as const, iconClass: 'h-4 w-4 shrink-0 text-green-500 dark:text-green-400' };
-			case 'reverted':
-				return { label: m.bgjob_revert_complete(), ring: 'ring-amber-500/40 dark:ring-amber-400/30', bar: 'bg-amber-500 dark:bg-amber-400', icon: 'revert' as const, iconClass: 'h-4 w-4 shrink-0 text-amber-500 dark:text-amber-400' };
-			case 'pending':
-				return { label: m.bgjob_queued(), ring: 'ring-muted-foreground/20', bar: 'bg-muted-foreground', icon: 'spinner' as const, iconClass: 'h-4 w-4 shrink-0 text-muted-foreground' };
-			case 'running':
-				return { label: m.bgjob_scraping_in_progress(), ring: 'ring-primary/30', bar: 'bg-primary', icon: 'spinner' as const, iconClass: 'h-4 w-4 animate-spin shrink-0 text-primary' };
-			default:
-				return { label: m.bgjob_processing(), ring: 'ring-muted-foreground/20', bar: 'bg-muted-foreground', icon: 'spinner' as const, iconClass: 'h-4 w-4 animate-spin shrink-0 text-muted-foreground' };
-		}
+		const s = (job && STATUS_STYLES[job.status]) || DEFAULT_STYLE;
+		return { ...s, label: s.label() };
 	});
 
 	const Icon = $derived(iconMap[statusConfig.icon]);

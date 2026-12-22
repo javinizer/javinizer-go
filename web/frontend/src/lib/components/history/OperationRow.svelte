@@ -16,19 +16,9 @@
 
 	let expandedPaths = $state({ from: false, to: false });
 
-	const opState = $derived.by(() => {
+	const opState = $derived.by<'success' | 'failed' | 'reverted' | 'noop'>(() => {
 		const rs = operation.revert_status.toLowerCase();
-		if (rs === 'reverted') return 'reverted';
-		if (rs === 'noop') return 'noop';
-		if (rs === 'failed') return 'failed';
-		return 'success';
-	});
-
-	const statusBadge = $derived.by<'success' | 'failed' | 'reverted' | 'noop'>(() => {
-		if (opState === 'reverted') return 'reverted';
-		if (opState === 'noop') return 'noop';
-		if (opState === 'failed') return 'failed';
-		return 'success';
+		return rs === 'reverted' || rs === 'noop' || rs === 'failed' ? rs : 'success';
 	});
 
 	function getFilename(path: string): string {
@@ -70,7 +60,7 @@
 				<CircleX class="h-4 w-4 text-red-500" />
 			{/if}
 			<span class="font-semibold text-sm">{operation.movie_id}</span>
-			<StatusBadge status={statusBadge} size="sm" />
+			<StatusBadge status={opState} size="sm" />
 		</div>
 
 		{#if (opState === 'success' || opState === 'failed') && onRevert && revertible}
@@ -104,54 +94,30 @@
 	</div>
 
 	<div class="text-sm space-y-1 ml-6">
-		{#if operation.original_path}
-			<div class="flex items-baseline gap-1" title={operation.original_path}>
-				<span class="text-muted-foreground shrink-0">{m.history_from_label()}</span>
-				<span class="font-medium text-foreground">{getFilename(operation.original_path)}</span>
-				{#if getParentDir(operation.original_path)}
-					{#if isLongPath(operation.original_path)}
-						<button
-							class="text-muted-foreground text-xs cursor-pointer hover:text-foreground transition-colors"
-							onclick={() => expandedPaths.from = !expandedPaths.from}
-						>
-							{#if expandedPaths.from}
-								{m.history_in_dir({ dir: getParentDir(operation.original_path) })}
-							{:else}
-								{m.history_in_dir({ dir: truncateDir(getParentDir(operation.original_path)) })}
-							{/if}
-						</button>
-					{:else}
-						<span class="text-muted-foreground text-xs">
-							{m.history_in_dir({ dir: getParentDir(operation.original_path) })}
-						</span>
+		{#each ([
+			{ key: 'from' as const, label: m.history_from_label(), path: operation.original_path },
+			{ key: 'to' as const, label: m.history_to_label(), path: operation.new_path },
+		]) as entry (entry.key)}
+			{#if entry.path}
+				{@const dir = getParentDir(entry.path)}
+				<div class="flex items-baseline gap-1" title={entry.path}>
+					<span class="text-muted-foreground shrink-0">{entry.label}</span>
+					<span class="font-medium text-foreground">{getFilename(entry.path)}</span>
+					{#if dir}
+						{#if isLongPath(entry.path)}
+							<button
+								class="text-muted-foreground text-xs cursor-pointer hover:text-foreground transition-colors"
+								onclick={() => (expandedPaths[entry.key] = !expandedPaths[entry.key])}
+							>
+								{m.history_in_dir({ dir: expandedPaths[entry.key] ? dir : truncateDir(dir) })}
+							</button>
+						{:else}
+							<span class="text-muted-foreground text-xs">{m.history_in_dir({ dir })}</span>
+						{/if}
 					{/if}
-				{/if}
-			</div>
-		{/if}
-		{#if operation.new_path}
-			<div class="flex items-baseline gap-1" title={operation.new_path}>
-				<span class="text-muted-foreground shrink-0">{m.history_to_label()}</span>
-				<span class="font-medium text-foreground">{getFilename(operation.new_path)}</span>
-				{#if getParentDir(operation.new_path)}
-					{#if isLongPath(operation.new_path)}
-						<button
-							class="text-muted-foreground text-xs cursor-pointer hover:text-foreground transition-colors"
-							onclick={() => expandedPaths.to = !expandedPaths.to}
-						>
-							{#if expandedPaths.to}
-								{m.history_in_dir({ dir: getParentDir(operation.new_path) })}
-							{:else}
-								{m.history_in_dir({ dir: truncateDir(getParentDir(operation.new_path)) })}
-							{/if}
-						</button>
-					{:else}
-						<span class="text-muted-foreground text-xs">
-							{m.history_in_dir({ dir: getParentDir(operation.new_path) })}
-						</span>
-					{/if}
-				{/if}
-			</div>
-		{/if}
+				</div>
+			{/if}
+		{/each}
 		{#if operation.in_place_renamed}
 			<span class="text-xs text-muted-foreground">{m.history_in_place_rename()}</span>
 		{/if}

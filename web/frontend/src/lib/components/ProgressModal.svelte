@@ -55,6 +55,20 @@
 	let showCompleted = $state(false);
 	let showFailed = $state(false);
 
+	function clearCountdown() {
+		if (countdownInterval) {
+			clearInterval(countdownInterval);
+			countdownInterval = null;
+		}
+	}
+
+	function navigateToReview() {
+		if (hasNavigated) return;
+		hasNavigated = true;
+		clearCountdown();
+		goto(`/review/${jobId}`).then(() => dismissJob(), () => dismissJob());
+	}
+
 	$effect(() => {
 		jobId;
 		countdown = 3;
@@ -62,10 +76,7 @@
 		hasNavigated = false;
 		showCompleted = false;
 		showFailed = false;
-		if (countdownInterval) {
-			clearInterval(countdownInterval);
-			countdownInterval = null;
-		}
+		clearCountdown();
 	});
 
 	$effect(() => {
@@ -73,23 +84,10 @@
 		if ((status === 'completed' || status === 'organized' || status === 'reverted') && !countdownInterval && !hasNavigated && untrack(() => !cancelRedirect)) {
 			countdownInterval = setInterval(() => {
 				countdown -= 1;
-				if (countdown <= 0 && cancelRedirect === false && !hasNavigated) {
-					hasNavigated = true;
-					if (countdownInterval) {
-						clearInterval(countdownInterval);
-						countdownInterval = null;
-					}
-					goto(`/review/${jobId}`).then(() => dismissJob(), () => dismissJob());
-				}
+				if (countdown <= 0 && cancelRedirect === false) navigateToReview();
 			}, 1000);
 		}
-
-		return () => {
-			if (countdownInterval) {
-				clearInterval(countdownInterval);
-				countdownInterval = null;
-			}
-		};
+		return clearCountdown;
 	});
 
 	const wsState = $derived($websocketStore);
@@ -114,10 +112,11 @@
 		),
 	);
 
-	const activeFiles = $derived.by<FileResult[]>(() => {
-		if (!job?.results) return [];
-		return (Object.values(job.results) as FileResult[]).filter(r => r.status === 'running');
-	});
+	const filterResults = (status: string): FileResult[] =>
+		job?.results ? (Object.values(job.results) as FileResult[]).filter((r) => r.status === status) : [];
+	const activeFiles = $derived<FileResult[]>(filterResults('running'));
+	const completedFiles = $derived<FileResult[]>(filterResults('completed'));
+	const failedFiles = $derived<FileResult[]>(filterResults('failed'));
 
 	const queuedFiles = $derived.by<string[]>(() => {
 		if (!job || !job.files) return [];
@@ -125,33 +124,9 @@
 		return job.files.filter(f => !processedPaths.has(f));
 	});
 
-	const completedFiles = $derived.by<FileResult[]>(() => {
-		if (!job?.results) return [];
-		return (Object.values(job.results) as FileResult[]).filter(r => r.status === 'completed');
-	});
-
-	const failedFiles = $derived.by<FileResult[]>(() => {
-		if (!job?.results) return [];
-		return (Object.values(job.results) as FileResult[]).filter(r => r.status === 'failed');
-	});
-
-	async function handleCancel() {
-		cancelMutation.mutate();
-	}
-
-	function handleStayHere() {
-		cancelRedirect = true;
-		if (countdownInterval) {
-			clearInterval(countdownInterval);
-			countdownInterval = null;
-		}
-	}
-
-	function handleViewResults() {
-		if (hasNavigated) return;
-		hasNavigated = true;
-		goto(`/review/${jobId}`).then(() => dismissJob(), () => dismissJob());
-	}
+	const handleCancel = () => { cancelMutation.mutate(); };
+	const handleStayHere = () => { cancelRedirect = true; clearCountdown(); };
+	const handleViewResults = navigateToReview;
 
 	function getFileDisplayName(path: string): string {
 		const parts = path.split(/[\\/]/);
@@ -164,6 +139,51 @@
 			: msg.message;
 	}
 </script>
+
+{#snippet fileGroupSection(items: FileResult[], expanded: boolean, onToggle: () => void, label: string, isFailed: boolean)}
+	{@const Icon = isFailed ? CircleX : CircleCheckBig}
+	{@const iconCls = isFailed ? 'text-red-600 dark:text-red-400' : 'text-green-600 dark:text-green-400'}
+	{@const textCls = isFailed ? 'text-red-700 dark:text-red-300' : 'text-green-700 dark:text-green-300'}
+	{@const rowTextCls = isFailed ? 'text-red-900 dark:text-red-200' : 'text-green-900 dark:text-green-200'}
+	{@const pathTextCls = isFailed ? 'text-red-700/50 dark:text-red-300/50' : 'text-green-700/50 dark:text-green-300/50'}
+	{#if items.length > 0}
+		<button
+			onclick={onToggle}
+			class="w-full flex items-center gap-3 rounded-lg px-3 py-2 text-left hover:bg-accent/50 transition-colors"
+		>
+			<Icon class="h-4 w-4 {iconCls} shrink-0" />
+			<span class="text-sm font-medium {textCls}">{label}</span>
+			{#if expanded}
+				<ChevronDown class="h-4 w-4 {iconCls} ml-auto" />
+			{:else}
+				<ChevronRight class="h-4 w-4 {iconCls} ml-auto" />
+			{/if}
+		</button>
+		{#if expanded}
+			<div class="space-y-1 pl-5" transition:slide|local={{ duration: 180, easing: cubicOut }}>
+				{#each items as result (result.file_path)}
+					<div animate:flip={{ duration: 180, easing: cubicOut }} class="flex {isFailed ? 'items-start' : 'items-center'} gap-3 px-3 py-1.5 text-sm">
+						<Icon class="h-3.5 w-3.5 {iconCls} {isFailed ? 'mt-0.5' : ''} shrink-0" />
+						{#if isFailed}
+							<div class="flex-1 min-w-0">
+								<div class="flex items-center gap-2">
+									<span class="truncate {rowTextCls}">{result.movie_id || m.common_unknown()}</span>
+									<span class="text-xs {pathTextCls} truncate">{getFileDisplayName(result.file_path)}</span>
+								</div>
+								{#if result.error}
+									<p class="text-xs text-red-600 dark:text-red-400 mt-0.5 break-words">{result.error}</p>
+								{/if}
+							</div>
+						{:else}
+							<span class="truncate {rowTextCls}">{result.movie_id || m.common_unknown()}</span>
+							<span class="text-xs {pathTextCls} truncate">{getFileDisplayName(result.file_path)}</span>
+						{/if}
+					</div>
+				{/each}
+			</div>
+		{/if}
+	{/if}
+{/snippet}
 
 <Modal show={true} maxWidthClass="max-w-3xl" ariaLabel={m.progress_title()}>
 	<Card class="w-full max-h-[85vh] overflow-hidden flex flex-col">
@@ -247,68 +267,8 @@
 						<p class="text-xs text-muted-foreground pl-5">{m.progress_more_queued({ count: queuedFiles.length - 3 })}</p>
 					{/if}
 
-					{#if completedFiles.length > 0}
-						<button
-							onclick={() => showCompleted = !showCompleted}
-							class="w-full flex items-center gap-3 rounded-lg px-3 py-2 text-left hover:bg-accent/50 transition-colors"
-						>
-							<CircleCheckBig class="h-4 w-4 text-green-600 dark:text-green-400 shrink-0" />
-							<span class="text-sm font-medium text-green-700 dark:text-green-300">
-								{m.common_completed_count({ count: completedFiles.length })}
-							</span>
-							{#if showCompleted}
-								<ChevronDown class="h-4 w-4 text-green-600 dark:text-green-400 ml-auto" />
-							{:else}
-								<ChevronRight class="h-4 w-4 text-green-600 dark:text-green-400 ml-auto" />
-							{/if}
-						</button>
-						{#if showCompleted}
-							<div class="space-y-1 pl-5" transition:slide|local={{ duration: 180, easing: cubicOut }}>
-								{#each completedFiles as result (result.file_path)}
-									<div animate:flip={{ duration: 180, easing: cubicOut }} class="flex items-center gap-3 px-3 py-1.5 text-sm">
-										<CircleCheckBig class="h-3.5 w-3.5 text-green-600 dark:text-green-400 shrink-0" />
-										<span class="truncate text-green-900 dark:text-green-200">{result.movie_id || m.common_unknown()}</span>
-										<span class="text-xs text-green-700/50 dark:text-green-300/50 truncate">{getFileDisplayName(result.file_path)}</span>
-									</div>
-								{/each}
-							</div>
-						{/if}
-					{/if}
-
-					{#if failedFiles.length > 0}
-						<button
-							onclick={() => showFailed = !showFailed}
-							class="w-full flex items-center gap-3 rounded-lg px-3 py-2 text-left hover:bg-accent/50 transition-colors"
-						>
-							<CircleX class="h-4 w-4 text-red-600 dark:text-red-400 shrink-0" />
-							<span class="text-sm font-medium text-red-700 dark:text-red-300">
-								{m.common_failed_count({ count: failedFiles.length })}
-							</span>
-							{#if showFailed}
-								<ChevronDown class="h-4 w-4 text-red-600 dark:text-red-400 ml-auto" />
-							{:else}
-								<ChevronRight class="h-4 w-4 text-red-600 dark:text-red-400 ml-auto" />
-							{/if}
-						</button>
-						{#if showFailed}
-							<div class="space-y-1 pl-5" transition:slide|local={{ duration: 180, easing: cubicOut }}>
-								{#each failedFiles as result (result.file_path)}
-									<div animate:flip={{ duration: 180, easing: cubicOut }} class="flex items-start gap-3 px-3 py-1.5 text-sm">
-										<CircleX class="h-3.5 w-3.5 text-red-600 dark:text-red-400 mt-0.5 shrink-0" />
-										<div class="flex-1 min-w-0">
-											<div class="flex items-center gap-2">
-												<span class="truncate text-red-900 dark:text-red-200">{result.movie_id || m.common_unknown()}</span>
-												<span class="text-xs text-red-700/50 dark:text-red-300/50 truncate">{getFileDisplayName(result.file_path)}</span>
-											</div>
-											{#if result.error}
-												<p class="text-xs text-red-600 dark:text-red-400 mt-0.5 break-words">{result.error}</p>
-											{/if}
-										</div>
-									</div>
-								{/each}
-							</div>
-						{/if}
-					{/if}
+					{@render fileGroupSection(completedFiles, showCompleted, () => (showCompleted = !showCompleted), m.common_completed_count({ count: completedFiles.length }), false)}
+					{@render fileGroupSection(failedFiles, showFailed, () => (showFailed = !showFailed), m.common_failed_count({ count: failedFiles.length }), true)}
 				</div>
 
 				{#if latestMessage && activeFiles.length === 0 && completedFiles.length === 0}
@@ -333,30 +293,20 @@
 					<Button variant="outline" onclick={onClose}>{m.progress_close_background()}</Button>
 				</div>
 			{:else if job && (job.status === 'completed' || job.status === 'organized' || job.status === 'reverted')}
-				{#if !cancelRedirect && countdown > 0}
-					<div class="flex items-center gap-2">
-						<CircleCheckBig class="h-5 w-5 text-green-500 dark:text-green-400" />
-						<p class="text-sm font-medium text-green-700 dark:text-green-300">
-							{successMessage}
-						</p>
-					</div>
-					<div class="flex items-center gap-3">
+				<div class="flex items-center gap-2">
+					<CircleCheckBig class="h-5 w-5 text-green-500 dark:text-green-400" />
+					<p class="text-sm font-medium text-green-700 dark:text-green-300">{successMessage}</p>
+				</div>
+				<div class="flex items-center gap-3">
+					{#if !cancelRedirect && countdown > 0}
 						<p class="text-sm text-muted-foreground">{m.progress_redirecting({ seconds: countdown })}</p>
 						<Button variant="outline" onclick={handleStayHere}>{m.progress_stay_here()}</Button>
 						<Button onclick={handleViewResults}>{m.progress_view_results_now()}</Button>
-					</div>
-				{:else}
-					<div class="flex items-center gap-2">
-						<CircleCheckBig class="h-5 w-5 text-green-500 dark:text-green-400" />
-						<p class="text-sm font-medium text-green-700 dark:text-green-300">
-							{successMessage}
-						</p>
-					</div>
-					<div class="flex items-center gap-3">
+					{:else}
 						<Button variant="outline" onclick={onClose}>{m.common_close()}</Button>
 						<Button onclick={handleViewResults}>{m.progress_view_results()}</Button>
-					</div>
-				{/if}
+					{/if}
+				</div>
 			{:else}
 				<div></div>
 				<Button variant="outline" onclick={onClose}>

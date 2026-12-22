@@ -136,64 +136,47 @@ export function createReviewOverlayStorage(deps: ReviewOverlayStorageDeps) {
 		return editedMovies.has(filePath);
 	}
 
+	function hydrateMap<T>(storageKey: string, target: SvelteMap<string, T>) {
+		const raw = sessionStorage.getItem(storageKey);
+		if (!raw) return;
+		try {
+			const parsed = JSON.parse(raw) as Record<string, T>;
+			untrack(() => {
+				for (const [k, v] of Object.entries(parsed)) target.set(k, v);
+			});
+		} catch {
+			sessionStorage.removeItem(storageKey);
+		}
+	}
+
+	function persistMap<T>(storageKey: string, source: SvelteMap<string, T>) {
+		if (source.size === 0) {
+			sessionStorage.removeItem(storageKey);
+			return;
+		}
+		const entries: Record<string, T> = {};
+		source.forEach((v, k) => {
+			entries[k] = v;
+		});
+		sessionStorage.setItem(storageKey, JSON.stringify(entries));
+	}
+
 	$effect(() => {
 		if (!browser) return;
 		untrack(() => {
 			editedMovies.clear();
 			posterPreviewOverrides.clear();
 		});
-		const savedEditedMovies = sessionStorage.getItem(editedMoviesStorageKey);
-		if (savedEditedMovies) {
-			try {
-				const parsed = JSON.parse(savedEditedMovies) as Record<string, Movie>;
-				untrack(() => {
-					for (const [k, v] of Object.entries(parsed)) {
-						editedMovies.set(k, v);
-					}
-				});
-			} catch {
-				sessionStorage.removeItem(editedMoviesStorageKey);
-			}
-		}
-		const savedOverrides = sessionStorage.getItem(posterPreviewOverridesStorageKey);
-		if (savedOverrides) {
-			try {
-				const parsed = JSON.parse(savedOverrides) as Record<string, PosterPreviewOverride>;
-				untrack(() => {
-					for (const [k, v] of Object.entries(parsed)) {
-						posterPreviewOverrides.set(k, v);
-					}
-				});
-			} catch {
-				sessionStorage.removeItem(posterPreviewOverridesStorageKey);
-			}
-		}
+		hydrateMap(editedMoviesStorageKey, editedMovies);
+		hydrateMap(posterPreviewOverridesStorageKey, posterPreviewOverrides);
 	});
 
 	$effect(() => {
-		if (!browser) return;
-		if (editedMovies.size === 0) {
-			sessionStorage.removeItem(editedMoviesStorageKey);
-			return;
-		}
-		const entries: Record<string, Movie> = {};
-		editedMovies.forEach((v, k) => {
-			entries[k] = v;
-		});
-		sessionStorage.setItem(editedMoviesStorageKey, JSON.stringify(entries));
+		if (browser) persistMap(editedMoviesStorageKey, editedMovies);
 	});
 
 	$effect(() => {
-		if (!browser) return;
-		if (posterPreviewOverrides.size === 0) {
-			sessionStorage.removeItem(posterPreviewOverridesStorageKey);
-			return;
-		}
-		const entries: Record<string, PosterPreviewOverride> = {};
-		posterPreviewOverrides.forEach((v, k) => {
-			entries[k] = v;
-		});
-		sessionStorage.setItem(posterPreviewOverridesStorageKey, JSON.stringify(entries));
+		if (browser) persistMap(posterPreviewOverridesStorageKey, posterPreviewOverrides);
 	});
 
 	return {
