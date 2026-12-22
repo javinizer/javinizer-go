@@ -12,7 +12,6 @@ import (
 
 	"github.com/gin-gonic/gin"
 
-	"github.com/javinizer/javinizer-go/internal/api/contracts"
 	"github.com/javinizer/javinizer-go/internal/api/core"
 	"github.com/javinizer/javinizer-go/internal/applyplan"
 	"github.com/javinizer/javinizer-go/internal/database"
@@ -30,6 +29,15 @@ func profileRepoFromRuntime(rt *core.APIRuntime) database.ProfileRepositoryInter
 		return nil
 	}
 	return rt.Deps().Repos.ProfileRepo
+}
+
+func requireProfileRepo(c *gin.Context, rt *core.APIRuntime) (database.ProfileRepositoryInterface, bool) {
+	repo := profileRepoFromRuntime(rt)
+	if repo == nil {
+		core.RespondInternalError(c, errors.New("profile repository unavailable"))
+		return nil, false
+	}
+	return repo, true
 }
 
 func toProfileResponse(p *profile.Profile) ProfileResponse {
@@ -67,19 +75,16 @@ func runtimeProfileValidator(rt *core.APIRuntime) func(*profile.Profile) error {
 
 func respondProfileWriteError(c *gin.Context, err error) {
 	var valErr *profile.ValidationError
-	if errors.As(err, &valErr) {
-		c.JSON(http.StatusBadRequest, contracts.ErrorResponse{Error: valErr.Error()})
-		return
+	switch {
+	case errors.As(err, &valErr):
+		core.WriteError(c, http.StatusBadRequest, valErr.Error())
+	case database.IsNotFound(err):
+		core.WriteError(c, http.StatusNotFound, profileNotFoundMessage)
+	case errors.Is(err, profile.ErrSlugConflict):
+		core.WriteError(c, http.StatusConflict, err.Error())
+	default:
+		core.RespondInternalError(c, err)
 	}
-	if database.IsNotFound(err) {
-		c.JSON(http.StatusNotFound, contracts.ErrorResponse{Error: profileNotFoundMessage})
-		return
-	}
-	if errors.Is(err, profile.ErrSlugConflict) {
-		c.JSON(http.StatusConflict, contracts.ErrorResponse{Error: err.Error()})
-		return
-	}
-	core.RespondInternalError(c, err)
 }
 
 func persistNewProfile(ctx context.Context, c *gin.Context, rt *core.APIRuntime, repo database.ProfileRepositoryInterface, p *profile.Profile) {
@@ -90,60 +95,56 @@ func persistNewProfile(ctx context.Context, c *gin.Context, rt *core.APIRuntime,
 	c.JSON(http.StatusCreated, toProfileResponse(p))
 }
 
+func findProfileByKey(c *gin.Context, repo database.ProfileRepositoryInterface, key, notFoundMsg string) (*profile.Profile, bool) {
+	row, err := repo.FindByIDOrSlugOrName(c.Request.Context(), key)
+	if err != nil {
+		core.WriteLookupError(c, err, notFoundMsg)
+		return nil, false
+	}
+	p, err := profile.DecodeModel(row)
+	if core.WriteInternalErrorIf(c, err) {
+		return nil, false
+	}
+	return p, true
+}
+
+func findProfileModelByID(c *gin.Context, repo database.ProfileRepositoryInterface, id string) (*models.Profile, bool) {
+	row, err := repo.FindByID(c.Request.Context(), id)
+	if err != nil {
+		core.WriteLookupError(c, err, profileNotFoundMessage)
+		return nil, false
+	}
+	return row, true
+}
+
+func loadProfileByKey(c *gin.Context, rt *core.APIRuntime) (*profile.Profile, bool) {
+	repo, ok := requireProfileRepo(c, rt)
+	if !ok {
+		return nil, false
+	}
+	return findProfileByKey(c, repo, c.Param("id"), profileNotFoundMessage)
+}
+
 func listProfiles(rt *core.APIRuntime) gin.HandlerFunc {
 	return func(c *gin.Context) {
-		repo := profileRepoFromRuntime(rt)
-		if repo == nil {
-			core.RespondInternalError(c, errors.New("profile repository unavailable"))
+		repo, ok := requireProfileRepo(c, rt)
+		if !ok {
 			return
 		}
-
 		rows, err := repo.List(c.Request.Context())
-		if err != nil {
-			core.RespondInternalError(c, err)
+		if core.WriteInternalErrorIf(c, err) {
 			return
 		}
-
 		items := make([]ProfileResponse, 0, len(rows))
 		for i := range rows {
 			p, err := profile.DecodeModel(&rows[i])
-			if err != nil {
-				core.RespondInternalError(c, err)
+			if core.WriteInternalErrorIf(c, err) {
 				return
 			}
 			items = append(items, toProfileResponse(p))
 		}
-
-		c.JSON(http.StatusOK, ListProfilesResponse{
-			Profiles: items,
-			Total:    len(items),
-		})
+		c.JSON(http.StatusOK, ListProfilesResponse{Profiles: items, Total: len(items)})
 	}
-}
-
-func loadProfileByKey(c *gin.Context, rt *core.APIRuntime) (*profile.Profile, bool) {
-	repo := profileRepoFromRuntime(rt)
-	if repo == nil {
-		core.RespondInternalError(c, errors.New("profile repository unavailable"))
-		return nil, false
-	}
-
-	row, err := repo.FindByIDOrSlugOrName(c.Request.Context(), c.Param("id"))
-	if err != nil {
-		if database.IsNotFound(err) {
-			c.JSON(http.StatusNotFound, contracts.ErrorResponse{Error: profileNotFoundMessage})
-			return nil, false
-		}
-		core.RespondInternalError(c, err)
-		return nil, false
-	}
-
-	p, err := profile.DecodeModel(row)
-	if err != nil {
-		core.RespondInternalError(c, err)
-		return nil, false
-	}
-	return p, true
 }
 
 func getProfile(rt *core.APIRuntime) gin.HandlerFunc {
@@ -152,12 +153,10 @@ func getProfile(rt *core.APIRuntime) gin.HandlerFunc {
 		if !ok {
 			return
 		}
-
 		resp := toProfileResponse(p)
 		if c.Query("effective") == "true" {
 			mergedCfg, err := rt.EffectiveProfileConfig(p)
-			if err != nil {
-				core.RespondInternalError(c, err)
+			if core.WriteInternalErrorIf(c, err) {
 				return
 			}
 			resp.EffectiveConfig = mergedCfg.Redact()
@@ -168,35 +167,20 @@ func getProfile(rt *core.APIRuntime) gin.HandlerFunc {
 
 func createProfile(rt *core.APIRuntime) gin.HandlerFunc {
 	return func(c *gin.Context) {
-		repo := profileRepoFromRuntime(rt)
-		if repo == nil {
-			core.RespondInternalError(c, errors.New("profile repository unavailable"))
+		repo, ok := requireProfileRepo(c, rt)
+		if !ok {
 			return
 		}
-
 		c.Request.Body = http.MaxBytesReader(c.Writer, c.Request.Body, maxProfileBodyBytes)
-		var req CreateProfileRequest
-		if err := c.ShouldBindJSON(&req); err != nil {
-			c.JSON(http.StatusBadRequest, contracts.ErrorResponse{Error: err.Error()})
+		req, ok := core.BindJSON[CreateProfileRequest](c)
+		if !ok {
 			return
 		}
 
-		ctx := c.Request.Context()
 		p := &profile.Profile{}
-
 		if cloneKey := strings.TrimSpace(req.CloneFrom); cloneKey != "" {
-			srcModel, err := repo.FindByIDOrSlugOrName(ctx, cloneKey)
-			if err != nil {
-				if database.IsNotFound(err) {
-					c.JSON(http.StatusNotFound, contracts.ErrorResponse{Error: "source profile not found"})
-					return
-				}
-				core.RespondInternalError(c, err)
-				return
-			}
-			src, err := profile.DecodeModel(srcModel)
-			if err != nil {
-				core.RespondInternalError(c, err)
+			src, ok := findProfileByKey(c, repo, cloneKey, "source profile not found")
+			if !ok {
 				return
 			}
 			p.CopyDefaultsFrom(src)
@@ -232,34 +216,24 @@ func createProfile(rt *core.APIRuntime) gin.HandlerFunc {
 		}
 
 		profile.PrepareNew(p)
-		persistNewProfile(ctx, c, rt, repo, p)
+		persistNewProfile(c.Request.Context(), c, rt, repo, p)
 	}
 }
 
 func updateProfile(rt *core.APIRuntime) gin.HandlerFunc {
 	return func(c *gin.Context) {
-		repo := profileRepoFromRuntime(rt)
-		if repo == nil {
-			core.RespondInternalError(c, errors.New("profile repository unavailable"))
+		repo, ok := requireProfileRepo(c, rt)
+		if !ok {
 			return
 		}
-
-		ctx := c.Request.Context()
-		id := c.Param("id")
-		existingModel, err := repo.FindByID(ctx, id)
-		if err != nil {
-			if database.IsNotFound(err) {
-				c.JSON(http.StatusNotFound, contracts.ErrorResponse{Error: profileNotFoundMessage})
-				return
-			}
-			core.RespondInternalError(c, err)
+		existingModel, ok := findProfileModelByID(c, repo, c.Param("id"))
+		if !ok {
 			return
 		}
 
 		c.Request.Body = http.MaxBytesReader(c.Writer, c.Request.Body, maxProfileBodyBytes)
-		var req UpdateProfileRequest
-		if err := c.ShouldBindJSON(&req); err != nil {
-			c.JSON(http.StatusBadRequest, contracts.ErrorResponse{Error: err.Error()})
+		req, ok := core.BindJSON[UpdateProfileRequest](c)
+		if !ok {
 			return
 		}
 
@@ -276,11 +250,10 @@ func updateProfile(rt *core.APIRuntime) gin.HandlerFunc {
 		}
 		p.NormalizeIdentity()
 
-		if err := profile.Update(ctx, repo, p, runtimeProfileValidator(rt)); err != nil {
+		if err := profile.Update(c.Request.Context(), repo, p, runtimeProfileValidator(rt)); err != nil {
 			respondProfileWriteError(c, err)
 			return
 		}
-
 		rt.InvalidateProfileCache(existingModel.ID)
 		c.JSON(http.StatusOK, toProfileResponse(p))
 	}
@@ -288,39 +261,27 @@ func updateProfile(rt *core.APIRuntime) gin.HandlerFunc {
 
 func deleteProfile(rt *core.APIRuntime) gin.HandlerFunc {
 	return func(c *gin.Context) {
-		repo := profileRepoFromRuntime(rt)
-		if repo == nil {
-			core.RespondInternalError(c, errors.New("profile repository unavailable"))
+		repo, ok := requireProfileRepo(c, rt)
+		if !ok {
 			return
 		}
-
-		ctx := c.Request.Context()
 		id := c.Param("id")
-		if _, err := repo.FindByID(ctx, id); err != nil {
-			if database.IsNotFound(err) {
-				c.JSON(http.StatusNotFound, contracts.ErrorResponse{Error: profileNotFoundMessage})
-				return
-			}
-			core.RespondInternalError(c, err)
+		if _, ok := findProfileModelByID(c, repo, id); !ok {
 			return
 		}
-
 		if store := rt.Deps().GetJobStore(); store != nil {
 			for _, job := range store.ListJobs() {
 				if job != nil && job.Status == models.JobStatusRunning && job.ProfileID == id {
-					c.JSON(http.StatusConflict, contracts.ErrorResponse{Error: "profile is in use by a running job"})
+					core.WriteError(c, http.StatusConflict, "profile is in use by a running job")
 					return
 				}
 			}
 		}
-
-		if err := repo.Delete(ctx, id); err != nil {
-			core.RespondInternalError(c, err)
+		if core.WriteInternalErrorIf(c, repo.Delete(c.Request.Context(), id)) {
 			return
 		}
-
 		rt.InvalidateProfileCache(id)
-		c.JSON(http.StatusOK, gin.H{"message": "Profile deleted successfully"})
+		core.WriteOKMessage(c, "Profile deleted successfully")
 	}
 }
 
@@ -330,9 +291,7 @@ func exportProfile(rt *core.APIRuntime) gin.HandlerFunc {
 		if !ok {
 			return
 		}
-
 		yamlBytes, _ := profile.MarshalYAML(p)
-
 		filename := p.Slug
 		if filename == "" {
 			filename = "profile"
@@ -342,6 +301,17 @@ func exportProfile(rt *core.APIRuntime) gin.HandlerFunc {
 	}
 }
 
+func decodeJSONImportYAML(trimmed []byte) ([]byte, error) {
+	var req ImportProfileRequest
+	if err := json.Unmarshal(trimmed, &req); err != nil {
+		return nil, fmt.Errorf("invalid JSON payload: %w", err)
+	}
+	if strings.TrimSpace(req.YAML) == "" {
+		return nil, fmt.Errorf("yaml field is required")
+	}
+	return []byte(req.YAML), nil
+}
+
 func extractImportYAML(contentType string, body []byte) ([]byte, error) {
 	trimmed := bytes.TrimSpace(body)
 	if len(trimmed) == 0 {
@@ -349,27 +319,13 @@ func extractImportYAML(contentType string, body []byte) ([]byte, error) {
 	}
 	ct := strings.ToLower(contentType)
 	if strings.Contains(ct, "application/json") {
-		var req ImportProfileRequest
-		if err := json.Unmarshal(trimmed, &req); err != nil {
-			return nil, fmt.Errorf("invalid JSON payload: %w", err)
-		}
-		if strings.TrimSpace(req.YAML) == "" {
-			return nil, fmt.Errorf("yaml field is required")
-		}
-		return []byte(req.YAML), nil
+		return decodeJSONImportYAML(trimmed)
 	}
 	if ct == "" && bytes.HasPrefix(trimmed, []byte("{")) {
 		var raw map[string]json.RawMessage
 		if json.Unmarshal(trimmed, &raw) == nil {
 			if _, hasYAML := raw["yaml"]; hasYAML {
-				var req ImportProfileRequest
-				if err := json.Unmarshal(trimmed, &req); err != nil {
-					return nil, fmt.Errorf("invalid JSON payload: %w", err)
-				}
-				if strings.TrimSpace(req.YAML) == "" {
-					return nil, fmt.Errorf("yaml field is required")
-				}
-				return []byte(req.YAML), nil
+				return decodeJSONImportYAML(trimmed)
 			}
 		}
 	}
@@ -378,31 +334,23 @@ func extractImportYAML(contentType string, body []byte) ([]byte, error) {
 
 func importProfile(rt *core.APIRuntime) gin.HandlerFunc {
 	return func(c *gin.Context) {
-		repo := profileRepoFromRuntime(rt)
-		if repo == nil {
-			core.RespondInternalError(c, errors.New("profile repository unavailable"))
+		repo, ok := requireProfileRepo(c, rt)
+		if !ok {
 			return
 		}
-
 		c.Request.Body = http.MaxBytesReader(c.Writer, c.Request.Body, maxProfileBodyBytes)
 		body, err := io.ReadAll(c.Request.Body)
-		if err != nil {
-			c.JSON(http.StatusBadRequest, contracts.ErrorResponse{Error: err.Error()})
+		if core.WriteErrorIf(c, http.StatusBadRequest, err) {
 			return
 		}
-
 		yamlBytes, err := extractImportYAML(c.GetHeader("Content-Type"), body)
-		if err != nil {
-			c.JSON(http.StatusBadRequest, contracts.ErrorResponse{Error: err.Error()})
+		if core.WriteErrorIf(c, http.StatusBadRequest, err) {
 			return
 		}
-
 		p, err := profile.UnmarshalYAML(yamlBytes)
-		if err != nil {
-			c.JSON(http.StatusBadRequest, contracts.ErrorResponse{Error: err.Error()})
+		if core.WriteErrorIf(c, http.StatusBadRequest, err) {
 			return
 		}
-
 		profile.PrepareNew(p)
 		persistNewProfile(c.Request.Context(), c, rt, repo, p)
 	}

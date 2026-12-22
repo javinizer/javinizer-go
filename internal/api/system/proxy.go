@@ -5,20 +5,19 @@ import (
 	"fmt"
 	"net"
 	"net/http"
-	"net/url"
 	"strings"
 	"time"
 
 	"github.com/gin-gonic/gin"
 	"github.com/go-resty/resty/v2"
+
+	contracts "github.com/javinizer/javinizer-go/internal/api/contracts"
 	"github.com/javinizer/javinizer-go/internal/api/core"
 	"github.com/javinizer/javinizer-go/internal/config"
 	"github.com/javinizer/javinizer-go/internal/httpclient"
 	"github.com/javinizer/javinizer-go/internal/logging"
 	"github.com/javinizer/javinizer-go/internal/models"
 	"github.com/javinizer/javinizer-go/internal/ssrf"
-
-	contracts "github.com/javinizer/javinizer-go/internal/api/contracts"
 )
 
 // ProxyTestResult holds the outcome of a proxy connectivity test, decoupled from the HTTP response layer so it can be tested independently.
@@ -59,9 +58,8 @@ func proxyTrustedCIDRs() []*net.IPNet {
 // @Router /api/v1/proxy/test [post]
 func testProxy(rt *core.APIRuntime) gin.HandlerFunc {
 	return func(c *gin.Context) {
-		var req contracts.ProxyTestRequest
-		if err := c.ShouldBindJSON(&req); err != nil {
-			c.JSON(http.StatusBadRequest, contracts.ErrorResponse{Error: "Invalid proxy test request"})
+		req, ok := core.BindJSONWithError[contracts.ProxyTestRequest](c, "Invalid proxy test request")
+		if !ok {
 			return
 		}
 
@@ -70,82 +68,69 @@ func testProxy(rt *core.APIRuntime) gin.HandlerFunc {
 			targetURL = defaultProxyTestURL
 		}
 		if !isValidHTTPURL(targetURL) {
-			c.JSON(http.StatusBadRequest, contracts.ErrorResponse{Error: "target_url must be a valid http(s) URL"})
+			core.WriteError(c, http.StatusBadRequest, "target_url must be a valid http(s) URL")
 			return
 		}
-		if err := ssrf.CheckURL(targetURL); err != nil {
-			c.JSON(http.StatusForbidden, contracts.ErrorResponse{Error: err.Error()})
+		if core.WriteErrorIf(c, http.StatusForbidden, ssrf.CheckURL(targetURL)) {
 			return
 		}
 
 		apiCfg := rt.GetAPIConfig()
 		preserveRedactedProxyProfiles(apiCfg.ProxyConfig.Profiles, req.Proxy.Profiles)
+		proxyProfile := resolveProxyTestProfile(apiCfg.ProxyConfig, req.Proxy)
 
 		var result ProxyTestResult
 		if req.Mode == "direct" {
-			proxyProfile := resolveProxyTestProfile(apiCfg.ProxyConfig, req.Proxy)
-
 			if !req.Proxy.Enabled || strings.TrimSpace(proxyProfile.URL) == "" {
-				c.JSON(http.StatusBadRequest, contracts.ErrorResponse{Error: "proxy.enabled=true and proxy profile with url are required for direct proxy test"})
+				core.WriteError(c, http.StatusBadRequest, "proxy.enabled=true and proxy profile with url are required for direct proxy test")
 				return
 			}
 			result = TestDirectProxy(c.Request.Context(), targetURL, proxyProfile, apiCfg.ScraperUserAgent)
 		} else {
 			if !req.FlareSolverr.Enabled || strings.TrimSpace(req.FlareSolverr.URL) == "" {
-				c.JSON(http.StatusBadRequest, contracts.ErrorResponse{Error: "flaresolverr.enabled=true and flaresolverr.url are required for flaresolverr test"})
+				core.WriteError(c, http.StatusBadRequest, "flaresolverr.enabled=true and flaresolverr.url are required for flaresolverr test")
 				return
 			}
-			proxyProfile := resolveProxyTestProfile(apiCfg.ProxyConfig, req.Proxy)
-
 			result = TestFlareSolverrCtx(c.Request.Context(), targetURL, req.FlareSolverr, proxyProfile)
 		}
 
 		if result.Success {
-			deps := rt.Deps()
-			if deps.TokenStore != nil {
-				var configHash string
-				var hashErr error
-				if req.Mode == "direct" {
-					normalized := req.Proxy
-					if normalized.DefaultProfile == "" && normalized.Profile != "" {
-						normalized.DefaultProfile = normalized.Profile
-					}
-					normalized.Profile = ""
-					configHash, hashErr = hashProxyConfig(normalized)
-				} else {
-					configHash, hashErr = hashProxyConfig(req.FlareSolverr)
-				}
-				if hashErr != nil {
-					logging.Warnf("failed to hash %s config: %v", req.Mode, hashErr)
-				} else {
-					tokenScope := req.Mode
-					if req.Mode == "direct" {
-						tokenScope = "global"
-					}
-					token, expiresAt, createErr := deps.TokenStore.Create(tokenScope, configHash)
-					if createErr != nil {
-						logging.Warnf("failed to generate verification token: %v", createErr)
-					} else {
-						result.VerificationToken = token
-						result.TokenExpiresAt = expiresAt.Unix()
-					}
-				}
+			if store := rt.Deps().TokenStore; store != nil {
+				issueProxyVerificationToken(store, req, &result)
 			}
 		}
 
 		c.JSON(http.StatusOK, contracts.ProxyTestResponse{
-			Success:           result.Success,
-			Mode:              req.Mode,
-			TargetURL:         targetURL,
-			StatusCode:        result.StatusCode,
-			DurationMS:        result.DurationMS,
-			Message:           result.Message,
-			ProxyURL:          result.ProxyURL,
-			FlareSolverrURL:   result.FlareSolverrURL,
-			VerificationToken: result.VerificationToken,
-			TokenExpiresAt:    result.TokenExpiresAt,
+			Success: result.Success, Mode: req.Mode, TargetURL: targetURL,
+			StatusCode: result.StatusCode, DurationMS: result.DurationMS, Message: result.Message,
+			ProxyURL: result.ProxyURL, FlareSolverrURL: result.FlareSolverrURL,
+			VerificationToken: result.VerificationToken, TokenExpiresAt: result.TokenExpiresAt,
 		})
 	}
+}
+
+func issueProxyVerificationToken(store core.TokenStoreInterface, req contracts.ProxyTestRequest, result *ProxyTestResult) {
+	var settings any = req.FlareSolverr
+	tokenScope := req.Mode
+	if req.Mode == "direct" {
+		normalized := req.Proxy
+		normalizeProxyDefaultProfile(&normalized)
+		normalized.Profile = ""
+		settings = normalized
+		tokenScope = "global"
+	}
+	configHash, err := hashProxyConfig(settings)
+	if err != nil {
+		logging.Warnf("failed to hash %s config: %v", req.Mode, err)
+		return
+	}
+	token, expiresAt, err := store.Create(tokenScope, configHash)
+	if err != nil {
+		logging.Warnf("failed to generate verification token: %v", err)
+		return
+	}
+	result.VerificationToken = token
+	result.TokenExpiresAt = expiresAt.Unix()
 }
 
 func resolveProxyTestProfile(persisted, requested models.ProxyConfig) *models.ProxyProfile {
@@ -165,9 +150,7 @@ func resolveProxyTestProfile(persisted, requested models.ProxyConfig) *models.Pr
 // TestDirectProxy tests direct proxy connectivity to a target URL.
 func TestDirectProxy(ctx context.Context, targetURL string, proxyProfile *models.ProxyProfile, userAgent string) ProxyTestResult {
 	start := time.Now()
-	result := ProxyTestResult{
-		ProxyURL: httpclient.SanitizeProxyURL(proxyProfile.URL),
-	}
+	result := ProxyTestResult{ProxyURL: httpclient.SanitizeProxyURL(proxyProfile.URL)}
 
 	transport, err := httpclient.NewSSRFSafeTransport(proxyProfile, proxyTrustedCIDRs(), 30*time.Second)
 	if err != nil {
@@ -181,7 +164,6 @@ func TestDirectProxy(ctx context.Context, targetURL string, proxyProfile *models
 	client.SetTimeout(30 * time.Second)
 	client.SetTransport(ssrf.NewPinnedProxyRoundTripper(transport, nil))
 	client.SetRedirectPolicy(resty.NoRedirectPolicy())
-
 	if userAgent == "" {
 		userAgent = config.DefaultUserAgent
 	}
@@ -251,20 +233,13 @@ func TestFlareSolverrCtx(ctx context.Context, targetURL string, flareCfg models.
 	return result
 }
 
-func isValidHTTPURL(rawURL string) bool {
-	parsed, err := url.Parse(rawURL)
-	if err != nil {
-		return false
-	}
-	return (parsed.Scheme == "http" || parsed.Scheme == "https") && parsed.Host != ""
-}
+func isValidHTTPURL(rawURL string) bool { return core.IsValidHTTPURL(rawURL) }
 
 func formatDirectProxyError(err error) string {
 	base := fmt.Sprintf("direct proxy request failed: %v", err)
 	if err == nil {
 		return base
 	}
-
 	msg := strings.ToLower(err.Error())
 	if strings.Contains(msg, "ssrf blocked") {
 		return base + ". Private/LAN proxy addresses are blocked by default. To allow a proxy on your local network, set the " + proxyTrustedCIDRsEnv + " environment variable (for example, " + proxyTrustedCIDRsEnv + "=192.168.1.0/24,172.16.0.0/12)."
@@ -272,6 +247,5 @@ func formatDirectProxyError(err error) string {
 	if strings.Contains(msg, "method not allowed") || strings.Contains(msg, "proxyconnect") {
 		return base + ". The proxy URL appears to be a regular HTTP endpoint, not a forward proxy. Use an HTTP/SOCKS5 proxy host:port; use FlareSolverr only in FlareSolverr test mode."
 	}
-
 	return base
 }

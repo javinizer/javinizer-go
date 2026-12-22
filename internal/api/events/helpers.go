@@ -7,9 +7,10 @@ import (
 	"time"
 
 	"github.com/gin-gonic/gin"
-	"github.com/javinizer/javinizer-go/internal/database"
 
-	contracts "github.com/javinizer/javinizer-go/internal/api/contracts"
+	_ "github.com/javinizer/javinizer-go/internal/api/contracts"
+	"github.com/javinizer/javinizer-go/internal/api/core"
+	"github.com/javinizer/javinizer-go/internal/database"
 )
 
 type deleteEventsResponse struct {
@@ -29,29 +30,21 @@ type deleteEventsResponse struct {
 func deleteEvents(eventRepo database.EventRepositoryInterface) gin.HandlerFunc {
 	return func(c *gin.Context) {
 		olderThanDaysStr := c.Query("older_than_days")
-
 		if olderThanDaysStr == "" {
-			c.JSON(http.StatusBadRequest, contracts.ErrorResponse{Error: "older_than_days query parameter is required"})
+			core.WriteError(c, http.StatusBadRequest, "older_than_days query parameter is required")
 			return
 		}
-
 		olderThanDays, err := strconv.Atoi(olderThanDaysStr)
 		if err != nil || olderThanDays < 1 {
-			c.JSON(http.StatusBadRequest, contracts.ErrorResponse{Error: "older_than_days must be a positive integer (minimum 1)"})
+			core.WriteError(c, http.StatusBadRequest, "older_than_days must be a positive integer (minimum 1)")
 			return
 		}
-
-		cutoff := time.Now().AddDate(0, 0, -olderThanDays)
-
-		deleted, err := eventRepo.DeleteOlderThan(c.Request.Context(), cutoff)
-		if err != nil {
-			c.JSON(http.StatusInternalServerError, contracts.ErrorResponse{Error: "Failed to delete events"})
+		deleted, err := eventRepo.DeleteOlderThan(c.Request.Context(), time.Now().AddDate(0, 0, -olderThanDays))
+		if core.WriteErrorMsgIf(c, http.StatusInternalServerError, err, "Failed to delete events") {
 			return
 		}
-
 		c.JSON(http.StatusOK, deleteEventsResponse{
-			Deleted: deleted,
-			Message: fmt.Sprintf("Events older than %d days deleted", olderThanDays),
+			Deleted: deleted, Message: fmt.Sprintf("Events older than %d days deleted", olderThanDays),
 		})
 	}
 }

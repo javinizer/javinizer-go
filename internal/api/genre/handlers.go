@@ -1,22 +1,44 @@
 package genre
 
 import (
-	"context"
 	"net/http"
-	"strconv"
 	"strings"
 
 	"github.com/gin-gonic/gin"
-	"github.com/javinizer/javinizer-go/internal/api/core"
-	"github.com/javinizer/javinizer-go/internal/database"
-	"github.com/javinizer/javinizer-go/internal/models"
 
-	contracts "github.com/javinizer/javinizer-go/internal/api/contracts"
+	_ "github.com/javinizer/javinizer-go/internal/api/contracts"
+	"github.com/javinizer/javinizer-go/internal/api/core"
+	"github.com/javinizer/javinizer-go/internal/models"
 )
 
 type genreListResponse struct {
 	Genres []models.Genre `json:"genres"`
 	Count  int            `json:"count"`
+}
+
+type importSummaryResponse struct {
+	Imported int `json:"imported"`
+	Skipped  int `json:"skipped"`
+	Errors   int `json:"errors"`
+}
+
+func genreReplacementSpec(deps GenreDeps) replacementSpec[models.GenreReplacement] {
+	return replacementSpec[models.GenreReplacement]{
+		label:      "genre replacement",
+		repo:       deps.GenreReplacementRepo,
+		originalOf: func(r *models.GenreReplacement) string { return r.Original },
+		build: func(orig, repl, _ string) *models.GenreReplacement {
+			return &models.GenreReplacement{Original: orig, Replacement: repl}
+		},
+		apply: func(existing *models.GenreReplacement, repl, _ string) { existing.Replacement = repl },
+		applyIfChanged: func(existing *models.GenreReplacement, repl, _ string) bool {
+			if existing.Replacement == repl {
+				return false
+			}
+			existing.Replacement = repl
+			return true
+		},
+	}
 }
 
 // @Summary List genres
@@ -30,30 +52,18 @@ type genreListResponse struct {
 func listGenres(deps GenreDeps) gin.HandlerFunc {
 	return func(c *gin.Context) {
 		genres, err := deps.GenreRepo.List(c.Request.Context())
-		if err != nil {
-			core.RespondInternalError(c, err)
+		if core.WriteInternalErrorIf(c, err) {
 			return
 		}
-
-		includeLang := strings.TrimSpace(c.Query("include_translations"))
-		if includeLang != "" {
-			genreIDs := make([]uint, len(genres))
-			for i, g := range genres {
-				genreIDs[i] = g.ID
-			}
-			transMap, err := deps.safeFindTranslationsByIDsAndLanguage(c.Request.Context(), genreIDs, includeLang)
-			if err != nil {
-			} else if transMap != nil {
+		if includeLang := strings.TrimSpace(c.Query("include_translations")); includeLang != "" {
+			genreIDs := core.MapSlice(genres, func(g models.Genre) uint { return g.ID })
+			if transMap, err := deps.safeFindTranslationsByIDsAndLanguage(c.Request.Context(), genreIDs, includeLang); err == nil && transMap != nil {
 				for i := range genres {
 					genres[i].Translations = transMap[genres[i].ID]
 				}
 			}
 		}
-
-		c.JSON(http.StatusOK, genreListResponse{
-			Genres: genres,
-			Count:  len(genres),
-		})
+		c.JSON(http.StatusOK, genreListResponse{Genres: genres, Count: len(genres)})
 	}
 }
 
@@ -67,24 +77,11 @@ func listGenres(deps GenreDeps) gin.HandlerFunc {
 // @Failure 500 {object} contracts.ErrorResponse
 // @Router /api/v1/genres/replacements [get]
 func listGenreReplacements(deps GenreDeps) gin.HandlerFunc {
-	return listReplacements(500, 1000, func(ctx context.Context) ([]models.GenreReplacement, error) {
-		return deps.GenreReplacementRepo.List(ctx)
-	})
+	return listReplacements(500, 1000, deps.GenreReplacementRepo)
 }
 
 func updateGenreReplacement(deps GenreDeps, invalidate invalidateCaches) gin.HandlerFunc {
-	return updateReplacementHandler(replacementUpdateSpec[models.GenreReplacement]{
-		notFoundMessage: "genre replacement not found",
-		findByOriginal: func(ctx context.Context, orig string) (*models.GenreReplacement, error) {
-			return deps.GenreReplacementRepo.FindByOriginal(ctx, orig)
-		},
-		upsert: func(ctx context.Context, r *models.GenreReplacement) error {
-			return deps.GenreReplacementRepo.Upsert(ctx, r)
-		},
-		apply: func(existing *models.GenreReplacement, repl, _ string) {
-			existing.Replacement = repl
-		},
-	}, invalidate)
+	return updateReplacementHandler(genreReplacementSpec(deps), invalidate)
 }
 
 // @Summary Create genre replacement
@@ -99,75 +96,7 @@ func updateGenreReplacement(deps GenreDeps, invalidate invalidateCaches) gin.Han
 // @Failure 500 {object} contracts.ErrorResponse
 // @Router /api/v1/genres/replacements [post]
 func createGenreReplacement(deps GenreDeps, invalidate invalidateCaches) gin.HandlerFunc {
-	return createReplacementHandler(replacementCreateSpec[models.GenreReplacement]{
-		findByOriginal: func(ctx context.Context, orig string) (*models.GenreReplacement, error) {
-			return deps.GenreReplacementRepo.FindByOriginal(ctx, orig)
-		},
-		create: func(ctx context.Context, r *models.GenreReplacement) error {
-			return deps.GenreReplacementRepo.Create(ctx, r)
-		},
-		build: func(orig, repl, _ string) *models.GenreReplacement {
-			return &models.GenreReplacement{Original: orig, Replacement: repl}
-		},
-	}, invalidate)
-}
-
-type replacementDeleteRepo[T any] interface {
-	FindByID(ctx context.Context, id uint) (*T, error)
-	DeleteByID(ctx context.Context, id uint) error
-	FindByOriginal(ctx context.Context, original string) (*T, error)
-	Delete(ctx context.Context, original string) error
-}
-
-func deleteReplacementByIDOrOriginal[T any](
-	label string,
-	repo replacementDeleteRepo[T],
-	originalOf func(*T) string,
-	invalidate invalidateCaches,
-) gin.HandlerFunc {
-	return func(c *gin.Context) {
-		idStr := c.Query("id")
-		original := strings.TrimSpace(c.Query(originalKey))
-
-		var (
-			found *T
-			err   error
-			delFn func(context.Context) error
-		)
-
-		if idStr != "" {
-			id, parseErr := strconv.ParseUint(idStr, 10, 64)
-			if parseErr != nil {
-				c.JSON(http.StatusBadRequest, contracts.ErrorResponse{Error: "id must be a number"})
-				return
-			}
-			found, err = repo.FindByID(c.Request.Context(), uint(id))
-			delFn = func(ctx context.Context) error { return repo.DeleteByID(ctx, uint(id)) }
-		} else if original != "" {
-			found, err = repo.FindByOriginal(c.Request.Context(), original)
-			delFn = func(ctx context.Context) error { return repo.Delete(ctx, original) }
-		} else {
-			c.JSON(http.StatusBadRequest, contracts.ErrorResponse{Error: "id or original query parameter is required"})
-			return
-		}
-
-		if err != nil {
-			if database.IsNotFound(err) {
-				c.JSON(http.StatusNotFound, contracts.ErrorResponse{Error: label + " not found"})
-				return
-			}
-			core.RespondInternalError(c, err)
-			return
-		}
-
-		if err := delFn(c.Request.Context()); err != nil {
-			core.RespondInternalError(c, err)
-			return
-		}
-
-		invalidate()
-		c.JSON(http.StatusOK, gin.H{messageResponseKey: label + " deleted", originalKey: originalOf(found)})
-	}
+	return createReplacementHandler(genreReplacementSpec(deps), invalidate)
 }
 
 // @Summary Delete genre replacement
@@ -182,46 +111,13 @@ func deleteReplacementByIDOrOriginal[T any](
 // @Failure 500 {object} contracts.ErrorResponse
 // @Router /api/v1/genres/replacements [delete]
 func deleteGenreReplacement(deps GenreDeps, invalidate invalidateCaches) gin.HandlerFunc {
-	return deleteReplacementByIDOrOriginal(
-		"genre replacement",
-		deps.GenreReplacementRepo,
-		func(r *models.GenreReplacement) string { return r.Original },
-		invalidate,
-	)
-}
-
-type importSummaryResponse struct {
-	Imported int `json:"imported"`
-	Skipped  int `json:"skipped"`
-	Errors   int `json:"errors"`
+	return deleteReplacementHandler(genreReplacementSpec(deps), invalidate)
 }
 
 func exportGenreReplacements(deps GenreDeps) gin.HandlerFunc {
-	return exportReplacements(func(ctx context.Context) ([]models.GenreReplacement, error) {
-		return deps.GenreReplacementRepo.List(ctx)
-	})
+	return exportReplacements(deps.GenreReplacementRepo)
 }
 
 func importGenreReplacements(deps GenreDeps, invalidate invalidateCaches) gin.HandlerFunc {
-	return importReplacementsHandler(replacementImportSpec[models.GenreReplacement]{
-		findByOriginal: func(ctx context.Context, orig string) (*models.GenreReplacement, error) {
-			return deps.GenreReplacementRepo.FindByOriginal(ctx, orig)
-		},
-		create: func(ctx context.Context, r *models.GenreReplacement) error {
-			return deps.GenreReplacementRepo.Create(ctx, r)
-		},
-		upsert: func(ctx context.Context, r *models.GenreReplacement) error {
-			return deps.GenreReplacementRepo.Upsert(ctx, r)
-		},
-		build: func(orig, repl, _ string) *models.GenreReplacement {
-			return &models.GenreReplacement{Original: orig, Replacement: repl}
-		},
-		applyIfChanged: func(existing *models.GenreReplacement, repl, _ string) bool {
-			if existing.Replacement == repl {
-				return false
-			}
-			existing.Replacement = repl
-			return true
-		},
-	}, invalidate)
+	return importReplacementsHandler(genreReplacementSpec(deps), invalidate)
 }

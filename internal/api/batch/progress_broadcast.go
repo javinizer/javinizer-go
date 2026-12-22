@@ -12,11 +12,10 @@ import (
 	"github.com/javinizer/javinizer-go/internal/worker"
 )
 
+type progressSink func(m *websocket.ProgressMessage)
+
 func broadcastProgress(runtime *core.RuntimeState, msg *websocket.ProgressMessage) {
-	if runtime == nil {
-		return
-	}
-	if runtime.WebSocketHub() == nil {
+	if runtime == nil || runtime.WebSocketHub() == nil {
 		return
 	}
 	if err := runtime.WebSocketHub().BroadcastProgress(msg); err != nil {
@@ -45,10 +44,7 @@ func loadApplyGeneration(generationRef *uint64) uint64 {
 
 func stampJobCountsForApply(msg *websocket.ProgressMessage, job worker.BatchJobInterface, generationRef ...*uint64) *websocket.ProgressMessage {
 	msg = stampJobCounts(msg, job)
-	if msg == nil {
-		return nil
-	}
-	if len(generationRef) > 0 {
+	if msg != nil && len(generationRef) > 0 {
 		msg.ApplyGeneration = loadApplyGeneration(generationRef[0])
 	}
 	return msg
@@ -59,40 +55,37 @@ func stampJobCounts(msg *websocket.ProgressMessage, job worker.BatchJobInterface
 		return msg
 	}
 	counts := job.GetProgressCounts()
-	msg.TotalFiles = counts.TotalFiles
-	msg.Completed = counts.Completed
-	msg.Failed = counts.Failed
-	msg.ApplyGeneration = counts.ApplyGeneration
+	msg.TotalFiles, msg.Completed, msg.Failed, msg.ApplyGeneration =
+		counts.TotalFiles, counts.Completed, counts.Failed, counts.ApplyGeneration
 	return msg
 }
 
+func applyActionWord(isUpdate bool, organizeWord, updateWord string) string {
+	if isUpdate {
+		return updateWord
+	}
+	return organizeWord
+}
+
 func makeOrganizeCompleteBroadcaster(job worker.BatchJobInterface, isUpdate bool, sink progressSink, generationRef ...*uint64) func(organized, failed int) {
+	status := websocket.ProgressStatusOrganizeCompleted
+	if isUpdate {
+		status = websocket.ProgressStatusUpdateCompleted
+	}
+	action := applyActionWord(isUpdate, "Organized", "Updated")
 	return func(organized, failed int) {
-		status := websocket.ProgressStatusOrganizeCompleted
-		action := "Organized"
-		if isUpdate {
-			status = websocket.ProgressStatusUpdateCompleted
-			action = "Updated"
-		}
 		sink(stampJobCountsForApply(&websocket.ProgressMessage{
-			JobID:       job.GetID(),
-			Status:      status,
-			Progress:    100,
+			JobID: job.GetID(), Status: status, Progress: 100,
 			Message:     fmt.Sprintf("%s %d files, %d failed", action, organized, failed),
-			MessageCode: "BATCH_COMPLETED",
-			MessageArgs: map[string]any{"count": organized, "failed": failed},
+			MessageCode: "BATCH_COMPLETED", MessageArgs: map[string]any{"count": organized, "failed": failed},
 		}, job, generationRef...))
 	}
 }
 
 func makeOrganizeFileOrganizedBroadcaster(job worker.BatchJobInterface, isUpdate bool, sink progressSink, generationRef ...*uint64) func(filePath string) {
-	status := websocket.ProgressStatus("organized")
-	if isUpdate {
-		status = websocket.ProgressStatus("updated")
-	}
+	status := websocket.ProgressStatus(applyActionWord(isUpdate, "organized", "updated"))
 	return func(filePath string) {
-		fileStatus := status
-		recoveryWarning := ""
+		fileStatus, recoveryWarning := status, ""
 		if result, err := job.GetMovieResult(filePath); err == nil && result != nil {
 			recoveryWarning = result.RecoveryWarning
 			if result.VideoOutcome == "replaced" {
@@ -100,27 +93,17 @@ func makeOrganizeFileOrganizedBroadcaster(job worker.BatchJobInterface, isUpdate
 			}
 		}
 		sink(stampJobCountsForApply(&websocket.ProgressMessage{
-			JobID:           job.GetID(),
-			FilePath:        filePath,
-			Status:          fileStatus,
-			RecoveryWarning: recoveryWarning,
-			Progress:        100,
+			JobID: job.GetID(), FilePath: filePath, Status: fileStatus, RecoveryWarning: recoveryWarning, Progress: 100,
 		}, job, generationRef...))
 	}
 }
 
 func makeOrganizeFileStartBroadcaster(job worker.BatchJobInterface, isUpdate bool, sink progressSink, generationRef ...*uint64) func(filePath string) {
-	action := "Organizing"
-	if isUpdate {
-		action = "Updating"
-	}
+	action := applyActionWord(isUpdate, "Organizing", "Updating")
 	return func(filePath string) {
 		sink(stampJobCountsForApply(&websocket.ProgressMessage{
-			JobID:    job.GetID(),
-			FilePath: filePath,
-			Status:   websocket.ProgressStatusPending,
-			Progress: 0,
-			Message:  fmt.Sprintf("%s %s", action, filepath.Base(filePath)),
+			JobID: job.GetID(), FilePath: filePath, Status: websocket.ProgressStatusPending, Progress: 0,
+			Message: fmt.Sprintf("%s %s", action, filepath.Base(filePath)),
 		}, job, generationRef...))
 	}
 }
@@ -128,11 +111,7 @@ func makeOrganizeFileStartBroadcaster(job worker.BatchJobInterface, isUpdate boo
 func makeOrganizeFileFailedBroadcaster(job worker.BatchJobInterface, _ bool, sink progressSink, generationRef ...*uint64) func(filePath, errMsg string) {
 	return func(filePath, errMsg string) {
 		sink(stampJobCountsForApply(&websocket.ProgressMessage{
-			JobID:    job.GetID(),
-			FilePath: filePath,
-			Status:   websocket.ProgressStatus("failed"),
-			Progress: 100,
-			Error:    errMsg,
+			JobID: job.GetID(), FilePath: filePath, Status: websocket.ProgressStatus("failed"), Progress: 100, Error: errMsg,
 		}, job, generationRef...))
 	}
 }
@@ -144,13 +123,8 @@ func makeScrapeFileScrapedBroadcaster(job worker.BatchJobInterface, sink progres
 			args[movieIDKey] = movieID
 		}
 		sink(stampJobCounts(&websocket.ProgressMessage{
-			JobID:       job.GetID(),
-			FilePath:    filePath,
-			Status:      websocket.ProgressStatusSuccess,
-			Progress:    100,
-			Message:     message,
-			MessageCode: "SCRAPE_SUCCEEDED",
-			MessageArgs: args,
+			JobID: job.GetID(), FilePath: filePath, Status: websocket.ProgressStatusSuccess, Progress: 100,
+			Message: message, MessageCode: "SCRAPE_SUCCEEDED", MessageArgs: args,
 		}, job))
 	}
 }
@@ -162,13 +136,8 @@ func makeScrapeFileFailedBroadcaster(job worker.BatchJobInterface, sink progress
 			args[movieIDKey] = movieID
 		}
 		sink(stampJobCounts(&websocket.ProgressMessage{
-			JobID:       job.GetID(),
-			FilePath:    filePath,
-			Status:      websocket.ProgressStatusError,
-			Progress:    100,
-			Error:       errMsg,
-			MessageCode: "SCRAPE_FAILED",
-			MessageArgs: args,
+			JobID: job.GetID(), FilePath: filePath, Status: websocket.ProgressStatusError, Progress: 100,
+			Error: errMsg, MessageCode: "SCRAPE_FAILED", MessageArgs: args,
 		}, job))
 	}
 }
@@ -176,22 +145,14 @@ func makeScrapeFileFailedBroadcaster(job worker.BatchJobInterface, sink progress
 func makeScrapeStepProgressBroadcaster(job worker.BatchJobInterface, sink progressSink) func(filePath, step string, pct float64, msg string) {
 	return func(filePath, step string, pct float64, msg string) {
 		sink(stampJobCounts(&websocket.ProgressMessage{
-			JobID:    job.GetID(),
-			FilePath: filePath,
-			Status:   websocket.ProgressStatusPending,
-			Progress: pct * 100,
-			Message:  msg,
+			JobID: job.GetID(), FilePath: filePath, Status: websocket.ProgressStatusPending, Progress: pct * 100, Message: msg,
 		}, job))
 	}
 }
 
 func newOrganizeBroadcastSink(rt *core.APIRuntime) progressSink {
-	return func(m *websocket.ProgressMessage) {
-		broadcastProgress(rt.GetRuntime(), m)
-	}
+	return func(m *websocket.ProgressMessage) { broadcastProgress(rt.GetRuntime(), m) }
 }
-
-type progressSink func(m *websocket.ProgressMessage)
 
 func makeOrganizeProgressBroadcaster(job worker.BatchJobInterface, isUpdate bool, sink progressSink, generationRef ...*uint64) func(processed, total int) {
 	var mu sync.Mutex
@@ -202,12 +163,10 @@ func makeOrganizeProgressBroadcaster(job worker.BatchJobInterface, isUpdate bool
 			return
 		}
 		mu.Lock()
-		if processed <= maxSent {
-			mu.Unlock()
-			return
+		if processed > maxSent {
+			maxSent = processed
+			sink(stampJobCountsForApply(msg, job, generationRef...))
 		}
-		maxSent = processed
-		sink(stampJobCountsForApply(msg, job, generationRef...))
 		mu.Unlock()
 	}
 }
@@ -217,15 +176,9 @@ func buildOrganizeProgressMessage(jobID string, isUpdate bool, processed, total 
 	if pct < 0 {
 		return nil, false
 	}
-	action := "Organized"
-	if isUpdate {
-		action = "Updated"
-	}
 	return &websocket.ProgressMessage{
-		JobID:    jobID,
-		Status:   websocket.ProgressStatusPending,
-		Progress: pct,
-		Message:  fmt.Sprintf("%s %d of %d files", action, processed, total),
+		JobID: jobID, Status: websocket.ProgressStatusPending, Progress: pct,
+		Message: fmt.Sprintf("%s %d of %d files", applyActionWord(isUpdate, "Organized", "Updated"), processed, total),
 	}, true
 }
 
@@ -233,12 +186,5 @@ func organizeProgressPercent(processed, total int) float64 {
 	if total <= 0 {
 		return -1
 	}
-	pct := float64(processed) / float64(total) * 100
-	if pct > 100 {
-		pct = 100
-	}
-	if pct < 0 {
-		pct = 0
-	}
-	return pct
+	return max(min(float64(processed)/float64(total)*100, 100), 0)
 }

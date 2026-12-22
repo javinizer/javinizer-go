@@ -4,10 +4,11 @@ import (
 	"net/http"
 
 	"github.com/gin-gonic/gin"
+
+	_ "github.com/javinizer/javinizer-go/internal/api/contracts"
+	"github.com/javinizer/javinizer-go/internal/api/core"
 	"github.com/javinizer/javinizer-go/internal/database"
 	"github.com/javinizer/javinizer-go/internal/eventlog"
-
-	contracts "github.com/javinizer/javinizer-go/internal/api/contracts"
 )
 
 type eventStatsResponse struct {
@@ -27,16 +28,11 @@ type eventStatsResponse struct {
 func eventStats(eventRepo database.EventRepositoryInterface) gin.HandlerFunc {
 	return func(c *gin.Context) {
 		stats, err := eventlog.GetStats(c.Request.Context(), eventRepo)
-		if err != nil {
-			c.JSON(http.StatusInternalServerError, contracts.ErrorResponse{Error: "Failed to count events"})
+		if core.WriteErrorMsgIf(c, http.StatusInternalServerError, err, "Failed to count events") {
 			return
 		}
-
 		c.JSON(http.StatusOK, eventStatsResponse{
-			Total:      stats.Total,
-			ByType:     stats.ByType,
-			BySeverity: stats.BySeverity,
-			BySource:   stats.BySource,
+			Total: stats.Total, ByType: stats.ByType, BySeverity: stats.BySeverity, BySource: stats.BySource,
 		})
 	}
 }

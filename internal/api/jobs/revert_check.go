@@ -4,8 +4,9 @@ import (
 	"net/http"
 
 	"github.com/gin-gonic/gin"
+
 	"github.com/javinizer/javinizer-go/internal/api/contracts"
-	"github.com/javinizer/javinizer-go/internal/database"
+	"github.com/javinizer/javinizer-go/internal/api/core"
 	"github.com/javinizer/javinizer-go/internal/models"
 )
 
@@ -21,103 +22,60 @@ import (
 // @Router /api/v1/jobs/{id}/revert-check [get]
 func revertCheck(deps JobDeps) gin.HandlerFunc {
 	return func(c *gin.Context) {
-		jobID := c.Param("id")
-
-		if !deps.allowRevert() {
-			c.JSON(http.StatusForbidden, contracts.ErrorResponse{Error: "Revert is disabled. Enable it in Settings > File Operations."})
+		job, jobID, ok := requireRevertJob(c, deps)
+		if !ok {
 			return
 		}
-
-		job, err := deps.JobRepo.FindByID(c.Request.Context(), jobID)
-		if err != nil {
-			if database.IsNotFound(err) {
-				c.JSON(http.StatusNotFound, contracts.ErrorResponse{Error: jobNotFoundMessage, Code: jobNotFoundCode, Params: map[string]any{jobIDKey: jobID}})
-				return
-			}
-			c.JSON(http.StatusInternalServerError, contracts.ErrorResponse{Error: retrieveJobErrorMessage})
-			return
-		}
-
 		targetOps, err := deps.BatchFileOpRepo.FindByBatchJobID(c.Request.Context(), jobID)
-		if err != nil {
-			c.JSON(http.StatusInternalServerError, contracts.ErrorResponse{Error: "Failed to retrieve operations"})
+		if core.WriteErrorMsgIf(c, http.StatusInternalServerError, err, "Failed to retrieve operations") {
 			return
 		}
 
 		targetPaths := make(map[string]bool)
 		for _, op := range targetOps {
-			if op.RevertStatus != models.RevertStatusApplied {
-				continue
+			if op.RevertStatus == models.RevertStatusApplied {
+				targetPaths[op.OriginalPath] = true
+				targetPaths[op.NewPath] = true
 			}
-			targetPaths[op.OriginalPath] = true
-			targetPaths[op.NewPath] = true
 		}
-
+		overlappingBatches := []contracts.OverlapInfo{}
 		if len(targetPaths) == 0 {
-			c.JSON(http.StatusOK, contracts.RevertCheckResponse{
-				JobID:              jobID,
-				OverlappingBatches: []contracts.OverlapInfo{},
-			})
+			c.JSON(http.StatusOK, contracts.RevertCheckResponse{JobID: jobID, OverlappingBatches: overlappingBatches})
 			return
 		}
 
 		allJobs, err := deps.JobRepo.List(c.Request.Context())
-		if err != nil {
-			c.JSON(http.StatusInternalServerError, contracts.ErrorResponse{Error: "Failed to retrieve job list"})
+		if core.WriteErrorMsgIf(c, http.StatusInternalServerError, err, "Failed to retrieve job list") {
 			return
 		}
 
-		var overlappingBatches []contracts.OverlapInfo
 		for i := range allJobs {
 			laterJob := &allJobs[i]
-
-			if laterJob.ID == jobID || laterJob.Status == models.JobStatusReverted {
+			if laterJob.ID == jobID || laterJob.Status == models.JobStatusReverted ||
+				laterJob.StartedAt.Before(job.StartedAt) ||
+				(laterJob.StartedAt.Equal(job.StartedAt) && laterJob.ID <= jobID) {
 				continue
 			}
-
-			if laterJob.StartedAt.Before(job.StartedAt) {
-				continue
-			}
-			if laterJob.StartedAt.Equal(job.StartedAt) && laterJob.ID <= jobID {
-				continue
-			}
-
 			laterOps, err := deps.BatchFileOpRepo.FindByBatchJobID(c.Request.Context(), laterJob.ID)
-			if err != nil {
-				c.JSON(http.StatusInternalServerError, contracts.ErrorResponse{Error: "Failed to evaluate overlapping batches"})
+			if core.WriteErrorMsgIf(c, http.StatusInternalServerError, err, "Failed to evaluate overlapping batches") {
 				return
 			}
-
 			overlapCount := 0
 			for _, laterOp := range laterOps {
-				if laterOp.RevertStatus != models.RevertStatusApplied {
-					continue
-				}
-				if targetPaths[laterOp.OriginalPath] || targetPaths[laterOp.NewPath] {
+				if laterOp.RevertStatus == models.RevertStatusApplied && (targetPaths[laterOp.OriginalPath] || targetPaths[laterOp.NewPath]) {
 					overlapCount++
 				}
 			}
-
 			if overlapCount > 0 {
 				createdAt := ""
 				if !laterJob.StartedAt.IsZero() {
 					createdAt = laterJob.StartedAt.UTC().Format("2006-01-02T15:04:05Z")
 				}
 				overlappingBatches = append(overlappingBatches, contracts.OverlapInfo{
-					JobID:          laterJob.ID,
-					CreatedAt:      createdAt,
-					OperationCount: overlapCount,
+					JobID: laterJob.ID, CreatedAt: createdAt, OperationCount: overlapCount,
 				})
 			}
 		}
-
-		if overlappingBatches == nil {
-			overlappingBatches = []contracts.OverlapInfo{}
-		}
-
-		c.JSON(http.StatusOK, contracts.RevertCheckResponse{
-			JobID:              jobID,
-			OverlappingBatches: overlappingBatches,
-		})
+		c.JSON(http.StatusOK, contracts.RevertCheckResponse{JobID: jobID, OverlappingBatches: overlappingBatches})
 	}
 }

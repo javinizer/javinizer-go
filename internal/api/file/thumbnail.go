@@ -25,7 +25,7 @@ import (
 
 	"github.com/gin-gonic/gin"
 	"github.com/javinizer/javinizer-go/internal/api/apperrors"
-	"github.com/javinizer/javinizer-go/internal/api/contracts"
+	_ "github.com/javinizer/javinizer-go/internal/api/contracts"
 	"github.com/javinizer/javinizer-go/internal/api/core"
 	"github.com/javinizer/javinizer-go/internal/imageutil"
 	"github.com/javinizer/javinizer-go/internal/logging"
@@ -135,25 +135,26 @@ func serveThumbnail(rt *core.APIRuntime) gin.HandlerFunc {
 	return newThumbnailer().handler(rt)
 }
 
+func writeThumbUnavailable(c *gin.Context) {
+	core.WriteError(c, http.StatusNotFound, errThumbnailUnavailable.Error())
+}
+
 func (t *thumbnailer) handler(rt *core.APIRuntime) gin.HandlerFunc {
 	return func(c *gin.Context) {
-		rawPath := strings.TrimSpace(c.Query("path"))
-		if rawPath == "" {
-			c.JSON(http.StatusBadRequest, contracts.ErrorResponse{Error: "path query parameter is required"})
+		rawPath, ok := core.RequireQuery(c, "path", "path query parameter is required")
+		if !ok {
 			return
 		}
 		size := parseThumbnailSize(c.Query("size"))
-
-		cleaned := filepath.Clean(rawPath)
-		dir, name := filepath.Split(cleaned)
+		dir, name := filepath.Split(filepath.Clean(rawPath))
 		if name == "" || name == "." || name == ".." {
-			c.JSON(http.StatusBadRequest, contracts.ErrorResponse{Error: "path must point to a file"})
+			core.WriteError(c, http.StatusBadRequest, "path must point to a file")
 			return
 		}
 		ext := strings.ToLower(filepath.Ext(name))
 		isImage, isVideo := thumbnailImageExts[ext], thumbnailVideoDemuxers[ext] != ""
 		if !isImage && !isVideo {
-			c.JSON(http.StatusNotFound, contracts.ErrorResponse{Error: errThumbnailUnavailable.Error()})
+			writeThumbUnavailable(c)
 			return
 		}
 
@@ -166,19 +167,19 @@ func (t *thumbnailer) handler(rt *core.APIRuntime) gin.HandlerFunc {
 
 		root, err := os.OpenRoot(validDir)
 		if err != nil {
-			c.JSON(http.StatusNotFound, contracts.ErrorResponse{Error: errThumbnailUnavailable.Error()})
+			writeThumbUnavailable(c)
 			return
 		}
 		defer func() { _ = root.Close() }()
 		src, err := root.Open(name)
 		if err != nil {
-			c.JSON(http.StatusNotFound, contracts.ErrorResponse{Error: errThumbnailUnavailable.Error()})
+			writeThumbUnavailable(c)
 			return
 		}
 		defer func() { _ = src.Close() }()
 		info, err := src.Stat()
 		if err != nil || !info.Mode().IsRegular() {
-			c.JSON(http.StatusNotFound, contracts.ErrorResponse{Error: errThumbnailUnavailable.Error()})
+			writeThumbUnavailable(c)
 			return
 		}
 
@@ -204,17 +205,16 @@ func (t *thumbnailer) handler(rt *core.APIRuntime) gin.HandlerFunc {
 				if !errors.Is(err, errFFmpegNotFound) && !errors.Is(err, context.Canceled) {
 					logging.Debugf("thumbnail: %s: %v", fullPath, err)
 				}
-				c.JSON(http.StatusNotFound, contracts.ErrorResponse{Error: errThumbnailUnavailable.Error()})
+				writeThumbUnavailable(c)
 				return
 			}
 			t.writeCache(fs, tempCfg, cachePath, data)
 		}
-		contentType := http.DetectContentType(data)
 
 		c.Header("Cache-Control", "private, max-age=86400")
 		c.Header("ETag", etag)
 		c.Header("X-Content-Type-Options", "nosniff")
-		c.Data(http.StatusOK, contentType, data)
+		c.Data(http.StatusOK, http.DetectContentType(data), data)
 	}
 }
 

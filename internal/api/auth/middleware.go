@@ -6,6 +6,7 @@ import (
 	"strings"
 
 	"github.com/gin-gonic/gin"
+
 	contracts "github.com/javinizer/javinizer-go/internal/api/contracts"
 	"github.com/javinizer/javinizer-go/internal/api/core"
 	"github.com/javinizer/javinizer-go/internal/api/token"
@@ -37,20 +38,16 @@ func authBypassed(auth commandutil.AuthProvider) bool {
 	return ok && d.IsDisabled()
 }
 
+func abortUnauthorized(c *gin.Context, msg string) {
+	c.AbortWithStatusJSON(http.StatusUnauthorized, contracts.ErrorResponse{Error: msg, Code: authUnauthorizedCode})
+}
+
 func resolveAuth(c *gin.Context, rt *core.APIRuntime) (deps *core.APIDeps, handled bool) {
-	if rt == nil {
-		c.AbortWithStatusJSON(http.StatusServiceUnavailable, contracts.ErrorResponse{
-			Error: authUnavailableMessage,
-		})
+	if rt == nil || rt.Deps() == nil || rt.Deps().Auth == nil {
+		c.AbortWithStatusJSON(http.StatusServiceUnavailable, contracts.ErrorResponse{Error: authUnavailableMessage})
 		return nil, true
 	}
 	deps = rt.Deps()
-	if deps == nil || deps.Auth == nil {
-		c.AbortWithStatusJSON(http.StatusServiceUnavailable, contracts.ErrorResponse{
-			Error: authUnavailableMessage,
-		})
-		return nil, true
-	}
 	if authBypassed(deps.Auth) {
 		c.Next()
 		return deps, true
@@ -71,40 +68,26 @@ func requireTokenOrSession(rt *core.APIRuntime) gin.HandlerFunc {
 		if handled {
 			return
 		}
-
 		if !deps.Auth.IsInitialized() {
-			c.AbortWithStatusJSON(http.StatusServiceUnavailable, contracts.ErrorResponse{
-				Error: authUninitializedMessage,
-			})
+			c.AbortWithStatusJSON(http.StatusServiceUnavailable, contracts.ErrorResponse{Error: authUninitializedMessage})
 			return
 		}
 
-		authHeader := c.GetHeader("Authorization")
 		const bearerPrefix = "Bearer "
-		if len(authHeader) >= len(bearerPrefix) && strings.EqualFold(authHeader[:len(bearerPrefix)], bearerPrefix) {
+		if authHeader := c.GetHeader("Authorization"); len(authHeader) >= len(bearerPrefix) && strings.EqualFold(authHeader[:len(bearerPrefix)], bearerPrefix) {
 			rawToken := authHeader[len(bearerPrefix):]
 			if !strings.HasPrefix(rawToken, token.TokenPrefix) {
-				c.AbortWithStatusJSON(http.StatusUnauthorized, contracts.ErrorResponse{
-					Error: "invalid or revoked token",
-					Code:  authUnauthorizedCode,
-				})
+				abortUnauthorized(c, "invalid or revoked token")
 				return
 			}
-
-			hash := token.HashToken(rawToken)
-			tokenID, err := deps.Auth.ValidateToken(c.Request.Context(), hash)
+			tokenID, err := deps.Auth.ValidateToken(c.Request.Context(), token.HashToken(rawToken))
 			if err != nil {
-				c.AbortWithStatusJSON(http.StatusUnauthorized, contracts.ErrorResponse{
-					Error: "invalid or revoked token",
-					Code:  authUnauthorizedCode,
-				})
+				abortUnauthorized(c, "invalid or revoked token")
 				return
 			}
-
 			if err := deps.Auth.UpdateTokenLastUsed(c.Request.Context(), tokenID); err != nil {
 				logging.Warnf("failed to update token last_used_at for %s: %v", tokenID, err)
 			}
-
 			c.Set("auth_method", "token")
 			c.Set("token_id", tokenID)
 			c.Set("auth_username", "api_token")
@@ -114,26 +97,18 @@ func requireTokenOrSession(rt *core.APIRuntime) gin.HandlerFunc {
 
 		sessionID := sessionIDFromRequest(c)
 		if sessionID == "" {
-			c.AbortWithStatusJSON(http.StatusUnauthorized, contracts.ErrorResponse{
-				Error: authRequiredMessage,
-				Code:  authUnauthorizedCode,
-			})
+			abortUnauthorized(c, authRequiredMessage)
 			return
 		}
 
 		username, err := deps.Auth.AuthenticateSession(sessionID)
 		if err != nil {
 			if errors.Is(err, ErrAuthNotInitialized) {
-				c.AbortWithStatusJSON(http.StatusServiceUnavailable, contracts.ErrorResponse{
-					Error: authUninitializedMessage,
-				})
+				c.AbortWithStatusJSON(http.StatusServiceUnavailable, contracts.ErrorResponse{Error: authUninitializedMessage})
 				return
 			}
 			clearSessionCookie(c, securityConfig(rt))
-			c.AbortWithStatusJSON(http.StatusUnauthorized, contracts.ErrorResponse{
-				Error: authRequiredMessage,
-				Code:  authUnauthorizedCode,
-			})
+			abortUnauthorized(c, authRequiredMessage)
 			return
 		}
 

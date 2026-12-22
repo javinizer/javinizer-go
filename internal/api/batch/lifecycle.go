@@ -6,7 +6,6 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
-	"strconv"
 	"strings"
 	"time"
 
@@ -24,6 +23,12 @@ import (
 	"github.com/javinizer/javinizer-go/internal/worker/resultstore"
 )
 
+func writeJobNotFound(c *gin.Context, jobID string) {
+	c.JSON(http.StatusNotFound, contracts.ErrorResponse{
+		Error: jobNotFoundMessage, Code: jobNotFoundCode, Params: map[string]any{jobIDKey: jobID},
+	})
+}
+
 // @Summary Batch scrape movies
 // @Description Scrape metadata for multiple movies in batch. Automatically discovers and includes all parts of multi-part files.
 // @Tags web
@@ -36,43 +41,31 @@ import (
 func batchScrape(rt *core.APIRuntime) gin.HandlerFunc {
 	return func(c *gin.Context) {
 		c.Request.Body = http.MaxBytesReader(c.Writer, c.Request.Body, 10<<20)
-
-		var req contracts.BatchScrapeRequest
-		if err := c.ShouldBindJSON(&req); err != nil {
-			c.JSON(http.StatusBadRequest, contracts.ErrorResponse{Error: err.Error()})
+		req, ok := core.BindJSON[contracts.BatchScrapeRequest](c)
+		if !ok {
 			return
 		}
-
 		admitted, err := rt.AdmitOfflineEvidenceOperation(req.ShowOfflineEvidence)
-		if err != nil {
-			c.JSON(http.StatusServiceUnavailable, contracts.ErrorResponse{Error: err.Error()})
+		if core.WriteErrorIf(c, http.StatusServiceUnavailable, err) {
 			return
 		}
 		defer admitted()
 
-		deps := rt.Deps()
-		snap, snapErr := rt.SnapshotForProfile(c.Request.Context(), req.ProfileID)
-		if snapErr != nil {
-			if errors.Is(snapErr, core.ErrProfileNotFound) {
-				c.JSON(http.StatusNotFound, contracts.ErrorResponse{Error: "profile not found"})
-				return
-			}
-			c.JSON(http.StatusBadRequest, contracts.ErrorResponse{Error: snapErr.Error()})
+		snap, ok := core.SnapshotProfileOrError(c, rt, req.ProfileID)
+		if !ok {
 			return
 		}
-		apiCfg := snap.APIConfig()
-		secCfg := apiCfg.SecurityConfig()
-		validator := core.NewPathValidatorWithUNC(deps.GetFs(), secCfg.AllowedDirectories, secCfg.DeniedDirectories, secCfg.AllowUNC, secCfg.AllowedUNCServers)
+		secCfg := snap.APIConfig().SecurityConfig()
+		validator := core.NewPathValidatorWithUNC(rt.Deps().GetFs(), secCfg.AllowedDirectories, secCfg.DeniedDirectories, secCfg.AllowUNC, secCfg.AllowedUNCServers)
 		for _, filePath := range req.Files {
 			if _, err := validator.ValidateFile(filePath); err != nil && !apperrors.IsPathError(err, apperrors.ErrPathNotExist) {
-				c.JSON(http.StatusForbidden, contracts.ErrorResponse{Error: "Access denied to requested directory"})
+				core.WriteError(c, http.StatusForbidden, "Access denied to requested directory")
 				return
 			}
 		}
 
 		sanitizedManualInputs, err := validateAndSanitizeManualInputs(req.ManualInputs, req.Files, snap.Registry(), snap.Matcher())
-		if err != nil {
-			c.JSON(http.StatusBadRequest, contracts.ErrorResponse{Error: err.Error()})
+		if core.WriteErrorIf(c, http.StatusBadRequest, err) {
 			return
 		}
 
@@ -81,41 +74,27 @@ func batchScrape(rt *core.APIRuntime) gin.HandlerFunc {
 			update = &req.Update
 		}
 		output, err := StartScrapeUseCase(c.Request.Context(), rt, StartScrapeInput{
-			Files:               req.Files,
-			ShowOfflineEvidence: req.ShowOfflineEvidence,
-			Destination:         req.Destination,
-			OperationMode:       req.OperationMode,
-			Preset:              req.Preset,
-			ScalarStrategy:      req.ScalarStrategy,
-			ArrayStrategy:       req.ArrayStrategy,
-			Update:              update,
-			ApplyPlan:           req.ApplyPlan,
+			Files: req.Files, ShowOfflineEvidence: req.ShowOfflineEvidence,
+			Destination: req.Destination, OperationMode: req.OperationMode,
+			Preset: req.Preset, ScalarStrategy: req.ScalarStrategy, ArrayStrategy: req.ArrayStrategy,
+			Update: update, ApplyPlan: req.ApplyPlan,
 			MirrorPresence: planMirrors{
-				destinationPresent: req.Has("destination"),
-				operationPresent:   req.Has("operation_mode"),
-				presetPresent:      req.Has("preset"),
-				scalarPresent:      req.Has("scalar_strategy"),
-				arrayPresent:       req.Has("array_strategy"),
-				updatePresent:      req.Has("update"),
+				destinationPresent: req.Has("destination"), operationPresent: req.Has("operation_mode"),
+				presetPresent: req.Has("preset"), scalarPresent: req.Has("scalar_strategy"),
+				arrayPresent: req.Has("array_strategy"), updatePresent: req.Has("update"),
 			},
-			SelectedScrapers:  req.SelectedScrapers,
-			Strict:            req.Strict,
-			Force:             req.Force,
-			ManualInputs:      sanitizedManualInputs,
-			validatedSnapshot: snap,
+			SelectedScrapers: req.SelectedScrapers, Strict: req.Strict, Force: req.Force,
+			ManualInputs: sanitizedManualInputs, validatedSnapshot: snap,
 		})
 		if err != nil {
 			status := http.StatusBadRequest
 			if req.ShowOfflineEvidence && (errors.Is(err, core.ErrOfflineEvidenceShuttingDown) || errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded)) {
 				status = http.StatusServiceUnavailable
 			}
-			c.JSON(status, contracts.ErrorResponse{Error: err.Error()})
+			core.WriteError(c, status, err.Error())
 			return
 		}
-
-		c.JSON(http.StatusOK, contracts.BatchScrapeResponse{
-			JobID: output.JobID,
-		})
+		c.JSON(http.StatusOK, contracts.BatchScrapeResponse{JobID: output.JobID})
 	}
 }
 
@@ -131,9 +110,7 @@ func getBatchJob(rt *core.APIRuntime) gin.HandlerFunc {
 	return func(c *gin.Context) {
 		deps := rt.Deps()
 		jobID := c.Param("id")
-		includeData := c.Query("include_data") == "true"
-
-		if includeData {
+		if c.Query("include_data") == "true" {
 			getBatchJobFull(rt, deps, c, jobID)
 		} else {
 			getBatchJobSlim(deps, c, jobID)
@@ -144,20 +121,31 @@ func getBatchJob(rt *core.APIRuntime) gin.HandlerFunc {
 func getBatchJobFull(rt *core.APIRuntime, deps *core.APIDeps, c *gin.Context, jobID string) {
 	job, ok := deps.GetJobStore().GetJob(jobID)
 	if !ok {
-		c.JSON(http.StatusNotFound, contracts.ErrorResponse{Error: jobNotFoundMessage, Code: jobNotFoundCode, Params: map[string]any{jobIDKey: jobID}})
+		writeJobNotFound(c, jobID)
 		return
 	}
-
 	logging.Debugf("[GET /batch/%s] Returning full job with %d results, completed=%d, failed=%d",
 		jobID, len(job.Results), job.Completed, job.Failed)
-
 	if err := refreshBatchJobMovies(c, deps, job); err != nil {
-		c.JSON(http.StatusInternalServerError, contracts.ErrorResponse{Error: fmt.Sprintf("failed to refresh batch movie projections: %v", err)})
+		core.WriteError(c, http.StatusInternalServerError, fmt.Sprintf("failed to refresh batch movie projections: %v", err))
 		return
 	}
 	resp := buildBatchJobResponse(job)
 	projectJobDisplayTitles(c.Request.Context(), rt, job, resp)
 	enrichBatchJobResponse(c.Request.Context(), deps, resp)
+	c.JSON(http.StatusOK, resp)
+}
+
+func getBatchJobSlim(deps *core.APIDeps, c *gin.Context, jobID string) {
+	status, ok := deps.GetJobStore().GetJob(jobID)
+	if !ok {
+		writeJobNotFound(c, jobID)
+		return
+	}
+	logging.Debugf("[GET /batch/%s] Returning slim job with %d results, completed=%d, failed=%d",
+		jobID, len(status.Results), status.Completed, status.Failed)
+	resp := buildBatchJobSlimResponse(status)
+	enrichBatchJobSlimResponse(c.Request.Context(), deps, resp)
 	c.JSON(http.StatusOK, resp)
 }
 
@@ -181,11 +169,9 @@ func projectJobDisplayTitles(ctx context.Context, rt *core.APIRuntime, job *work
 		if result == nil || result.Movie == nil {
 			continue
 		}
-		respResult := resp.Results[filePath]
-		if respResult == nil || respResult.Movie == nil {
-			continue
+		if respResult := resp.Results[filePath]; respResult != nil && respResult.Movie != nil {
+			respResult.Movie.DisplayTitle = factory.RenderDisplayTitle(ctx, result.Movie)
 		}
-		respResult.Movie.DisplayTitle = factory.RenderDisplayTitle(ctx, result.Movie)
 	}
 }
 
@@ -223,9 +209,7 @@ func refreshBatchJobMovies(c *gin.Context, deps *core.APIDeps, job *worker.Batch
 		copyResult := *result
 		copyMovie := result.Movie.Clone()
 		authority := current.Clone()
-		copyMovie.Actresses = authority.Actresses
-		copyMovie.Credits = authority.Credits
-		copyMovie.UpdatedAt = authority.UpdatedAt
+		copyMovie.Actresses, copyMovie.Credits, copyMovie.UpdatedAt = authority.Actresses, authority.Credits, authority.UpdatedAt
 		copyResult.Movie = copyMovie
 		refreshed = append(refreshed, refreshedResult{filePath: filePath, result: &copyResult})
 	}
@@ -238,26 +222,9 @@ func refreshBatchJobMovies(c *gin.Context, deps *core.APIDeps, job *worker.Batch
 	}
 	for _, item := range refreshed {
 		live.MarkPersistedMovie(item.filePath, item.result.ResultID, item.result.Revision)
-	}
-	for _, item := range refreshed {
 		job.Results[item.filePath] = item.result
 	}
 	return nil
-}
-
-func getBatchJobSlim(deps *core.APIDeps, c *gin.Context, jobID string) {
-	status, ok := deps.GetJobStore().GetJob(jobID)
-	if !ok {
-		c.JSON(http.StatusNotFound, contracts.ErrorResponse{Error: jobNotFoundMessage, Code: jobNotFoundCode, Params: map[string]any{jobIDKey: jobID}})
-		return
-	}
-
-	logging.Debugf("[GET /batch/%s] Returning slim job with %d results, completed=%d, failed=%d",
-		jobID, len(status.Results), status.Completed, status.Failed)
-
-	resp := buildBatchJobSlimResponse(status)
-	enrichBatchJobSlimResponse(c.Request.Context(), deps, resp)
-	c.JSON(http.StatusOK, resp)
 }
 
 // @Summary Cancel batch job
@@ -280,17 +247,15 @@ func cancelBatchJob(rt *core.APIRuntime) gin.HandlerFunc {
 		status := job.GetStatus().Status
 		switch status {
 		case models.JobStatusCompleted, models.JobStatusFailed, models.JobStatusCancelled, models.JobStatusOrganized, models.JobStatusReverted:
-			c.JSON(http.StatusBadRequest, contracts.ErrorResponse{Error: fmt.Sprintf("Job is already %s", string(status))})
+			core.WriteError(c, http.StatusBadRequest, fmt.Sprintf("Job is already %s", string(status)))
 			return
 		}
 
 		job.Cancel()
-
 		tempDir := job.GetStatus().TempDir
 		if tempDir == "" {
 			tempDir = snap.APIConfig().BatchConfig().TempDir
 		}
-
 		go func() {
 			select {
 			case <-job.Done():
@@ -317,23 +282,20 @@ func cancelBatchJob(rt *core.APIRuntime) gin.HandlerFunc {
 // @Router /api/v1/batch/{id} [delete]
 func deleteBatchJob(rt *core.APIRuntime) gin.HandlerFunc {
 	return func(c *gin.Context) {
-		deps := rt.Deps()
 		jobID := c.Param("id")
-
-		if err := deps.GetJobStore().DeleteJob(jobID); err != nil {
+		if err := rt.Deps().GetJobStore().DeleteJob(jobID); err != nil {
 			switch {
 			case errors.Is(err, worker.ErrJobNotFound):
 				c.JSON(http.StatusNotFound, contracts.ErrorResponse{Error: err.Error(), Code: jobNotFoundCode, Params: map[string]any{jobIDKey: jobID}})
 			case errors.Is(err, worker.ErrJobGone):
 				c.JSON(http.StatusGone, contracts.ErrorResponse{Error: err.Error(), Code: "JOB_GONE", Params: map[string]any{jobIDKey: jobID}})
 			case strings.Contains(err.Error(), "cannot delete running job"):
-				c.JSON(http.StatusBadRequest, contracts.ErrorResponse{Error: err.Error()})
+				core.WriteError(c, http.StatusBadRequest, err.Error())
 			default:
-				c.JSON(http.StatusInternalServerError, contracts.ErrorResponse{Error: fmt.Sprintf("Failed to delete job: %v", err)})
+				core.WriteError(c, http.StatusInternalServerError, fmt.Sprintf("Failed to delete job: %v", err))
 			}
 			return
 		}
-
 		c.JSON(http.StatusOK, gin.H{messageResponseKey: "Job deleted successfully"})
 	}
 }
@@ -349,34 +311,14 @@ func deleteBatchJob(rt *core.APIRuntime) gin.HandlerFunc {
 // @Router /api/v1/batch [get]
 func listBatchJobs(rt *core.APIRuntime) gin.HandlerFunc {
 	return func(c *gin.Context) {
-		deps := rt.Deps()
-		limit := 50
-		offset := 0
-
-		if l, err := strconv.Atoi(c.Query("limit")); err == nil && l > 0 {
-			limit = l
-			if limit > 200 {
-				limit = 200
-			}
-		}
-		if o, err := strconv.Atoi(c.Query("offset")); err == nil && o >= 0 {
-			offset = o
-		}
-
-		output, err := ListJobsUseCase(c.Request.Context(), deps, ListJobsInput{
-			Limit:  limit,
-			Offset: offset,
-		})
+		limit, offset := core.ParsePagination(c, 50, 200)
+		output, err := ListJobsUseCase(c.Request.Context(), rt.Deps(), ListJobsInput{Limit: limit, Offset: offset})
 		if err != nil {
 			logging.Errorf("Failed to list batch jobs: %v", err)
-			c.JSON(http.StatusInternalServerError, contracts.ErrorResponse{Error: "failed to list jobs"})
+			core.WriteError(c, http.StatusInternalServerError, "failed to list jobs")
 			return
 		}
-
-		c.JSON(http.StatusOK, contracts.BatchJobListResponse{
-			Jobs:  output.Jobs,
-			Total: output.Total,
-		})
+		c.JSON(http.StatusOK, contracts.BatchJobListResponse{Jobs: output.Jobs, Total: output.Total})
 	}
 }
 
@@ -384,7 +326,6 @@ func parseAndConvertJobResults(job *models.Job, fs afero.Fs) map[string]*contrac
 	if job.Results == "" {
 		return make(map[string]*contracts.BatchFileResult)
 	}
-
 	parsed, err := jobpersist.ParseResultsJSON([]byte(job.Results))
 	if err != nil {
 		logging.Warnf("Failed to parse results for job %s: %v", job.ID, err)
@@ -394,7 +335,6 @@ func parseAndConvertJobResults(job *models.Job, fs afero.Fs) map[string]*contrac
 	var excluded map[string]bool
 	_ = json.Unmarshal([]byte(job.Excluded), &excluded)
 	jobpersist.ProjectApplyRetryFailures(parsed.Results, excluded, parsed.ApplyRetryFailures)
-
 	worker.ClearMissingTempPosters(fs, job.TempDir, job.ID, parsed.Results)
 
 	results := make(map[string]*contracts.BatchFileResult, len(parsed.Results))

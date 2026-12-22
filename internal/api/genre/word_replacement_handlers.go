@@ -1,9 +1,8 @@
 package genre
 
 import (
-	"context"
-
 	"github.com/gin-gonic/gin"
+
 	"github.com/javinizer/javinizer-go/internal/database"
 	"github.com/javinizer/javinizer-go/internal/models"
 )
@@ -14,6 +13,11 @@ type wordReplacementCreateRequest struct {
 	Original    string `json:"original"`
 	Replacement string `json:"replacement"`
 	MatchMode   string `json:"match_mode"`
+}
+
+type wordReplacementImportRequest struct {
+	Replacements    []wordReplacementCreateRequest `json:"replacements"`
+	IncludeDefaults bool                           `json:"includeDefaults"`
 }
 
 func validateMatchModeParam(mode string) bool {
@@ -27,77 +31,12 @@ func validateWordMatchMode(mode string) string {
 	return ""
 }
 
-func listWordReplacements(deps GenreDeps) gin.HandlerFunc {
-	return listReplacements(200, 500, func(ctx context.Context) ([]models.WordReplacement, error) {
-		return deps.WordReplacementRepo.List(ctx)
-	})
-}
-
-func createWordReplacement(deps GenreDeps, invalidate invalidateCaches) gin.HandlerFunc {
-	return createReplacementHandler(replacementCreateSpec[models.WordReplacement]{
-		findByOriginal: func(ctx context.Context, orig string) (*models.WordReplacement, error) {
-			return deps.WordReplacementRepo.FindByOriginal(ctx, orig)
-		},
-		create: func(ctx context.Context, r *models.WordReplacement) error {
-			return deps.WordReplacementRepo.Create(ctx, r)
-		},
+func wordReplacementSpec(deps GenreDeps) replacementSpec[models.WordReplacement] {
+	return replacementSpec[models.WordReplacement]{
+		label:        "word replacement",
+		repo:         deps.WordReplacementRepo,
+		originalOf:   func(r *models.WordReplacement) string { return r.Original },
 		validateMode: validateWordMatchMode,
-		build: func(orig, repl, matchMode string) *models.WordReplacement {
-			return &models.WordReplacement{Original: orig, Replacement: repl, MatchMode: matchMode}
-		},
-	}, invalidate)
-}
-
-func updateWordReplacement(deps GenreDeps, invalidate invalidateCaches) gin.HandlerFunc {
-	return updateReplacementHandler(replacementUpdateSpec[models.WordReplacement]{
-		notFoundMessage: "word replacement not found",
-		findByOriginal: func(ctx context.Context, orig string) (*models.WordReplacement, error) {
-			return deps.WordReplacementRepo.FindByOriginal(ctx, orig)
-		},
-		upsert: func(ctx context.Context, r *models.WordReplacement) error {
-			return deps.WordReplacementRepo.Upsert(ctx, r)
-		},
-		validateMode: validateWordMatchMode,
-		apply: func(existing *models.WordReplacement, repl, matchMode string) {
-			existing.Replacement = repl
-			if matchMode != "" {
-				existing.MatchMode = matchMode
-			}
-		},
-	}, invalidate)
-}
-
-func deleteWordReplacement(deps GenreDeps, invalidate invalidateCaches) gin.HandlerFunc {
-	return deleteReplacementByIDOrOriginal(
-		"word replacement",
-		deps.WordReplacementRepo,
-		func(r *models.WordReplacement) string { return r.Original },
-		invalidate,
-	)
-}
-
-type wordReplacementImportRequest struct {
-	Replacements    []wordReplacementCreateRequest `json:"replacements"`
-	IncludeDefaults bool                           `json:"includeDefaults"`
-}
-
-func exportWordReplacements(deps GenreDeps) gin.HandlerFunc {
-	return exportReplacements(func(ctx context.Context) ([]models.WordReplacement, error) {
-		return deps.WordReplacementRepo.List(ctx)
-	})
-}
-
-func importWordReplacements(deps GenreDeps, invalidate invalidateCaches) gin.HandlerFunc {
-	return importReplacementsHandler(replacementImportSpec[models.WordReplacement]{
-		findByOriginal: func(ctx context.Context, orig string) (*models.WordReplacement, error) {
-			return deps.WordReplacementRepo.FindByOriginal(ctx, orig)
-		},
-		create: func(ctx context.Context, r *models.WordReplacement) error {
-			return deps.WordReplacementRepo.Create(ctx, r)
-		},
-		upsert: func(ctx context.Context, r *models.WordReplacement) error {
-			return deps.WordReplacementRepo.Upsert(ctx, r)
-		},
 		normalizeMode: func(mode string) (string, bool) {
 			if !validateMatchModeParam(mode) {
 				return "", false
@@ -110,8 +49,14 @@ func importWordReplacements(deps GenreDeps, invalidate invalidateCaches) gin.Han
 		shouldSkip: func(includeDefaults bool, orig string) bool {
 			return !includeDefaults && database.IsDefaultWordReplacement(orig)
 		},
-		build: func(orig, repl, mode string) *models.WordReplacement {
-			return &models.WordReplacement{Original: orig, Replacement: repl, MatchMode: mode}
+		build: func(orig, repl, matchMode string) *models.WordReplacement {
+			return &models.WordReplacement{Original: orig, Replacement: repl, MatchMode: matchMode}
+		},
+		apply: func(existing *models.WordReplacement, repl, matchMode string) {
+			existing.Replacement = repl
+			if matchMode != "" {
+				existing.MatchMode = matchMode
+			}
 		},
 		applyIfChanged: func(existing *models.WordReplacement, repl, mode string) bool {
 			if existing.Replacement == repl && existing.MatchMode == mode {
@@ -121,5 +66,29 @@ func importWordReplacements(deps GenreDeps, invalidate invalidateCaches) gin.Han
 			existing.MatchMode = mode
 			return true
 		},
-	}, invalidate)
+	}
+}
+
+func listWordReplacements(deps GenreDeps) gin.HandlerFunc {
+	return listReplacements(200, 500, deps.WordReplacementRepo)
+}
+
+func createWordReplacement(deps GenreDeps, invalidate invalidateCaches) gin.HandlerFunc {
+	return createReplacementHandler(wordReplacementSpec(deps), invalidate)
+}
+
+func updateWordReplacement(deps GenreDeps, invalidate invalidateCaches) gin.HandlerFunc {
+	return updateReplacementHandler(wordReplacementSpec(deps), invalidate)
+}
+
+func deleteWordReplacement(deps GenreDeps, invalidate invalidateCaches) gin.HandlerFunc {
+	return deleteReplacementHandler(wordReplacementSpec(deps), invalidate)
+}
+
+func exportWordReplacements(deps GenreDeps) gin.HandlerFunc {
+	return exportReplacements(deps.WordReplacementRepo)
+}
+
+func importWordReplacements(deps GenreDeps, invalidate invalidateCaches) gin.HandlerFunc {
+	return importReplacementsHandler(wordReplacementSpec(deps), invalidate)
 }

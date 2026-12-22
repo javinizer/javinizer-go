@@ -75,59 +75,46 @@ type SingleRescrapeResult struct {
 	JobID          string
 }
 
-// Rescrape performs a single-movie rescrape: resolve job → set workflow → execute.
-func (o *RescrapeOrchestrator) Rescrape(ctx context.Context, jobID, movieID, filePath string, req *contracts.BatchRescrapeRequest) (*SingleRescrapeResult, error) {
+func (o *RescrapeOrchestrator) prepareJob(jobID string) (worker.BatchJobInterface, error) {
 	job, ok := o.jobStore.GetBatchJob(jobID)
 	if !ok {
 		return nil, fmt.Errorf("job %s not found", jobID)
 	}
-
 	wf, wfErr := o.wfFactory.GetBatchWorkflow(jobID)
 	if wfErr != nil {
 		return nil, fmt.Errorf("workflow init failed: %v", wfErr)
 	}
-
 	job.SetWorkflow(wf)
 	syncJobBatchCfg(job, o.wfFactory)
+	return job, nil
+}
 
+// Rescrape performs a single-movie rescrape: resolve job → set workflow → execute.
+func (o *RescrapeOrchestrator) Rescrape(ctx context.Context, jobID, movieID, filePath string, req *contracts.BatchRescrapeRequest) (*SingleRescrapeResult, error) {
+	job, err := o.prepareJob(jobID)
+	if err != nil {
+		return nil, err
+	}
 	mergeOpts, mergeEnabled, mergeErr := resolveRescrapeMergeOptions(req)
 	if mergeErr != nil {
 		return nil, fmt.Errorf("invalid merge options: %w", mergeErr)
 	}
-	cmd := worker.RescrapeCmd{
-		MovieID:           movieID,
-		FilePath:          filePath,
-		ManualSearchInput: req.ManualSearchInput,
-		SelectedScrapers:  req.SelectedScrapers,
-		Force:             req.Force,
-		Merge:             mergeOpts,
-		MergeEnabled:      mergeEnabled,
-	}
-	result, err := job.Rescrape(ctx, cmd)
+	result, err := job.Rescrape(ctx, worker.RescrapeCmd{
+		MovieID: movieID, FilePath: filePath, ManualSearchInput: req.ManualSearchInput,
+		SelectedScrapers: req.SelectedScrapers, Force: req.Force, Merge: mergeOpts, MergeEnabled: mergeEnabled,
+	})
 	if err != nil {
 		return nil, err
 	}
-
-	return &SingleRescrapeResult{
-		RescrapeResult: result,
-		JobID:          jobID,
-	}, nil
+	return &SingleRescrapeResult{RescrapeResult: result, JobID: jobID}, nil
 }
 
 // BulkRescrape performs a bulk rescrape for multiple movies in a job.
 func (o *RescrapeOrchestrator) BulkRescrape(ctx context.Context, jobID string, movieIDs []string, req *contracts.BatchRescrapeRequest) (*RescrapeResult, error) {
-	job, ok := o.jobStore.GetBatchJob(jobID)
-	if !ok {
-		return nil, fmt.Errorf("job %s not found", jobID)
+	job, err := o.prepareJob(jobID)
+	if err != nil {
+		return nil, err
 	}
-
-	wf, wfErr := o.wfFactory.GetBatchWorkflow(jobID)
-	if wfErr != nil {
-		return nil, fmt.Errorf("workflow init failed: %v", wfErr)
-	}
-
-	job.SetWorkflow(wf)
-	syncJobBatchCfg(job, o.wfFactory)
 
 	logging.Infof("Bulk rescrape request for job %s: %d movies, scrapers=%v, force=%v",
 		jobID, len(movieIDs), req.SelectedScrapers, req.Force)

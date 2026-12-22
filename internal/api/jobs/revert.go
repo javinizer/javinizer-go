@@ -7,8 +7,9 @@ import (
 	"net/http"
 
 	"github.com/gin-gonic/gin"
+
 	"github.com/javinizer/javinizer-go/internal/api/contracts"
-	"github.com/javinizer/javinizer-go/internal/database"
+	"github.com/javinizer/javinizer-go/internal/api/core"
 	"github.com/javinizer/javinizer-go/internal/eventlog"
 	"github.com/javinizer/javinizer-go/internal/history"
 	"github.com/javinizer/javinizer-go/internal/models"
@@ -17,36 +18,23 @@ import (
 
 func buildRevertResponse(jobID string, jobStatus models.JobStatus, result *history.RevertBatchResult) contracts.RevertResultResponse {
 	resp := contracts.RevertResultResponse{
-		JobID:     jobID,
-		Status:    jobStatus,
-		Total:     result.Total,
-		Succeeded: result.Succeeded,
-		Skipped:   result.Skipped,
-		Failed:    result.Failed,
+		JobID: jobID, Status: jobStatus, Total: result.Total,
+		Succeeded: result.Succeeded, Skipped: result.Skipped, Failed: result.Failed,
 	}
-
 	for _, o := range result.Outcomes {
 		if o.Outcome != models.RevertOutcomeReverted {
 			resp.Errors = append(resp.Errors, contracts.RevertFileError{
-				OperationID:  o.OperationID,
-				MovieID:      o.MovieID,
-				OriginalPath: o.OriginalPath,
-				NewPath:      o.NewPath,
-				Error:        o.Error,
-				Outcome:      o.Outcome,
-				Reason:       o.Reason,
+				OperationID: o.OperationID, MovieID: o.MovieID,
+				OriginalPath: o.OriginalPath, NewPath: o.NewPath,
+				Error: o.Error, Outcome: o.Outcome, Reason: o.Reason,
 			})
 		}
 	}
-
 	return resp
 }
 
 func syncLiveEnvelopeGeneration(store worker.JobStoreInterface, jobID string, generation uint64) {
-	syncer, ok := store.(interface {
-		SyncEnvelopeGeneration(string, uint64) bool
-	})
-	if ok {
+	if syncer, ok := store.(interface{ SyncEnvelopeGeneration(string, uint64) bool }); ok {
 		syncer.SyncEnvelopeGeneration(jobID, generation)
 	}
 }
@@ -71,12 +59,23 @@ func emitRevertEvent(ctx context.Context, emitter eventlog.EventEmitter, message
 func writeRevertError(c *gin.Context, err error, conflict, notFound, failure string) {
 	switch {
 	case errors.Is(err, history.ErrBatchAlreadyReverted):
-		c.JSON(http.StatusConflict, contracts.ErrorResponse{Error: conflict})
+		core.WriteError(c, http.StatusConflict, conflict)
 	case errors.Is(err, history.ErrNoOperationsFound):
-		c.JSON(http.StatusNotFound, contracts.ErrorResponse{Error: notFound})
+		core.WriteError(c, http.StatusNotFound, notFound)
 	default:
-		c.JSON(http.StatusInternalServerError, contracts.ErrorResponse{Error: failure})
+		core.WriteError(c, http.StatusInternalServerError, failure)
 	}
+}
+
+func finalizeRevertedJob(c *gin.Context, deps JobDeps, job *models.Job, jobID string) bool {
+	if core.WriteErrorMsgIf(c, http.StatusInternalServerError, history.MarkJobReverted(c.Request.Context(), deps.JobRepo, job), "Failed to persist reverted status") {
+		return false
+	}
+	if batchJob, ok := deps.JobStore.GetJobForControl(jobID); ok {
+		batchJob.MarkReverted()
+	}
+	syncLiveEnvelopeGeneration(deps.JobStore, jobID, job.EnvelopeGeneration)
+	return true
 }
 
 // @Summary Revert a batch job
@@ -93,59 +92,33 @@ func writeRevertError(c *gin.Context, err error, conflict, notFound, failure str
 // @Router /api/v1/jobs/{id}/revert [post]
 func revertBatch(deps JobDeps) gin.HandlerFunc {
 	return func(c *gin.Context) {
-		jobID := c.Param("id")
-
-		if !deps.allowRevert() {
-			c.JSON(http.StatusForbidden, contracts.ErrorResponse{Error: "Revert is disabled. Enable it in Settings > File Operations."})
+		job, jobID, ok := requireRevertJob(c, deps)
+		if !ok {
 			return
 		}
-
-		job, err := deps.JobRepo.FindByID(c.Request.Context(), jobID)
-		if err != nil {
-			if database.IsNotFound(err) {
-				c.JSON(http.StatusNotFound, contracts.ErrorResponse{Error: jobNotFoundMessage, Code: jobNotFoundCode, Params: map[string]any{jobIDKey: jobID}})
-				return
-			}
-			c.JSON(http.StatusInternalServerError, contracts.ErrorResponse{Error: retrieveJobErrorMessage})
-			return
-		}
-
 		if job.Status == models.JobStatusReverted {
-			c.JSON(http.StatusConflict, contracts.ErrorResponse{Error: "Batch already reverted"})
+			core.WriteError(c, http.StatusConflict, "Batch already reverted")
 			return
 		}
 		if job.Status != models.JobStatusOrganized {
-			c.JSON(http.StatusBadRequest, contracts.ErrorResponse{Error: "Job is not in organized status"})
+			core.WriteError(c, http.StatusBadRequest, "Job is not in organized status")
 			return
 		}
 
 		result, err := deps.Reverter.RevertBatch(c.Request.Context(), jobID)
 		if err != nil {
-			writeRevertError(c, err,
-				"Batch already reverted",
-				"No operations found for batch",
-				"Failed to revert batch",
-			)
+			writeRevertError(c, err, "Batch already reverted", "No operations found for batch", "Failed to revert batch")
 			return
 		}
 
 		jobStatus := models.JobStatusOrganized
 		if result.Failed == 0 && result.Skipped == 0 {
-			if err := history.MarkJobReverted(c.Request.Context(), deps.JobRepo, job); err != nil {
-				c.JSON(http.StatusInternalServerError, contracts.ErrorResponse{Error: "Failed to persist reverted status"})
+			if !finalizeRevertedJob(c, deps, job, jobID) {
 				return
 			}
-			if batchJob, ok := deps.JobStore.GetJobForControl(jobID); ok {
-				batchJob.MarkReverted()
-			}
-			syncLiveEnvelopeGeneration(deps.JobStore, jobID, job.EnvelopeGeneration)
 			jobStatus = models.JobStatusReverted
-		} else if result.Failed == 0 {
-			jobStatus = models.JobStatusOrganized
 		}
-
 		c.JSON(http.StatusOK, buildRevertResponse(jobID, jobStatus, result))
-
 		emitRevertEvent(c.Request.Context(), deps.EventEmitter, fmt.Sprintf("Batch revert completed for job %s", jobID), jobID, result, nil)
 	}
 }
@@ -165,60 +138,35 @@ func revertBatch(deps JobDeps) gin.HandlerFunc {
 // @Router /api/v1/jobs/{id}/operations/{movieId}/revert [post]
 func revertOperation(deps JobDeps) gin.HandlerFunc {
 	return func(c *gin.Context) {
-		jobID := c.Param("id")
+		job, jobID, ok := requireRevertJob(c, deps)
+		if !ok {
+			return
+		}
 		movieID := c.Param("movieId")
-
-		if !deps.allowRevert() {
-			c.JSON(http.StatusForbidden, contracts.ErrorResponse{Error: "Revert is disabled. Enable it in Settings > File Operations."})
-			return
-		}
-
-		job, err := deps.JobRepo.FindByID(c.Request.Context(), jobID)
-		if err != nil {
-			if database.IsNotFound(err) {
-				c.JSON(http.StatusNotFound, contracts.ErrorResponse{Error: jobNotFoundMessage, Code: jobNotFoundCode, Params: map[string]any{jobIDKey: jobID}})
-				return
-			}
-			c.JSON(http.StatusInternalServerError, contracts.ErrorResponse{Error: retrieveJobErrorMessage})
-			return
-		}
-
 		if job.Status != models.JobStatusOrganized && job.Status != models.JobStatusReverted {
-			c.JSON(http.StatusBadRequest, contracts.ErrorResponse{Error: "Job is not in a revertible status"})
+			core.WriteError(c, http.StatusBadRequest, "Job is not in a revertible status")
 			return
 		}
 
 		result, err := deps.Reverter.RevertScrape(c.Request.Context(), jobID, movieID)
 		if err != nil {
-			writeRevertError(c, err,
-				"Operation already reverted",
-				"No operations found for the specified movie",
-				"Failed to revert operation",
-			)
+			writeRevertError(c, err, "Operation already reverted", "No operations found for the specified movie", "Failed to revert operation")
 			return
 		}
 
 		hasPending, err := history.HasPendingRevertOperations(c.Request.Context(), deps.BatchFileOpRepo, jobID)
-		if err != nil {
-			c.JSON(http.StatusInternalServerError, contracts.ErrorResponse{Error: "Failed to verify revert completion"})
+		if core.WriteErrorMsgIf(c, http.StatusInternalServerError, err, "Failed to verify revert completion") {
 			return
 		}
 
 		jobStatus := models.JobStatusOrganized
 		if !hasPending {
-			if err := history.MarkJobReverted(c.Request.Context(), deps.JobRepo, job); err != nil {
-				c.JSON(http.StatusInternalServerError, contracts.ErrorResponse{Error: "Failed to persist reverted status"})
+			if !finalizeRevertedJob(c, deps, job, jobID) {
 				return
 			}
-			if batchJob, ok := deps.JobStore.GetJobForControl(jobID); ok {
-				batchJob.MarkReverted()
-			}
-			syncLiveEnvelopeGeneration(deps.JobStore, jobID, job.EnvelopeGeneration)
 			jobStatus = models.JobStatusReverted
 		}
-
 		c.JSON(http.StatusOK, buildRevertResponse(jobID, jobStatus, result))
-
 		emitRevertEvent(c.Request.Context(), deps.EventEmitter, fmt.Sprintf("Reverted movie %s in job %s", movieID, jobID), jobID, result, map[string]any{"movie_id": movieID})
 	}
 }

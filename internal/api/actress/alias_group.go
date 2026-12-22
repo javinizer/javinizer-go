@@ -2,12 +2,11 @@ package actress
 
 import (
 	"net/http"
-	"strings"
 
 	"github.com/gin-gonic/gin"
 
-	contracts "github.com/javinizer/javinizer-go/internal/api/contracts"
-	"github.com/javinizer/javinizer-go/internal/logging"
+	_ "github.com/javinizer/javinizer-go/internal/api/contracts"
+	"github.com/javinizer/javinizer-go/internal/api/core"
 )
 
 type aliasGroupResponse struct {
@@ -26,32 +25,22 @@ type aliasGroupResponse struct {
 // @Router /api/v1/actresses/alias-group [get]
 func getAliasGroup(deps ActressDeps) gin.HandlerFunc {
 	return func(c *gin.Context) {
-		name := strings.TrimSpace(c.Query("name"))
-		if name == "" {
-			c.JSON(http.StatusBadRequest, contracts.ErrorResponse{Error: "name query parameter is required"})
+		name, ok := core.RequireQuery(c, "name", "name query parameter is required")
+		if !ok {
 			return
 		}
-
-		repo := deps.ActressAliasRepo
-		if repo == nil {
-			c.JSON(http.StatusOK, aliasGroupResponse{Canonical: "", Names: nil})
+		if deps.ActressAliasRepo == nil {
+			c.JSON(http.StatusOK, aliasGroupResponse{})
 			return
 		}
-
-		group, err := repo.GetAliasGroup(c.Request.Context(), name)
-		if err != nil {
-			logging.Errorf("actress alias-group lookup failed for %q: %v", name, err)
-			c.JSON(http.StatusInternalServerError, contracts.ErrorResponse{Error: "internal server error"})
+		group, err := deps.ActressAliasRepo.GetAliasGroup(c.Request.Context(), name)
+		if core.WriteInternalErrorIf(c, err) {
 			return
 		}
-
 		names := group.Names
 		if names == nil {
 			names = []string{}
 		}
-		c.JSON(http.StatusOK, aliasGroupResponse{
-			Canonical: group.Canonical,
-			Names:     names,
-		})
+		c.JSON(http.StatusOK, aliasGroupResponse{Canonical: group.Canonical, Names: names})
 	}
 }

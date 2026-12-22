@@ -2,10 +2,11 @@ package actress
 
 import (
 	"net/http"
-	"strconv"
 
 	"github.com/gin-gonic/gin"
-	"github.com/javinizer/javinizer-go/internal/api/contracts"
+
+	_ "github.com/javinizer/javinizer-go/internal/api/contracts"
+	"github.com/javinizer/javinizer-go/internal/api/core"
 	"github.com/javinizer/javinizer-go/internal/database"
 )
 
@@ -43,18 +44,13 @@ func RestoreCandidate(deps ActressDeps) gin.HandlerFunc {
 
 func setCandidateDismissed(deps ActressDeps, dismissed bool) gin.HandlerFunc {
 	return func(c *gin.Context) {
-		id, err := strconv.ParseUint(c.Param("id"), 10, strconv.IntSize)
-		if err != nil || id == 0 {
-			c.JSON(http.StatusBadRequest, contracts.ErrorResponse{Error: "invalid candidate id"})
+		id, ok := core.ParsePositiveUintParam(c, "id", "invalid candidate id")
+		if !ok || !requireActressDB(c, deps) {
 			return
 		}
-		if deps.DB == nil {
-			c.JSON(http.StatusInternalServerError, contracts.ErrorResponse{Error: databaseNotConfiguredError})
-			return
-		}
-		if err := database.NewActressRepository(deps.DB).SetCandidateDismissed(c.Request.Context(), uint(id), dismissed); err != nil {
+		if err := database.NewActressRepository(deps.DB).SetCandidateDismissed(c.Request.Context(), id, dismissed); err != nil {
 			if database.IsNotFound(err) {
-				c.JSON(http.StatusNotFound, contracts.ErrorResponse{Error: "candidate not found"})
+				core.WriteError(c, http.StatusNotFound, "candidate not found")
 				return
 			}
 			writeCandidateMutationError(c, err,

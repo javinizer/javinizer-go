@@ -5,10 +5,10 @@ import (
 	"time"
 
 	"github.com/gin-gonic/gin"
-	"github.com/javinizer/javinizer-go/internal/database"
 
-	contracts "github.com/javinizer/javinizer-go/internal/api/contracts"
+	_ "github.com/javinizer/javinizer-go/internal/api/contracts"
 	"github.com/javinizer/javinizer-go/internal/api/core"
+	"github.com/javinizer/javinizer-go/internal/models"
 )
 
 type createTokenRequest struct {
@@ -37,6 +37,13 @@ type tokenListItem struct {
 	LastUsedAt  *time.Time `json:"last_used_at"`
 }
 
+func toTokenResponse(tok *models.ApiToken, fullToken string) tokenResponse {
+	return tokenResponse{
+		Token: fullToken, ID: tok.ID, Name: tok.Name,
+		TokenPrefix: tok.TokenPrefix, CreatedAt: tok.CreatedAt, LastUsedAt: tok.LastUsedAt,
+	}
+}
+
 // @Summary Create API token
 // @Description Create a new API token with an optional name
 // @Tags tokens
@@ -48,26 +55,15 @@ type tokenListItem struct {
 // @Router /api/v1/tokens [post]
 func createToken(svc *TokenService) gin.HandlerFunc {
 	return func(c *gin.Context) {
-		var req createTokenRequest
-		if err := c.ShouldBindJSON(&req); err != nil {
-			c.JSON(http.StatusBadRequest, contracts.ErrorResponse{Error: err.Error()})
+		req, ok := core.BindJSON[createTokenRequest](c)
+		if !ok {
 			return
 		}
-
-		token, fullToken, err := svc.Create(c.Request.Context(), req.Name)
-		if err != nil {
-			core.RespondInternalError(c, err)
+		tok, fullToken, err := svc.Create(c.Request.Context(), req.Name)
+		if core.WriteInternalErrorIf(c, err) {
 			return
 		}
-
-		c.JSON(http.StatusCreated, tokenResponse{
-			Token:       fullToken,
-			ID:          token.ID,
-			Name:        token.Name,
-			TokenPrefix: token.TokenPrefix,
-			CreatedAt:   token.CreatedAt,
-			LastUsedAt:  token.LastUsedAt,
-		})
+		c.JSON(http.StatusCreated, toTokenResponse(tok, fullToken))
 	}
 }
 
@@ -81,26 +77,13 @@ func createToken(svc *TokenService) gin.HandlerFunc {
 func listTokens(svc *TokenService) gin.HandlerFunc {
 	return func(c *gin.Context) {
 		tokens, err := svc.List(c.Request.Context())
-		if err != nil {
-			core.RespondInternalError(c, err)
+		if core.WriteInternalErrorIf(c, err) {
 			return
 		}
-
-		items := make([]tokenListItem, len(tokens))
-		for i, t := range tokens {
-			items[i] = tokenListItem{
-				ID:          t.ID,
-				Name:        t.Name,
-				TokenPrefix: t.TokenPrefix,
-				CreatedAt:   t.CreatedAt,
-				LastUsedAt:  t.LastUsedAt,
-			}
-		}
-
-		c.JSON(http.StatusOK, tokenListResponse{
-			Tokens: items,
-			Count:  len(items),
+		items := core.MapSlice(tokens, func(t models.ApiToken) tokenListItem {
+			return tokenListItem{ID: t.ID, Name: t.Name, TokenPrefix: t.TokenPrefix, CreatedAt: t.CreatedAt, LastUsedAt: t.LastUsedAt}
 		})
+		c.JSON(http.StatusOK, tokenListResponse{Tokens: items, Count: len(items)})
 	}
 }
 
@@ -116,16 +99,10 @@ func listTokens(svc *TokenService) gin.HandlerFunc {
 func revokeToken(svc *TokenService) gin.HandlerFunc {
 	return func(c *gin.Context) {
 		id := c.Param("id")
-
 		if err := svc.Revoke(c.Request.Context(), id); err != nil {
-			if database.IsNotFound(err) {
-				c.JSON(http.StatusNotFound, contracts.ErrorResponse{Error: "token not found"})
-				return
-			}
-			core.RespondInternalError(c, err)
+			core.WriteLookupError(c, err, "token not found")
 			return
 		}
-
 		c.JSON(http.StatusOK, gin.H{"message": "token revoked", "id": id})
 	}
 }
@@ -141,25 +118,11 @@ func revokeToken(svc *TokenService) gin.HandlerFunc {
 // @Router /api/v1/tokens/{id}/regenerate [post]
 func regenerateToken(svc *TokenService) gin.HandlerFunc {
 	return func(c *gin.Context) {
-		id := c.Param("id")
-
-		token, fullToken, err := svc.Regenerate(c.Request.Context(), id)
+		tok, fullToken, err := svc.Regenerate(c.Request.Context(), c.Param("id"))
 		if err != nil {
-			if database.IsNotFound(err) {
-				c.JSON(http.StatusNotFound, contracts.ErrorResponse{Error: "token not found"})
-				return
-			}
-			core.RespondInternalError(c, err)
+			core.WriteLookupError(c, err, "token not found")
 			return
 		}
-
-		c.JSON(http.StatusOK, tokenResponse{
-			Token:       fullToken,
-			ID:          token.ID,
-			Name:        token.Name,
-			TokenPrefix: token.TokenPrefix,
-			CreatedAt:   token.CreatedAt,
-			LastUsedAt:  token.LastUsedAt,
-		})
+		c.JSON(http.StatusOK, toTokenResponse(tok, fullToken))
 	}
 }

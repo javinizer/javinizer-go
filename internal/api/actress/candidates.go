@@ -5,13 +5,12 @@ import (
 	"errors"
 	"io"
 	"net/http"
-	"net/url"
 	"strconv"
 	"strings"
 
 	"github.com/gin-gonic/gin"
 
-	"github.com/javinizer/javinizer-go/internal/api/contracts"
+	_ "github.com/javinizer/javinizer-go/internal/api/contracts"
 	"github.com/javinizer/javinizer-go/internal/api/core"
 	"github.com/javinizer/javinizer-go/internal/database"
 	"github.com/javinizer/javinizer-go/internal/models"
@@ -43,6 +42,14 @@ type collisionListResponse struct {
 	Collisions []collisionResponse `json:"collisions"`
 }
 
+func requireActressDB(c *gin.Context, deps ActressDeps) bool {
+	if deps.DB == nil {
+		core.WriteError(c, http.StatusInternalServerError, databaseNotConfiguredError)
+		return false
+	}
+	return true
+}
+
 // ListCandidates handles GET /actresses/candidates — quarantined scrape-created identities.
 //
 //	@Summary		List candidate identities
@@ -59,33 +66,27 @@ type collisionListResponse struct {
 func ListCandidates(deps ActressDeps) gin.HandlerFunc {
 	return func(c *gin.Context) {
 		dismissed, err := strconv.ParseBool(c.DefaultQuery("dismissed", "false"))
-		if err != nil {
-			c.JSON(http.StatusBadRequest, contracts.ErrorResponse{Error: "dismissed must be a boolean"})
+		if core.WriteErrorMsgIf(c, http.StatusBadRequest, err, "dismissed must be a boolean") {
 			return
 		}
 		limit, offset := core.ParsePagination(c, 50, 500)
 		var list func(context.Context, int, int) ([]models.Actress, error)
 		var countCandidates func(context.Context) (int64, error)
 		if dismissed {
-			if deps.DB == nil {
-				c.JSON(http.StatusInternalServerError, contracts.ErrorResponse{Error: databaseNotConfiguredError})
+			if !requireActressDB(c, deps) {
 				return
 			}
 			repo := database.NewActressRepository(deps.DB)
-			list = repo.ListDismissedCandidates
-			countCandidates = repo.CountDismissedCandidates
+			list, countCandidates = repo.ListDismissedCandidates, repo.CountDismissedCandidates
 		} else {
-			list = deps.ActressRepo.ListCandidates
-			countCandidates = deps.ActressRepo.CountCandidates
+			list, countCandidates = deps.ActressRepo.ListCandidates, deps.ActressRepo.CountCandidates
 		}
 		candidates, err := list(c.Request.Context(), limit, offset)
-		if err != nil {
-			c.JSON(http.StatusInternalServerError, contracts.ErrorResponse{Error: err.Error()})
+		if core.WriteErrorIf(c, http.StatusInternalServerError, err) {
 			return
 		}
 		count, err := countCandidates(c.Request.Context())
-		if err != nil {
-			c.JSON(http.StatusInternalServerError, contracts.ErrorResponse{Error: err.Error()})
+		if core.WriteErrorIf(c, http.StatusInternalServerError, err) {
 			return
 		}
 		c.JSON(http.StatusOK, candidateListResponse{Candidates: candidates, Total: count})
@@ -109,27 +110,22 @@ func ListCandidates(deps ActressDeps) gin.HandlerFunc {
 //	@Router			/api/v1/actresses/candidates/{id}/promote [post]
 func PromoteCandidate(deps ActressDeps) gin.HandlerFunc {
 	return func(c *gin.Context) {
-		id, err := strconv.ParseUint(c.Param("id"), 10, 64)
-		if err != nil || id == 0 {
-			c.JSON(http.StatusBadRequest, contracts.ErrorResponse{Error: "invalid candidate id"})
+		id, ok := core.ParsePositiveUintParam(c, "id", "invalid candidate id")
+		if !ok {
 			return
 		}
 		var req CandidatePromotionRequest
 		if err := c.ShouldBindJSON(&req); err != nil && !errors.Is(err, io.EOF) {
-			c.JSON(http.StatusBadRequest, contracts.ErrorResponse{Error: err.Error()})
+			core.WriteError(c, http.StatusBadRequest, err.Error())
 			return
 		}
-		existing, err := deps.ActressRepo.FindByID(c.Request.Context(), uint(id))
+		existing, err := deps.ActressRepo.FindByID(c.Request.Context(), id)
 		if err != nil {
-			if database.IsNotFound(err) {
-				c.JSON(http.StatusNotFound, contracts.ErrorResponse{Error: "candidate not found"})
-				return
-			}
-			c.JSON(http.StatusInternalServerError, contracts.ErrorResponse{Error: err.Error()})
+			core.WriteLookupRawError(c, err, "candidate not found")
 			return
 		}
 		if existing.Verified {
-			c.JSON(http.StatusConflict, contracts.ErrorResponse{Error: "identity is already verified"})
+			core.WriteError(c, http.StatusConflict, "identity is already verified")
 			return
 		}
 		first := resolveCandidatePromotionField(req.FirstName, existing.FirstName)
@@ -137,15 +133,14 @@ func PromoteCandidate(deps ActressDeps) gin.HandlerFunc {
 		jp := resolveCandidatePromotionField(req.JapaneseName, existing.JapaneseName)
 		thumb := resolveCandidatePromotionField(req.ThumbURL, existing.ThumbURL)
 		resolved := actressRequest{FirstName: first, LastName: last, JapaneseName: jp, ThumbURL: thumb}
-		if err := validateActressRequest(&resolved); err != nil {
-			c.JSON(http.StatusBadRequest, contracts.ErrorResponse{Error: err.Error()})
+		if core.WriteErrorIf(c, http.StatusBadRequest, validateActressRequest(&resolved)) {
 			return
 		}
-		if req.ThumbURL != nil && thumb != "" && !isHTTPURL(thumb) {
-			c.JSON(http.StatusBadRequest, contracts.ErrorResponse{Error: "thumb_url must be a valid HTTP or HTTPS URL"})
+		if req.ThumbURL != nil && thumb != "" && !core.IsValidHTTPURL(thumb) {
+			core.WriteError(c, http.StatusBadRequest, "thumb_url must be a valid HTTP or HTTPS URL")
 			return
 		}
-		if err := deps.ActressRepo.PromoteCandidate(c.Request.Context(), uint(id), first, last, jp, thumb); err != nil {
+		if err := deps.ActressRepo.PromoteCandidate(c.Request.Context(), id, first, last, jp, thumb); err != nil {
 			writeCandidateMutationError(c, err,
 				candidateMutationErrorRule{database.ErrInvalidLookup, http.StatusBadRequest},
 				candidateMutationErrorRule{database.ErrCandidateAlreadyVerified, http.StatusConflict},
@@ -153,9 +148,8 @@ func PromoteCandidate(deps ActressDeps) gin.HandlerFunc {
 			)
 			return
 		}
-		updated, err := deps.ActressRepo.FindByID(c.Request.Context(), uint(id))
-		if err != nil {
-			c.JSON(http.StatusInternalServerError, contracts.ErrorResponse{Error: err.Error()})
+		updated, err := deps.ActressRepo.FindByID(c.Request.Context(), id)
+		if core.WriteErrorIf(c, http.StatusInternalServerError, err) {
 			return
 		}
 		c.JSON(http.StatusOK, updated)
@@ -175,7 +169,7 @@ func writeCandidateMutationError(c *gin.Context, err error, rules ...candidateMu
 			break
 		}
 	}
-	c.JSON(status, contracts.ErrorResponse{Error: err.Error()})
+	core.WriteError(c, status, err.Error())
 }
 
 func resolveCandidatePromotionField(requested *string, current string) string {
@@ -183,11 +177,6 @@ func resolveCandidatePromotionField(requested *string, current string) string {
 		return strings.TrimSpace(current)
 	}
 	return strings.TrimSpace(*requested)
-}
-
-func isHTTPURL(value string) bool {
-	parsed, err := url.Parse(value)
-	return err == nil && parsed.Host != "" && (parsed.Scheme == "http" || parsed.Scheme == "https")
 }
 
 // ResolveCollision handles POST /actresses/collisions/:id/resolve — user-only collision resolution with the four outcomes, applied atomically.
@@ -211,32 +200,24 @@ func ResolveCollision(deps ActressDeps) gin.HandlerFunc {
 		TargetActressID uint   `json:"target_actress_id"`
 	}
 	return func(c *gin.Context) {
-		id, err := strconv.ParseUint(c.Param("id"), 10, 64)
-		if err != nil || id == 0 {
-			c.JSON(http.StatusBadRequest, contracts.ErrorResponse{Error: "invalid collision id"})
+		id, ok := core.ParsePositiveUintParam(c, "id", "invalid collision id")
+		if !ok {
 			return
 		}
-		var req resolveRequest
-		if err := c.ShouldBindJSON(&req); err != nil {
-			c.JSON(http.StatusBadRequest, contracts.ErrorResponse{Error: err.Error()})
+		req, ok := core.BindJSON[resolveRequest](c)
+		if !ok || !requireActressDB(c, deps) {
 			return
 		}
-		if deps.DB == nil {
-			c.JSON(http.StatusInternalServerError, contracts.ErrorResponse{Error: databaseNotConfiguredError})
-			return
-		}
-		service := database.NewCollisionService(deps.DB)
-		remaining, err := service.Resolve(c.Request.Context(), uint(id), req.Resolution, req.TargetActressID)
+		remaining, err := database.NewCollisionService(deps.DB).Resolve(c.Request.Context(), id, req.Resolution, req.TargetActressID)
 		if err != nil {
-			if database.IsNotFound(err) {
-				c.JSON(http.StatusNotFound, contracts.ErrorResponse{Error: err.Error()})
-				return
+			status := http.StatusBadRequest
+			switch {
+			case database.IsNotFound(err):
+				status = http.StatusNotFound
+			case errors.Is(err, database.ErrCollisionNotOpen), errors.Is(err, database.ErrActressAliasOwnershipConflict), errors.Is(err, database.ErrActressAliasAmbiguous):
+				status = http.StatusConflict
 			}
-			if errors.Is(err, database.ErrCollisionNotOpen) || errors.Is(err, database.ErrActressAliasOwnershipConflict) || errors.Is(err, database.ErrActressAliasAmbiguous) {
-				c.JSON(http.StatusConflict, contracts.ErrorResponse{Error: err.Error()})
-				return
-			}
-			c.JSON(http.StatusBadRequest, contracts.ErrorResponse{Error: err.Error()})
+			core.WriteError(c, status, err.Error())
 			return
 		}
 		c.JSON(http.StatusOK, gin.H{"resolved": true, "remaining_open": remaining})
@@ -258,34 +239,45 @@ func ListCollisions(deps ActressDeps) gin.HandlerFunc {
 	return func(c *gin.Context) {
 		movieID := c.Query("movie_id")
 		if movieID == "" {
-			c.JSON(http.StatusBadRequest, contracts.ErrorResponse{Error: "movie_id is required"})
+			core.WriteError(c, http.StatusBadRequest, "movie_id is required")
 			return
 		}
 		collisions, err := deps.CreditCollisionRepo.ListOpenByMovie(c.Request.Context(), movieID)
-		if err != nil {
-			c.JSON(http.StatusInternalServerError, contracts.ErrorResponse{Error: err.Error()})
-			return
-		}
-		if deps.DB == nil {
-			c.JSON(http.StatusInternalServerError, contracts.ErrorResponse{Error: databaseNotConfiguredError})
+		if core.WriteErrorIf(c, http.StatusInternalServerError, err) || !requireActressDB(c, deps) {
 			return
 		}
 		actionContexts, err := database.NewCollisionService(deps.DB).ActionContexts(c.Request.Context(), collisions)
-		if err != nil {
-			c.JSON(http.StatusInternalServerError, contracts.ErrorResponse{Error: err.Error()})
+		if core.WriteErrorIf(c, http.StatusInternalServerError, err) {
 			return
 		}
-		response := make([]collisionResponse, 0, len(collisions))
-		for i := range collisions {
-			actionContext := actionContexts[collisions[i].ID]
-			response = append(response, collisionResponse{
-				CreditCollision:    collisions[i],
-				AllowedResolutions: actionContext.AllowedResolutions,
-				CurrentActressID:   actionContext.CurrentActressID,
-				CurrentActress:     actionContext.CurrentActress,
-			})
-		}
+		response := core.MapSlice(collisions, func(col models.CreditCollision) collisionResponse {
+			ac := actionContexts[col.ID]
+			return collisionResponse{
+				CreditCollision:    col,
+				AllowedResolutions: ac.AllowedResolutions,
+				CurrentActressID:   ac.CurrentActressID,
+				CurrentActress:     ac.CurrentActress,
+			}
+		})
 		c.JSON(http.StatusOK, collisionListResponse{Collisions: response})
+	}
+}
+
+func mutateCreditHandler[Req any](deps ActressDeps, apply func(context.Context, *database.CollisionService, uint, Req) error) gin.HandlerFunc {
+	return func(c *gin.Context) {
+		id, ok := core.ParsePositiveUintParam(c, "id", "invalid credit id")
+		if !ok {
+			return
+		}
+		req, ok := core.BindJSON[Req](c)
+		if !ok || !requireActressDB(c, deps) {
+			return
+		}
+		if err := apply(c.Request.Context(), database.NewCollisionService(deps.DB), id, req); err != nil {
+			core.WriteLookupRawError(c, err, err.Error())
+			return
+		}
+		c.JSON(http.StatusOK, gin.H{"ok": true})
 	}
 }
 
@@ -308,32 +300,9 @@ func UpdateCreditOverride(deps ActressDeps) gin.HandlerFunc {
 		OverrideName string `json:"override_name"`
 		UserOverride bool   `json:"user_override"`
 	}
-	return func(c *gin.Context) {
-		id, err := strconv.ParseUint(c.Param("id"), 10, 64)
-		if err != nil || id == 0 {
-			c.JSON(http.StatusBadRequest, contracts.ErrorResponse{Error: "invalid credit id"})
-			return
-		}
-		var req overrideRequest
-		if err := c.ShouldBindJSON(&req); err != nil {
-			c.JSON(http.StatusBadRequest, contracts.ErrorResponse{Error: err.Error()})
-			return
-		}
-		if deps.DB == nil {
-			c.JSON(http.StatusInternalServerError, contracts.ErrorResponse{Error: databaseNotConfiguredError})
-			return
-		}
-		service := database.NewCollisionService(deps.DB)
-		if err := service.UpdateCreditOverride(c.Request.Context(), uint(id), req.OverrideName, req.UserOverride); err != nil {
-			if database.IsNotFound(err) {
-				c.JSON(http.StatusNotFound, contracts.ErrorResponse{Error: err.Error()})
-				return
-			}
-			c.JSON(http.StatusInternalServerError, contracts.ErrorResponse{Error: err.Error()})
-			return
-		}
-		c.JSON(http.StatusOK, gin.H{"ok": true})
-	}
+	return mutateCreditHandler(deps, func(ctx context.Context, svc *database.CollisionService, id uint, req overrideRequest) error {
+		return svc.UpdateCreditOverride(ctx, id, req.OverrideName, req.UserOverride)
+	})
 }
 
 // SuppressCredit handles POST /actresses/credits/:id/suppress — user removal tombstone.
@@ -354,30 +323,7 @@ func SuppressCredit(deps ActressDeps) gin.HandlerFunc {
 	type suppressRequest struct {
 		Suppressed bool `json:"suppressed"`
 	}
-	return func(c *gin.Context) {
-		id, err := strconv.ParseUint(c.Param("id"), 10, 64)
-		if err != nil || id == 0 {
-			c.JSON(http.StatusBadRequest, contracts.ErrorResponse{Error: "invalid credit id"})
-			return
-		}
-		var req suppressRequest
-		if err := c.ShouldBindJSON(&req); err != nil {
-			c.JSON(http.StatusBadRequest, contracts.ErrorResponse{Error: err.Error()})
-			return
-		}
-		if deps.DB == nil {
-			c.JSON(http.StatusInternalServerError, contracts.ErrorResponse{Error: databaseNotConfiguredError})
-			return
-		}
-		service := database.NewCollisionService(deps.DB)
-		if err := service.SetCreditSuppressed(c.Request.Context(), uint(id), req.Suppressed); err != nil {
-			if database.IsNotFound(err) {
-				c.JSON(http.StatusNotFound, contracts.ErrorResponse{Error: err.Error()})
-				return
-			}
-			c.JSON(http.StatusInternalServerError, contracts.ErrorResponse{Error: err.Error()})
-			return
-		}
-		c.JSON(http.StatusOK, gin.H{"ok": true})
-	}
+	return mutateCreditHandler(deps, func(ctx context.Context, svc *database.CollisionService, id uint, req suppressRequest) error {
+		return svc.SetCreditSuppressed(ctx, id, req.Suppressed)
+	})
 }

@@ -170,25 +170,26 @@ func (r *APIRuntime) InvalidateProfileCache(profileID string) {
 	r.invalidateProfileCacheLocked(profileID)
 }
 
+func (r *APIRuntime) retireProfileEntryLocked(id string) {
+	if entry, ok := r.profileSnapshots[id]; ok {
+		if entry != nil && entry.registry != nil && r.deps != nil && r.deps.CoreDeps != nil {
+			r.deps.CoreDeps.RetireRegistry(entry.registry)
+		}
+		delete(r.profileSnapshots, id)
+	}
+}
+
 func (r *APIRuntime) invalidateProfileCacheLocked(profileID string) {
 	if len(r.profileSnapshots) == 0 {
 		return
 	}
 	if profileID == "" {
-		for id, entry := range r.profileSnapshots {
-			if entry != nil && entry.registry != nil && r.deps != nil && r.deps.CoreDeps != nil {
-				r.deps.CoreDeps.RetireRegistry(entry.registry)
-			}
-			delete(r.profileSnapshots, id)
+		for id := range r.profileSnapshots {
+			r.retireProfileEntryLocked(id)
 		}
 		return
 	}
-	if entry, ok := r.profileSnapshots[profileID]; ok {
-		if entry != nil && entry.registry != nil && r.deps != nil && r.deps.CoreDeps != nil {
-			r.deps.CoreDeps.RetireRegistry(entry.registry)
-		}
-		delete(r.profileSnapshots, profileID)
-	}
+	r.retireProfileEntryLocked(profileID)
 }
 
 // SnapshotForProfile returns a runtime snapshot configured for the given profile.
@@ -248,16 +249,7 @@ func (r *APIRuntime) SnapshotForProfile(ctx context.Context, profileID string) (
 	}
 	var batchJobFactory worker.BatchJobFactoryInterface
 	if wfFactory != nil && wfFactory.PosterGen() != nil {
-		matcherIface := newMatcherFromAPIConfig(apiCfg)
-		workerBatchCfg := workerBatchConfigFromAPIConfig(apiCfg)
-		batchJobFactory = worker.NewBatchJobFactory(
-			r.deps.JobStore,
-			nil,
-			matcherIface,
-			wfFactory.PosterGen(),
-			workerBatchCfg,
-			r.deps.EventEmitter,
-		)
+		batchJobFactory = r.newBatchJobFactory(apiCfg, wfFactory.PosterGen(), false)
 	}
 	posterMgr := newPosterManagerFromConfig(r.deps.GetFs(), mergedCfg, newReg)
 

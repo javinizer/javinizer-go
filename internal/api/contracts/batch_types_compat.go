@@ -21,20 +21,18 @@ func (r *BatchFileResult) UnmarshalJSON(data []byte) error {
 	if err := json.Unmarshal(data, aux); err != nil {
 		return err
 	}
-	if rawJSONPresent(aux.Movie) {
-		var m models.Movie
-		if err := json.Unmarshal(aux.Movie, &m); err != nil {
-			return fmt.Errorf("movie field: %w", err)
+	for _, src := range []struct {
+		raw  json.RawMessage
+		name string
+	}{{aux.Movie, "movie"}, {aux.Data, "legacy data"}} {
+		if rawJSONPresent(src.raw) {
+			var m models.Movie
+			if err := json.Unmarshal(src.raw, &m); err != nil {
+				return fmt.Errorf("%s field: %w", src.name, err)
+			}
+			r.Movie = MovieViewFromModel(&m)
+			return nil
 		}
-		r.Movie = MovieViewFromModel(&m)
-		return nil
-	}
-	if rawJSONPresent(aux.Data) {
-		var m models.Movie
-		if err := json.Unmarshal(aux.Data, &m); err != nil {
-			return fmt.Errorf("legacy data field: %w", err)
-		}
-		r.Movie = MovieViewFromModel(&m)
 	}
 	return nil
 }

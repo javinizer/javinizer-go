@@ -1,11 +1,13 @@
 package batch
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"net/http"
 
 	"github.com/gin-gonic/gin"
+
 	"github.com/javinizer/javinizer-go/internal/api/contracts"
 	"github.com/javinizer/javinizer-go/internal/api/core"
 	"github.com/javinizer/javinizer-go/internal/logging"
@@ -13,6 +15,29 @@ import (
 	"github.com/javinizer/javinizer-go/internal/scrape"
 	"github.com/javinizer/javinizer-go/internal/worker"
 )
+
+func beginBatchRescrapeEvidence(c *gin.Context, rt *core.APIRuntime, showOfflineEvidence bool, count int) (context.Context, func(), bool) {
+	scrapeCtx, releaseEvidence, err := rt.BeginOfflineScrapeEvidenceForFiles(c.Request.Context(), showOfflineEvidence, count)
+	if core.WriteErrorIf(c, http.StatusServiceUnavailable, err) {
+		return nil, nil, false
+	}
+	if showOfflineEvidence && scrapeCtx.Err() != nil {
+		releaseEvidence()
+		core.WriteError(c, http.StatusServiceUnavailable, "scrape cancelled")
+		return nil, nil, false
+	}
+	return scrapeCtx, releaseEvidence, true
+}
+
+func newRescrapeOrchestrator(rt *core.APIRuntime, snap *core.RuntimeSnapshot, broadcast ProgressBroadcaster) *RescrapeOrchestrator {
+	return NewRescrapeOrchestrator(RescrapeDeps{
+		JobStore:  rt.Deps().GetJobStore(),
+		WfFactory: &apiWorkflowFactory{snap: snap},
+		Persist:   rt.Deps().GetJobStore(),
+		Broadcast: broadcast,
+		ServerCtx: rt.ServerCtx(),
+	})
+}
 
 // @Summary Rescrape movie in batch job
 // @Description Rescrape a specific movie within a batch job using selected scrapers or manual search input
@@ -33,16 +58,12 @@ import (
 func rescrapeBatchMovie(rt *core.APIRuntime) gin.HandlerFunc {
 	return func(c *gin.Context) {
 		resultID := c.Param("resultId")
-
 		var req contracts.BatchRescrapeRequest
-		if err := bindSingleJSON(c, &req); err != nil {
-			c.JSON(http.StatusBadRequest, contracts.ErrorResponse{Error: err.Error()})
+		if core.WriteErrorIf(c, http.StatusBadRequest, bindSingleJSON(c, &req)) {
 			return
 		}
-
 		admitted, admissionErr := rt.AdmitOfflineEvidenceOperation(req.ShowOfflineEvidence)
-		if admissionErr != nil {
-			c.JSON(http.StatusServiceUnavailable, contracts.ErrorResponse{Error: admissionErr.Error()})
+		if core.WriteErrorIf(c, http.StatusServiceUnavailable, admissionErr) {
 			return
 		}
 		defer admitted()
@@ -51,7 +72,6 @@ func rescrapeBatchMovie(rt *core.APIRuntime) gin.HandlerFunc {
 			writeErrorResponse(c, httpStatus, false, errMsg)
 			return
 		}
-
 		ctrlJob, lease, ok := acquireRescrapeJob(c, rt.Deps().GetJobStore(), c.Param("id"), true)
 		if !ok {
 			return
@@ -59,8 +79,7 @@ func rescrapeBatchMovie(rt *core.APIRuntime) gin.HandlerFunc {
 		defer lease()
 
 		snap, snapErr := snapshotForJob(c.Request.Context(), rt, ctrlJob)
-		if snapErr != nil {
-			core.RespondInternalError(c, snapErr)
+		if core.WriteInternalErrorIf(c, snapErr) {
 			return
 		}
 
@@ -69,70 +88,50 @@ func rescrapeBatchMovie(rt *core.APIRuntime) gin.HandlerFunc {
 
 		result, filePath, found := ctrlJob.GetFileResultByResultID(resultID)
 		if !found {
-			c.JSON(http.StatusNotFound, contracts.ErrorResponse{Error: fmt.Sprintf("Result %s not found in job", resultID)})
+			core.WriteError(c, http.StatusNotFound, fmt.Sprintf("Result %s not found in job", resultID))
 			return
 		}
-
 		movieID := result.FileMatchInfo.MovieID
 		if result.Movie != nil && result.Movie.ID != "" {
 			movieID = result.Movie.ID
 		}
-
-		statusSnap := ctrlJob.GetStatus()
-		if rescrapeNotAllowed(statusSnap) {
+		if statusSnap := ctrlJob.GetStatus(); rescrapeNotAllowed(statusSnap) {
 			writeRescrapeUnavailable(c, statusSnap.Status, statusSnap.IsDeleted)
 			return
 		}
 
-		scrapeCtx, releaseEvidence, admissionErr := rt.BeginOfflineScrapeEvidenceForFiles(c.Request.Context(), req.ShowOfflineEvidence, 1)
-		if admissionErr != nil {
-			c.JSON(http.StatusServiceUnavailable, contracts.ErrorResponse{Error: admissionErr.Error()})
+		scrapeCtx, releaseEvidence, ok := beginBatchRescrapeEvidence(c, rt, req.ShowOfflineEvidence, 1)
+		if !ok {
 			return
 		}
 		defer releaseEvidence()
-		if req.ShowOfflineEvidence && scrapeCtx.Err() != nil {
-			c.JSON(http.StatusServiceUnavailable, contracts.ErrorResponse{Error: "scrape cancelled"})
-			return
-		}
 
 		if snap.BatchJobFactory() == nil {
-			c.JSON(http.StatusServiceUnavailable, contracts.ErrorResponse{Error: factoryUnavailableMessage})
+			core.WriteError(c, http.StatusServiceUnavailable, factoryUnavailableMessage)
 			return
 		}
-		orch := NewRescrapeOrchestrator(RescrapeDeps{
-			JobStore:  rt.Deps().GetJobStore(),
-			WfFactory: &apiWorkflowFactory{snap: snap},
-			Persist:   rt.Deps().GetJobStore(),
-			Broadcast: nil,
-			ServerCtx: rt.ServerCtx(),
-		})
-
-		rescrapeResult, err := orch.Rescrape(scrapeCtx, ctrlJob.GetID(), movieID, filePath, &req)
+		rescrapeResult, err := newRescrapeOrchestrator(rt, snap, nil).Rescrape(scrapeCtx, ctrlJob.GetID(), movieID, filePath, &req)
 		if err != nil {
 			writeRescrapeOpError(c, err)
 			return
 		}
 
 		rr := rescrapeResult.RescrapeResult
-		if rr.Status == models.RescrapeStatusGone {
+		switch rr.Status {
+		case models.RescrapeStatusGone:
 			writeErrorResponse(c, http.StatusGone, true, "Job was deleted during rescrape")
 			return
-		}
-
-		if rr.Status == models.RescrapeStatusConflict {
+		case models.RescrapeStatusConflict:
 			writeErrorResponse(c, http.StatusConflict, true, "File was concurrently rescraped, discarding stale result")
 			return
-		}
-
-		if rr.Status == models.RescrapeStatusFailed {
-			c.JSON(http.StatusUnprocessableEntity, contracts.ErrorResponse{Error: fmt.Sprintf("Rescrape failed: %s", rr.Error)})
+		case models.RescrapeStatusFailed:
+			core.WriteError(c, http.StatusUnprocessableEntity, fmt.Sprintf("Rescrape failed: %s", rr.Error))
 			return
 		}
 
 		logging.Infof("[Rescrape] Verified update for job %s, result %s (movieID=%s): status=%s",
 			ctrlJob.GetID(), resultID, movieID, rr.Status)
 
-		rev := rr.Revision
 		c.JSON(http.StatusOK, contracts.BatchRescrapeResponse{
 			Movie:                  contracts.MovieViewFromModel(rr.Movie),
 			OfflineEvidence:        rr.OfflineEvidence.Clone(),
@@ -140,7 +139,7 @@ func rescrapeBatchMovie(rt *core.APIRuntime) gin.HandlerFunc {
 			ActressSources:         rr.ActressSources,
 			TranslationWarning:     rr.TranslationWarning,
 			TranslationWarningCode: rr.TranslationWarningCode,
-			Revision:               rev,
+			Revision:               rr.Revision,
 			Revisions:              rr.Revisions,
 		})
 	}
@@ -152,7 +151,7 @@ func writeRescrapeOpError(c *gin.Context, err error) {
 		writeErrorResponse(c, http.StatusConflict, true, cfe.Error())
 		return
 	}
-	c.JSON(http.StatusInternalServerError, contracts.ErrorResponse{Error: fmt.Sprintf("Rescrape failed: %v", err)})
+	core.WriteError(c, http.StatusInternalServerError, fmt.Sprintf("Rescrape failed: %v", err))
 }
 
 func acquireRescrapeJob(c *gin.Context, jobStore worker.JobStoreInterface, jobID string, notFoundSkipped bool) (worker.ControlledJob, func(), bool) {

@@ -9,6 +9,7 @@ import (
 	"github.com/javinizer/javinizer-go/internal/api/core"
 	"github.com/javinizer/javinizer-go/internal/applyplan"
 	"github.com/javinizer/javinizer-go/internal/logging"
+	"github.com/javinizer/javinizer-go/internal/models"
 	"github.com/javinizer/javinizer-go/internal/operationmode"
 	"github.com/javinizer/javinizer-go/internal/worker"
 	"github.com/javinizer/javinizer-go/internal/worker/jobpersist"
@@ -35,53 +36,25 @@ func ListJobsUseCase(ctx context.Context, deps *core.APIDeps, input ListJobsInpu
 	}
 
 	total := len(jobs)
+	start, end := core.PaginationBounds(total, max(input.Limit, 0), max(input.Offset, 0))
+	pagedJobs := jobs[start:end]
 
-	if input.Offset < 0 {
-		input.Offset = 0
-	}
-	if input.Limit < 0 {
-		input.Limit = 0
-	}
-	if input.Offset > total {
-		input.Offset = total
-	}
-	end := input.Offset
-	if input.Limit > total-input.Offset {
-		end = total
-	} else {
-		end += input.Limit
-	}
-	pagedJobs := jobs[input.Offset:end]
-
-	jobIDs := make([]string, 0, len(pagedJobs))
-	for _, job := range pagedJobs {
-		jobIDs = append(jobIDs, job.ID)
-	}
-
-	var opCounts map[string]int64
-	var revertedCounts map[string]int64
-	var noopCounts map[string]int64
+	jobIDs := core.MapSlice(pagedJobs, func(job models.Job) string { return job.ID })
+	opCounts, revertedCounts, noopCounts := map[string]int64{}, map[string]int64{}, map[string]int64{}
 
 	if len(jobIDs) > 0 {
-		opCounts, err = deps.GetBatchFileOpRepo().CountByBatchJobIDs(ctx, jobIDs)
-		if err != nil {
+		if opCounts, err = deps.GetBatchFileOpRepo().CountByBatchJobIDs(ctx, jobIDs); err != nil {
 			logging.Errorf("Failed to count operations: %v", err)
 			return nil, fmt.Errorf("failed to retrieve operation counts")
 		}
-		revertedCounts, err = deps.GetBatchFileOpRepo().CountRevertedByBatchJobIDs(ctx, jobIDs)
-		if err != nil {
+		if revertedCounts, err = deps.GetBatchFileOpRepo().CountRevertedByBatchJobIDs(ctx, jobIDs); err != nil {
 			logging.Errorf("Failed to count reverted operations: %v", err)
 			return nil, fmt.Errorf("failed to retrieve revert counts")
 		}
-		noopCounts, err = deps.GetBatchFileOpRepo().CountNoOpByBatchJobIDs(ctx, jobIDs)
-		if err != nil {
+		if noopCounts, err = deps.GetBatchFileOpRepo().CountNoOpByBatchJobIDs(ctx, jobIDs); err != nil {
 			logging.Errorf("Failed to count noop operations: %v", err)
 			return nil, fmt.Errorf("failed to retrieve noop counts")
 		}
-	} else {
-		opCounts = make(map[string]int64)
-		revertedCounts = make(map[string]int64)
-		noopCounts = make(map[string]int64)
 	}
 
 	profileNames := make(map[string]string)
