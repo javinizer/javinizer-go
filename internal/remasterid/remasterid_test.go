@@ -7,219 +7,125 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-func TestTailMethodsAndCanonicalFormatting(t *testing.T) {
+func TestTailMethodsAndHelpers(t *testing.T) {
 	hd := Tail{Series: "rct", Number: "00156", Suffix: "z", Marker: "hd"}
-	assert.Equal(t, "h", hd.FoldedMarker())
-	assert.Equal(t, "H", hd.DisplayMarker())
-	assert.Equal(t, "156", hd.TrimmedNumber())
-	assert.Equal(t, "RCT-00156ZH", hd.CanonicalDisplayID())
-	assert.Equal(t, "rct\x00156\x00z\x00h", hd.IdentityKey())
+	assert.Equal(t, []string{"h", "H", "156", "RCT-00156ZH", "rct\x00156\x00z\x00h"}, []string{
+		hd.FoldedMarker(), hd.DisplayMarker(), hd.TrimmedNumber(), hd.CanonicalDisplayID(), hd.IdentityKey(),
+	})
+	ai := Tail{Series: "dv", Number: "818", Marker: "ai"}
+	assert.Equal(t, []string{"ai", "AI", "DV-818AI"}, []string{ai.FoldedMarker(), ai.DisplayMarker(), ai.CanonicalDisplayID()})
 
-	ai := Tail{Series: "dv", Number: "818", Suffix: "", Marker: "ai"}
-	assert.Equal(t, "ai", ai.FoldedMarker())
-	assert.Equal(t, "AI", ai.DisplayMarker())
-	assert.Equal(t, "DV-818AI", ai.CanonicalDisplayID())
+	checkStr := func(fn func(string) string, pairs [][2]string) {
+		for _, p := range pairs {
+			assert.Equal(t, p[1], fn(p[0]), p[0])
+		}
+	}
+	checkBool := func(fn func(string) bool, tVals, fVals []string) {
+		for _, s := range tVals {
+			assert.True(t, fn(s), s)
+		}
+		for _, s := range fVals {
+			assert.False(t, fn(s), s)
+		}
+	}
 
-	assert.Equal(t, "RCT-156H", CanonicalDisplayID("RCT-156-HD"))
-	assert.Equal(t, "DV-818AI", CanonicalDisplayID("dv-818ai"))
-	assert.Equal(t, "T-28123H", CanonicalDisplayID("T-28123-HD"))
-	assert.Equal(t, "T28-123H", CanonicalDisplayID("T28-123-HD"))
-	assert.Equal(t, "T-281234H", CanonicalDisplayID("t281234h"))
-	assert.Equal(t, "PLAIN", CanonicalDisplayID("plain"))
+	checkStr(CanonicalDisplayID, [][2]string{{"RCT-156-HD", "RCT-156H"}, {"dv-818ai", "DV-818AI"}, {"T-28123-HD", "T-28123H"}, {"T28-123-HD", "T28-123H"}, {"t281234h", "T-281234H"}, {"plain", "PLAIN"}})
+	checkStr(TrimNumberZeros, [][2]string{{"00156", "156"}, {"000", "0"}, {"", "0"}})
+	checkStr(FoldMarker, [][2]string{{"hd", "h"}, {"HD", "H"}, {"ai", "ai"}, {"AI", "AI"}})
+	checkStr(CompactSeparators, [][2]string{{" RCT-156_H! ", "rct156h!"}})
+	checkStr(CompactAlnum, [][2]string{{" RCT-156_H! ", "rct156h"}})
+	checkStr(StripChannelPrefix, [][2]string{{"h_003abc00123hd", "003abc00123hd"}, {"rct-156-hd", "rct-156-hd"}})
+	checkStr(StripRentalSuffix, [][2]string{{"118abp00420r", "118abp00420"}, {"1rct00156hr", "1rct00156h"}, {"1rct00156hdr", "1rct00156hd"}, {"dv00899air", "dv00899ai"}, {"h_003abc00123hdr", "h_003abc00123hd"}, {"ABW-121-HDR", "abw-121-hdr"}, {"dv00899ar", "dv00899ar"}, {"r", "r"}})
+	checkStr(StripRentalSuffixPreserveCase, [][2]string{{" 1RCT00156HR ", "1RCT00156H"}, {" DV-818AI ", "DV-818AI"}})
+	checkStr(NormalizeCIDPadding, [][2]string{{"1rct00156h", "1rct156h"}, {"h_003abc00123hd", "h_003abc123hd"}, {"1abc00000h", "1abc0h"}, {"1rct00156", "1rct00156"}})
+	checkStr(FoldCompactDisplay, [][2]string{{"RCT-00156-HD", "rct156h"}, {"DV-00818-AI", "dv818ai"}})
+
+	checkBool(T28TailDecodesTSeries, []string{"123", "1234"}, []string{"00123", "12"})
+	checkBool(IsProvenT28Prefix, []string{"9", "1", "h_003"}, []string{"55"})
+	checkBool(HasSeparator, []string{"RCT-156", "RCT\u00a0156"}, []string{"rct156"})
+	checkBool(IsUnderscoreCID, []string{"h_003abc00123hd"}, []string{"abc-123"})
+	checkBool(IsCompactOrChannelCID, []string{"h_003abc00123hd", "1rct00156h"}, []string{"RCT-156-HD"})
+	checkBool(IsRawCIDShape, []string{"h_003abc00123hd", "1rct00156h", "lulu00441ai", "t28123h"}, []string{"RCT-156H", "abc12345h", "t281234h"})
 }
 
-func TestHelpers(t *testing.T) {
-	assert.True(t, T28TailDecodesTSeries("123"))
-	assert.True(t, T28TailDecodesTSeries("1234"))
-	assert.False(t, T28TailDecodesTSeries("00123"))
-	assert.False(t, T28TailDecodesTSeries("12"))
-
-	assert.True(t, IsProvenT28Prefix("9"))
-	assert.True(t, IsProvenT28Prefix("1"))
-	assert.True(t, IsProvenT28Prefix("h_003"))
-	assert.False(t, IsProvenT28Prefix("55"))
-
-	assert.Equal(t, "156", TrimNumberZeros("00156"))
-	assert.Equal(t, "0", TrimNumberZeros("000"))
-	assert.Equal(t, "0", TrimNumberZeros(""))
-
-	assert.Equal(t, "h", FoldMarker("hd"))
-	assert.Equal(t, "H", FoldMarker("HD"))
-	assert.Equal(t, "ai", FoldMarker("ai"))
-	assert.Equal(t, "AI", FoldMarker("AI"))
-
-	assert.True(t, HasSeparator("RCT-156"))
-	assert.True(t, HasSeparator("RCT\u00a0156"))
-	assert.False(t, HasSeparator("rct156"))
-
-	assert.Equal(t, "rct156h!", CompactSeparators(" RCT-156_H! "))
-	assert.Equal(t, "rct156h", CompactAlnum(" RCT-156_H! "))
-
-	assert.True(t, IsUnderscoreCID("h_003abc00123hd"))
-	assert.False(t, IsUnderscoreCID("abc-123"))
-	assert.True(t, IsCompactOrChannelCID("h_003abc00123hd"))
-	assert.True(t, IsCompactOrChannelCID("1rct00156h"))
-	assert.False(t, IsCompactOrChannelCID("RCT-156-HD"))
-
-	assert.Equal(t, "003abc00123hd", StripChannelPrefix("h_003abc00123hd"))
-	assert.Equal(t, "rct-156-hd", StripChannelPrefix("rct-156-hd"))
-
-	assert.True(t, IsRawCIDShape("h_003abc00123hd"))
-	assert.True(t, IsRawCIDShape("1rct00156h"))
-	assert.True(t, IsRawCIDShape("lulu00441ai"))
-	assert.True(t, IsRawCIDShape("t28123h"))
-	assert.False(t, IsRawCIDShape("RCT-156H"))
-	assert.False(t, IsRawCIDShape("abc12345h"))
-	assert.False(t, IsRawCIDShape("t281234h"))
-}
-
-func TestStripRentalSuffix(t *testing.T) {
-	assert.Equal(t, "118abp00420", StripRentalSuffix("118abp00420r"))
-	assert.Equal(t, "1rct00156h", StripRentalSuffix("1rct00156hr"))
-	assert.Equal(t, "1rct00156hd", StripRentalSuffix("1rct00156hdr"))
-	assert.Equal(t, "dv00899ai", StripRentalSuffix("dv00899air"))
-	assert.Equal(t, "h_003abc00123hd", StripRentalSuffix("h_003abc00123hdr"))
-	assert.Equal(t, "abw-121-hdr", StripRentalSuffix("ABW-121-HDR"))
-	assert.Equal(t, "dv00899ar", StripRentalSuffix("dv00899ar"))
-	assert.Equal(t, "r", StripRentalSuffix("r"))
-
-	assert.Equal(t, "1RCT00156H", StripRentalSuffixPreserveCase(" 1RCT00156HR "))
-	assert.Equal(t, "DV-818AI", StripRentalSuffixPreserveCase(" DV-818AI "))
-}
-
-func TestSplitAndParseTail(t *testing.T) {
+func TestSplitParseAndMatching(t *testing.T) {
 	series, rest, ok := SplitSeparatorSeriesTail("t-28123-hd")
 	require.True(t, ok)
-	assert.Equal(t, "t", series)
-	assert.Equal(t, "28123hd", rest)
+	assert.Equal(t, [2]string{"t", "28123hd"}, [2]string{series, rest})
+	for _, bad := range []string{"t28123hd", "???-156h"} {
+		_, _, ok = SplitSeparatorSeriesTail(bad)
+		assert.False(t, ok, bad)
+	}
 
-	_, _, ok = SplitSeparatorSeriesTail("t28123hd")
-	assert.False(t, ok)
-	_, _, ok = SplitSeparatorSeriesTail("???-156h")
-	assert.False(t, ok)
+	for _, tc := range []struct {
+		in   string
+		want Tail
+		ok   bool
+	}{
+		{"T-28123-HD", Tail{Series: "t", Number: "28123", Marker: "hd"}, true},
+		{"T28-123-HD", Tail{Series: "t28", Number: "123", Marker: "hd"}, true},
+		{"t28123h", Tail{Series: "t", Number: "28123", Marker: "h"}, true},
+		{"h_003t28123h", Tail{Series: "t28", Number: "123", Marker: "h"}, true},
+		{"ABW-121-HDR", Tail{}, false},
+	} {
+		got, ok := ParseTail(tc.in)
+		assert.Equal(t, tc.ok, ok, tc.in)
+		if tc.ok {
+			assert.Equal(t, tc.want, got, tc.in)
+		}
+	}
 
-	tail, ok := ParseTail("T-28123-HD")
-	require.True(t, ok)
-	assert.Equal(t, Tail{Series: "t", Number: "28123", Suffix: "", Marker: "hd"}, tail)
+	checkPair := func(fn func(string, string) bool, tPairs, fPairs [][2]string) {
+		for _, p := range tPairs {
+			assert.True(t, fn(p[0], p[1]), p)
+		}
+		for _, p := range fPairs {
+			assert.False(t, fn(p[0], p[1]), p)
+		}
+	}
+	checkPair(AnchoredCIDSeriesMatches,
+		[][2]string{{"t28123h", "t"}, {"9t28123h", "t28"}, {"h_003t28123h", "t28"}, {"1rct00156h", "rct"}},
+		[][2]string{{"t28123h", "t28"}, {"9t28123h", "t"}, {"t28123", "t"}})
+	checkPair(RawCIDEqual,
+		[][2]string{{"1rct00156h", "1rct156h"}, {"55t28123h", "55T28123HR"}},
+		[][2]string{{"55t28123h", "55t2800123h"}, {"1t2800123h", "55t28123h"}})
+	checkPair(DisplayIDsMatch,
+		[][2]string{{"RCT-156-HD", "RCT-00156H"}, {"PLAIN-123", "plain123"}},
+		[][2]string{{"T-28123-HD", "T28-123-HD"}})
+	checkPair(RawDisplayMatchesCID,
+		[][2]string{{"1rct00156h", "RCT-156-HD"}, {"dv00899ai", "DV-818-AI"}, {"55t28123h", "T-28123-HD"}, {"55t28123h", "T28-123-HD"}},
+		[][2]string{{"1rct00156h", "RCT-157-HD"}, {"dv00899ai", "ABC-818-AI"}, {"plain", "RCT-156-HD"}, {"55t28123h", "55t28123h"}})
 
-	tail, ok = ParseTail("T28-123-HD")
-	require.True(t, ok)
-	assert.Equal(t, Tail{Series: "t28", Number: "123", Suffix: "", Marker: "hd"}, tail)
+	for _, in := range []string{"55t28123h", "h_999t28123hd"} {
+		tail, unproven := UnprovenT28CIDNumber(in)
+		assert.True(t, unproven, in)
+		assert.Equal(t, "123", tail, in)
+	}
+	for _, in := range []string{"9t28123h", "1t28123h", "h_003t28123h", "1rct00156h"} {
+		_, unproven := UnprovenT28CIDNumber(in)
+		assert.False(t, unproven, in)
+	}
 
-	tail, ok = ParseTail("t28123h")
-	require.True(t, ok)
-	assert.Equal(t, Tail{Series: "t", Number: "28123", Suffix: "", Marker: "h"}, tail)
+	for _, tc := range [][3]string{{"rct00156zh", "h", "z"}, {"rct00156ehd", "h", "e"}, {"dv00899ai", "ai", ""}} {
+		folded, suf, ok := ParseAnchoredMarkerCID(tc[0])
+		require.True(t, ok, tc[0])
+		assert.Equal(t, [2]string{tc[1], tc[2]}, [2]string{folded, suf})
+	}
+	for _, bad := range []string{"rct00156", "rct00156v", "rct00156uh"} {
+		_, _, ok := ParseAnchoredMarkerCID(bad)
+		assert.False(t, ok, bad)
+	}
 
-	tail, ok = ParseTail("h_003t28123h")
-	require.True(t, ok)
-	assert.Equal(t, Tail{Series: "t28", Number: "123", Suffix: "", Marker: "h"}, tail)
-
-	_, ok = ParseTail("ABW-121-HDR")
-	assert.False(t, ok)
-}
-
-func TestAnchoredSeriesAndUnprovenT28(t *testing.T) {
-	assert.True(t, AnchoredCIDSeriesMatches("t28123h", "t"))
-	assert.False(t, AnchoredCIDSeriesMatches("t28123h", "t28"))
-	assert.True(t, AnchoredCIDSeriesMatches("9t28123h", "t28"))
-	assert.False(t, AnchoredCIDSeriesMatches("9t28123h", "t"))
-	assert.True(t, AnchoredCIDSeriesMatches("h_003t28123h", "t28"))
-	assert.True(t, AnchoredCIDSeriesMatches("1rct00156h", "rct"))
-	assert.False(t, AnchoredCIDSeriesMatches("t28123", "t"))
-
-	tail, unproven := UnprovenT28CIDNumber("55t28123h")
-	assert.True(t, unproven)
-	assert.Equal(t, "123", tail)
-
-	tail, unproven = UnprovenT28CIDNumber("h_999t28123hd")
-	assert.True(t, unproven)
-	assert.Equal(t, "123", tail)
-
-	_, unproven = UnprovenT28CIDNumber("9t28123h")
-	assert.False(t, unproven)
-	_, unproven = UnprovenT28CIDNumber("1t28123h")
-	assert.False(t, unproven)
-	_, unproven = UnprovenT28CIDNumber("h_003t28123h")
-	assert.False(t, unproven)
-	_, unproven = UnprovenT28CIDNumber("1rct00156h")
-	assert.False(t, unproven)
-}
-
-func TestParseAnchoredMarkerCIDAndPadding(t *testing.T) {
-	folded, suffix, ok := ParseAnchoredMarkerCID("rct00156zh")
-	require.True(t, ok)
-	assert.Equal(t, "h", folded)
-	assert.Equal(t, "z", suffix)
-
-	folded, suffix, ok = ParseAnchoredMarkerCID("rct00156ehd")
-	require.True(t, ok)
-	assert.Equal(t, "h", folded)
-	assert.Equal(t, "e", suffix)
-
-	folded, suffix, ok = ParseAnchoredMarkerCID("dv00899ai")
-	require.True(t, ok)
-	assert.Equal(t, "ai", folded)
-	assert.Equal(t, "", suffix)
-
-	_, _, ok = ParseAnchoredMarkerCID("rct00156")
-	assert.False(t, ok)
-	_, _, ok = ParseAnchoredMarkerCID("rct00156v")
-	assert.False(t, ok)
-	_, _, ok = ParseAnchoredMarkerCID("rct00156uh")
-	assert.False(t, ok)
-
-	assert.Equal(t, "1rct156h", NormalizeCIDPadding("1rct00156h"))
-	assert.Equal(t, "h_003abc123hd", NormalizeCIDPadding("h_003abc00123hd"))
-	assert.Equal(t, "1abc0h", NormalizeCIDPadding("1abc00000h"))
-	assert.Equal(t, "1rct00156", NormalizeCIDPadding("1rct00156"))
-
-	assert.True(t, RawCIDEqual("1rct00156h", "1rct156h"))
-	assert.True(t, RawCIDEqual("55t28123h", "55T28123HR"))
-	assert.False(t, RawCIDEqual("55t28123h", "55t2800123h"))
-	assert.False(t, RawCIDEqual("1t2800123h", "55t28123h"))
-}
-
-func TestDisplayAndRawMatching(t *testing.T) {
-	assert.True(t, DisplayIDsMatch("RCT-156-HD", "RCT-00156H"))
-	assert.False(t, DisplayIDsMatch("T-28123-HD", "T28-123-HD"))
-	assert.True(t, DisplayIDsMatch("PLAIN-123", "plain123"))
-	assert.Equal(t, "rct156h", FoldCompactDisplay("RCT-00156-HD"))
-	assert.Equal(t, "dv818ai", FoldCompactDisplay("DV-00818-AI"))
-
-	assert.True(t, RawDisplayMatchesCID("1rct00156h", "RCT-156-HD"))
-	assert.False(t, RawDisplayMatchesCID("1rct00156h", "RCT-157-HD"))
-	assert.True(t, RawDisplayMatchesCID("dv00899ai", "DV-818-AI"))
-	assert.False(t, RawDisplayMatchesCID("dv00899ai", "ABC-818-AI"))
-	assert.False(t, RawDisplayMatchesCID("plain", "RCT-156-HD"))
-	assert.True(t, RawDisplayMatchesCID("55t28123h", "T-28123-HD"))
-	assert.True(t, RawDisplayMatchesCID("55t28123h", "T28-123-HD"))
-	assert.False(t, RawDisplayMatchesCID("55t28123h", "55t28123h"))
-}
-
-func TestCatalogPrefixAndSplitMarkerTailUpper(t *testing.T) {
-	assert.Equal(t, "RCT", StripCompactCatalogPrefix("1", "RCT"))
-	assert.Equal(t, "RCT", StripCompactCatalogPrefix("1038", "RCT"))
-	assert.Equal(t, "12345RCT", StripCompactCatalogPrefix("12345", "RCT"))
-	assert.Equal(t, "RCT", StripCompactCatalogPrefix("", "RCT"))
-
-	base, suf, marker, ok := SplitMarkerTailUpper("IPX535ZHHD")
-	require.True(t, ok)
-	assert.Equal(t, "IPX535", base)
-	assert.Equal(t, "Z", suf)
-	assert.Equal(t, "H", marker)
-
-	base, suf, marker, ok = SplitMarkerTailUpper("DV818EAI")
-	require.True(t, ok)
-	assert.Equal(t, "DV818", base)
-	assert.Equal(t, "E", suf)
-	assert.Equal(t, "AI", marker)
-
-	_, _, _, ok = SplitMarkerTailUpper("IPX535")
-	assert.False(t, ok)
-	_, _, _, ok = SplitMarkerTailUpper("AI")
-	assert.False(t, ok)
-	_, _, _, ok = SplitMarkerTailUpper("IPX535Z")
-	assert.False(t, ok)
-	_, _, _, ok = SplitMarkerTailUpper("IPX535HX")
-	assert.False(t, ok)
+	for _, tc := range [][3]string{{"1", "RCT", "RCT"}, {"1038", "RCT", "RCT"}, {"12345", "RCT", "12345RCT"}, {"", "RCT", "RCT"}} {
+		assert.Equal(t, tc[2], StripCompactCatalogPrefix(tc[0], tc[1]))
+	}
+	for _, tc := range [][4]string{{"IPX535ZHHD", "IPX535", "Z", "H"}, {"DV818EAI", "DV818", "E", "AI"}} {
+		base, suf, marker, ok := SplitMarkerTailUpper(tc[0])
+		require.True(t, ok, tc[0])
+		assert.Equal(t, [3]string{tc[1], tc[2], tc[3]}, [3]string{base, suf, marker})
+	}
+	for _, bad := range []string{"IPX535", "AI", "IPX535Z", "IPX535HX"} {
+		_, _, _, ok := SplitMarkerTailUpper(bad)
+		assert.False(t, ok, bad)
+	}
 }

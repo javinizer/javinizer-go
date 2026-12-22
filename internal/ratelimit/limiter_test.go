@@ -2,260 +2,201 @@ package ratelimit
 
 import (
 	"context"
+	"sort"
 	"sync"
 	"testing"
+	"testing/synctest"
 	"time"
+
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 )
 
-func TestLimiter_ZeroDelay(t *testing.T) {
-	limiter := NewLimiter(0)
-	start := time.Now()
-	err := limiter.Wait(context.Background())
-	elapsed := time.Since(start)
-
-	if err != nil {
-		t.Errorf("expected no error, got %v", err)
-	}
-	if elapsed > 10*time.Millisecond {
-		t.Errorf("zero delay should return immediately, took %v", elapsed)
-	}
+type observedWaitCtx struct {
+	context.Context
+	waiting chan struct{}
+	once    sync.Once
 }
 
-func TestLimiter_DelayCausesWait(t *testing.T) {
-	if testing.Short() {
-		t.Skip("skipping slow test in short mode")
-	}
-
-	delay := 50 * time.Millisecond
-	limiter := NewLimiter(delay)
-
-	start := time.Now()
-	_ = limiter.Wait(context.Background())
-	firstElapsed := time.Since(start)
-
-	start = time.Now()
-	_ = limiter.Wait(context.Background())
-	secondElapsed := time.Since(start)
-
-	if firstElapsed > 10*time.Millisecond {
-		t.Errorf("first call should return immediately, took %v", firstElapsed)
-	}
-	if secondElapsed < delay-10*time.Millisecond {
-		t.Errorf("second call should wait at least %v, only waited %v", delay, secondElapsed)
-	}
-	if secondElapsed > delay+30*time.Millisecond {
-		t.Errorf("second call should not wait much longer than %v, waited %v", delay, secondElapsed)
-	}
+func (c *observedWaitCtx) Done() <-chan struct{} {
+	c.once.Do(func() { close(c.waiting) })
+	return c.Context.Done()
 }
 
-func TestLimiter_ContextCancellation(t *testing.T) {
-	if testing.Short() {
-		t.Skip("skipping slow test in short mode")
-	}
-
-	delay := 100 * time.Millisecond
-	limiter := NewLimiter(delay)
-	_ = limiter.Wait(context.Background())
-
+func startObservedWait(t *testing.T, l *Limiter) (context.CancelFunc, <-chan error) {
+	t.Helper()
 	ctx, cancel := context.WithCancel(context.Background())
-	go func() {
+	obs := &observedWaitCtx{Context: ctx, waiting: make(chan struct{})}
+	res, done := make(chan error, 1), make(chan struct{})
+	go func() { defer close(done); res <- l.Wait(obs) }()
+	t.Cleanup(func() { cancel(); <-done })
+	<-obs.waiting
+	return cancel, res
+}
+
+func scheduleOf(l *Limiter) time.Time {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return l.nextAllowedTime
+}
+
+func TestLimiter_TimingAndConcurrency(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		var nilLimiter *Limiter
+		require.NoError(t, nilLimiter.Wait(context.Background()))
+		nilLimiter.Cooldown(10*time.Millisecond, 5*time.Millisecond)
+
+		zero, start := NewLimiter(0), time.Now()
+		require.NoError(t, zero.Wait(context.Background()))
+		assert.Zero(t, time.Since(start))
+
+		delay := 50 * time.Millisecond
+		l, t0 := NewLimiter(delay), time.Now()
+		require.NoError(t, l.Wait(context.Background()))
+		assert.Zero(t, time.Since(t0))
+		require.NoError(t, l.Wait(context.Background()))
+		assert.Equal(t, delay, time.Since(t0))
+
+		t1 := time.Now()
+		var wg sync.WaitGroup
+		for range 4 {
+			wg.Go(func() { require.NoError(t, l.Wait(context.Background())) })
+		}
+		wg.Wait()
+		assert.Equal(t, 4*delay, time.Since(t1))
+	})
+}
+
+func TestLimiter_CancellationAndRollback(t *testing.T) {
+	for _, state := range []string{"unused", "available", "queued"} {
+		for _, expired := range []bool{false, true} {
+			l := NewLimiter(time.Hour)
+			if state == "available" {
+				l.nextAllowedTime = time.Now().Add(-time.Hour)
+			} else if state == "queued" {
+				l.nextAllowedTime = time.Now().Add(time.Hour)
+			}
+			before := l.nextAllowedTime
+			ctx, cancel := context.WithCancel(context.Background())
+			wantErr := context.Canceled
+			if expired {
+				cancel()
+				ctx, cancel = context.WithDeadline(context.Background(), time.Now().Add(-time.Hour))
+				wantErr = context.DeadlineExceeded
+			}
+			cancel()
+			require.ErrorIs(t, l.Wait(ctx), wantErr)
+			require.Equal(t, before, l.nextAllowedTime)
+			if state != "queued" {
+				require.NoError(t, l.Wait(context.Background()))
+			}
+		}
+	}
+
+	l := NewLimiter(time.Hour)
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	started, res := make(chan struct{}), make(chan error, 1)
+	l.mu.Lock()
+	go func() { close(started); res <- l.Wait(ctx) }()
+	<-started
+	cancel()
+	l.mu.Unlock()
+	require.ErrorIs(t, <-res, context.Canceled)
+	require.True(t, l.nextAllowedTime.IsZero())
+
+	require.NoError(t, l.Wait(context.Background()))
+	granted := scheduleOf(l)
+	cTail, rTail := startObservedWait(t, l)
+	cTail()
+	require.ErrorIs(t, <-rTail, context.Canceled)
+	require.Equal(t, granted, scheduleOf(l))
+
+	c1, r1 := startObservedWait(t, l)
+	c2, r2 := startObservedWait(t, l)
+	c1()
+	require.ErrorIs(t, <-r1, context.Canceled)
+	require.Equal(t, granted.Add(2*time.Hour), scheduleOf(l))
+	c2()
+	require.ErrorIs(t, <-r2, context.Canceled)
+	require.Equal(t, granted.Add(time.Hour), scheduleOf(l))
+
+	for _, later := range []bool{false, true} {
+		synctest.Test(t, func(t *testing.T) {
+			now, delay := time.Now(), time.Minute
+			slot := now.Add(-time.Second)
+			l := NewLimiter(delay)
+			l.nextAllowedTime = slot.Add(delay)
+			if later {
+				l.nextAllowedTime = l.nextAllowedTime.Add(delay)
+			}
+			before := l.nextAllowedTime
+			ctx, cancel := context.WithCancel(context.Background())
+			cancel()
+			require.ErrorIs(t, l.waitForReservedSlot(ctx, slot, delay, delay), context.Canceled)
+			if later {
+				require.Equal(t, before, scheduleOf(l))
+			} else {
+				require.Equal(t, now, scheduleOf(l))
+				require.NoError(t, l.Wait(context.Background()))
+				require.Equal(t, now.Add(delay), scheduleOf(l))
+			}
+		})
+	}
+}
+
+func TestLimiter_CooldownAndRollbackSafety(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		l := NewLimiter(0)
+		l.Cooldown(0, 5*time.Millisecond)
+		require.NoError(t, l.Wait(context.Background()))
+
+		wait, stagger, start := 40*time.Millisecond, 20*time.Millisecond, time.Now()
+		l.Cooldown(wait, stagger)
+		completions := make([]time.Duration, 3)
+		var wg sync.WaitGroup
+		for i := range completions {
+			wg.Go(func() { require.NoError(t, l.Wait(context.Background())); completions[i] = time.Since(start) })
+		}
+		wg.Wait()
+		sort.Slice(completions, func(i, j int) bool { return completions[i] < completions[j] })
+		assert.Equal(t, []time.Duration{wait, wait + stagger, wait + 2*stagger}, completions)
+
+		l.Cooldown(5*time.Millisecond, 5*time.Millisecond)
+		l.mu.Lock()
+		assert.Equal(t, stagger, l.delay)
+		l.mu.Unlock()
+	})
+
+	synctest.Test(t, func(t *testing.T) {
+		l := NewLimiter(40 * time.Millisecond)
+		require.NoError(t, l.Wait(context.Background()))
+		start, done := time.Now(), make(chan time.Duration, 1)
+		go func() { require.NoError(t, l.Wait(context.Background())); done <- time.Since(start) }()
 		time.Sleep(10 * time.Millisecond)
-		cancel()
-	}()
+		l.Cooldown(100*time.Millisecond, 40*time.Millisecond)
+		assert.GreaterOrEqual(t, <-done, 110*time.Millisecond)
+	})
 
-	start := time.Now()
-	err := limiter.Wait(ctx)
-	elapsed := time.Since(start)
+	l := NewLimiter(time.Hour)
+	require.NoError(t, l.Wait(context.Background()))
+	cancel, res := startObservedWait(t, l)
+	l.Cooldown(90*time.Minute, time.Hour)
+	l.mu.Lock()
+	floor := l.cooldownUntil
+	l.mu.Unlock()
+	cancel()
+	require.ErrorIs(t, <-res, context.Canceled)
+	assert.False(t, scheduleOf(l).Before(floor))
 
-	if err != context.Canceled {
-		t.Errorf("expected context.Canceled, got %v", err)
-	}
-	if elapsed > 50*time.Millisecond {
-		t.Errorf("should return quickly on cancellation, took %v", elapsed)
-	}
-}
-
-func TestLimiter_ConcurrentCalls(t *testing.T) {
-	if testing.Short() {
-		t.Skip("skipping slow test in short mode")
-	}
-
-	delay := 50 * time.Millisecond
-	limiter := NewLimiter(delay)
-
-	const numGoroutines = 5
-	start := make(chan struct{})
-	var wg sync.WaitGroup
-	wg.Add(numGoroutines)
-
-	for i := 0; i < numGoroutines; i++ {
-		go func() {
-			defer wg.Done()
-			<-start
-			_ = limiter.Wait(context.Background())
-		}()
-	}
-
-	t0 := time.Now()
-	close(start)
-	wg.Wait()
-	elapsed := time.Since(t0)
-
-	minExpected := time.Duration(numGoroutines-1) * delay
-	if elapsed < minExpected-20*time.Millisecond {
-		t.Errorf("total elapsed %v should be at least %v for %d sequential rate-limited calls", elapsed, minExpected, numGoroutines)
-	}
-}
-
-func TestLimiter_CancellationUnderContention(t *testing.T) {
-	if testing.Short() {
-		t.Skip("skipping slow test in short mode")
-	}
-
-	delay := 100 * time.Millisecond
-	limiter := NewLimiter(delay)
-
-	ctx1 := context.Background()
-	err1 := make(chan error, 1)
-	go func() {
-		err1 <- limiter.Wait(ctx1)
-	}()
-
-	time.Sleep(10 * time.Millisecond)
-
-	ctx2, cancel2 := context.WithCancel(context.Background())
-	err2 := make(chan error, 1)
-	go func() {
-		err2 <- limiter.Wait(ctx2)
-	}()
-
-	ctx3, cancel3 := context.WithCancel(context.Background())
-	err3 := make(chan error, 1)
-	go func() {
-		err3 <- limiter.Wait(ctx3)
-	}()
-
-	time.Sleep(10 * time.Millisecond)
-	cancel2()
-
-	select {
-	case err := <-err2:
-		if err != context.Canceled {
-			t.Errorf("expected context.Canceled, got %v", err)
-		}
-	case <-time.After(50 * time.Millisecond):
-		t.Error("cancellation should be observed quickly, not blocked by first waiter")
-	}
-
-	cancel3()
-	select {
-	case err := <-err3:
-		if err != context.Canceled {
-			t.Errorf("expected context.Canceled, got %v", err)
-		}
-	case <-time.After(50 * time.Millisecond):
-		t.Error("third waiter cancellation should be observed quickly")
-	}
-
-	if err := <-err1; err != nil {
-		t.Errorf("first waiter should complete successfully: %v", err)
-	}
-}
-
-// TestLimiter_CancelDoesNotShortenOthersWait verifies the rollback logic is correct.
-// This tests the fix for the bug where cancellation could erase other waiters' slots.
-func TestLimiter_CancelDoesNotShortenOthersWait(t *testing.T) {
-	if testing.Short() {
-		t.Skip("skipping slow test in short mode")
-	}
-
-	delay := 50 * time.Millisecond
-	limiter := NewLimiter(delay)
-
-	// First call returns immediately and sets nextAllowedTime
-	_ = limiter.Wait(context.Background())
-
-	var wg sync.WaitGroup
-	result1 := make(chan time.Duration, 1)
-	result2 := make(chan time.Duration, 1)
-	result3 := make(chan time.Duration, 1)
-
-	ctx2, cancel2 := context.WithCancel(context.Background())
-
-	// Use a barrier to start all waiters at once
-	start := make(chan struct{})
-
-	// Waiter 1
-	wg.Add(1)
-	go func() {
-		defer wg.Done()
-		<-start
-		t0 := time.Now()
-		err := limiter.Wait(context.Background())
-		result1 <- time.Since(t0)
-		if err != nil {
-			t.Errorf("waiter1 unexpected error: %v", err)
-		}
-	}()
-
-	// Waiter 2 - will cancel
-	wg.Add(1)
-	go func() {
-		defer wg.Done()
-		<-start
-		t0 := time.Now()
-		err := limiter.Wait(ctx2)
-		select {
-		case result2 <- time.Since(t0):
-		default:
-		}
-		if err != context.Canceled {
-			t.Errorf("waiter2 expected Canceled, got: %v", err)
-		}
-	}()
-
-	// Waiter 3
-	wg.Add(1)
-	go func() {
-		defer wg.Done()
-		<-start
-		t0 := time.Now()
-		err := limiter.Wait(context.Background())
-		result3 <- time.Since(t0)
-		if err != nil {
-			t.Errorf("waiter3 unexpected error: %v", err)
-		}
-	}()
-
-	// Start all waiters at once
-	close(start)
-
-	// Let them queue up
-	time.Sleep(10 * time.Millisecond)
-
-	// Cancel waiter2
-	cancel2()
-
-	// Wait for all to complete
-	wg.Wait()
-
-	elapsed1 := <-result1
-	elapsed2 := <-result2
-	elapsed3 := <-result3
-
-	// The key invariant: waiter1 + waiter3 must account for at least 2*delay total
-	// (2 non-cancelled waiters each need their own rate-limited slot).
-	// If rollback bug exists, waiter2's cancelled slot would be erased,
-	// allowing waiter3 to proceed earlier than it should.
-	totalWait := elapsed1 + elapsed3 // waiter2 cancelled, doesn't count
-
-	// Minimum expected: waiter1 + waiter3 each need at least one slot
-	// Even if they get different slots, total should be >= 2*delay
-	minTotal := 2 * delay
-	if totalWait < minTotal {
-		t.Errorf("total wait (%v + %v = %v) should be at least %v - rollback bug detected!", elapsed1, elapsed3, totalWait, minTotal)
-	}
-
-	// Log for debugging
-	t.Logf("waiter1: %v, waiter2: %v (cancelled), waiter3: %v, total: %v", elapsed1, elapsed2, elapsed3, totalWait)
+	l2 := NewLimiter(20 * time.Millisecond)
+	require.NoError(t, l2.Wait(context.Background()))
+	c1, r1 := startObservedWait(t, l2)
+	c2, r2 := startObservedWait(t, l2)
+	defer func() { c2(); <-r2 }()
+	before := scheduleOf(l2)
+	l2.Cooldown(10*time.Millisecond, 100*time.Millisecond)
+	c1()
+	require.ErrorIs(t, <-r1, context.Canceled)
+	assert.False(t, scheduleOf(l2).Before(before))
 }

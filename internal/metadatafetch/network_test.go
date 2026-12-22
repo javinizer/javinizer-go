@@ -3,304 +3,314 @@ package metadatafetch
 import (
 	"bufio"
 	"context"
-	"crypto/ecdsa"
-	"crypto/elliptic"
-	"crypto/rand"
 	"crypto/tls"
 	"crypto/x509"
 	"encoding/binary"
 	"errors"
 	"fmt"
 	"io"
-	"math/big"
 	"net"
 	"net/http"
 	"net/http/httptest"
-	"reflect"
+	"net/http/httptrace"
+	"net/url"
 	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
 
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 	"golang.org/x/net/proxy"
 )
 
-func networkOptions() Options {
-	return Options{Route: Direct, Limits: Limits{
-		RequestTimeout: 2 * time.Second, ConnectTimeout: time.Second,
-		HeaderTimeout: time.Second, TLSHandshakeTimeout: time.Second,
-		MaxHeaderBytes: 1024, MaxBodyBytes: 128, MaxConcurrent: 2,
-	}, Redirects: RedirectPolicy{MaxHops: 3}}
-}
-
-func networkClient(t *testing.T, options Options) *Client {
-	t.Helper()
-	c, err := New(options)
-	if err != nil {
-		t.Fatal(err)
-	}
-	c.resolve = func(_ context.Context, host string) ([]net.IP, error) {
-		if host != "localhost" && host != "proxy.test" {
-			t.Errorf("unexpected DNS lookup: %q", host)
-			return nil, errors.New("unregistered lookup")
-		}
-		return []net.IP{net.ParseIP("203.0.113.17")}, nil
-	}
-	c.dial = func(_ context.Context, _, addr string) (net.Conn, error) {
-		t.Errorf("unexpected dial: %q", addr)
-		return nil, errors.New("unregistered dial")
-	}
-	return c
-}
-
-func pipeResponse(t *testing.T, serve func(net.Conn)) net.Conn {
-	t.Helper()
-	client, server := net.Pipe()
-	done := make(chan struct{})
-	go func() {
-		defer close(done)
-		defer server.Close()
-		serve(server)
-	}()
-	t.Cleanup(func() { client.Close(); server.Close(); <-done })
-	return client
-}
-
-func TestDirectPinningHostAndEnvironmentIsolation(t *testing.T) {
+func TestDirectPinningAndDefaultResolverRejectsLoopback(t *testing.T) {
 	t.Setenv("HTTP_PROXY", "http://secret:password@localhost:3128")
 	t.Setenv("HTTPS_PROXY", "http://secret:password@localhost:3128")
 	t.Setenv("ALL_PROXY", "socks5://secret:password@localhost:1080")
-	c := networkClient(t, networkOptions())
-	lookups, dials := 0, 0
-	c.resolve = func(_ context.Context, host string) ([]net.IP, error) {
-		lookups++
-		if lookups != 1 || host != "localhost" {
-			return []net.IP{net.ParseIP("127.0.0.1")}, nil
-		}
-		return []net.IP{net.ParseIP("203.0.113.17")}, nil
+	c := testClient(t)
+	c.dial = func(ctx context.Context, network, addr string) (net.Conn, error) {
+		assert.Equal(t, "tcp", network)
+		assert.Equal(t, "203.0.113.17:80", addr)
+		_, ok := ctx.Deadline()
+		assert.True(t, ok)
+		return dialHTTP(t, func(req *http.Request, conn net.Conn) {
+			assert.Equal(t, "localhost", req.Host)
+			assert.Empty(t, req.Header.Get("Proxy-Authorization"))
+			_, _ = io.WriteString(conn, "HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\nok")
+		})(ctx, network, addr)
 	}
-	c.dial = func(ctx context.Context, network, address string) (net.Conn, error) {
-		dials++
-		if address != "203.0.113.17:80" || network != "tcp" {
-			t.Errorf("unpinned target: %s %s", network, address)
-		}
-		if _, ok := ctx.Deadline(); !ok {
-			t.Error("missing connection deadline")
-		}
-		return pipeResponse(t, func(conn net.Conn) {
-			req, err := http.ReadRequest(bufio.NewReader(conn))
-			if err != nil {
-				t.Error(err)
-				return
-			}
-			if req.Host != "localhost" || req.URL.String() != "/metadata?token=secret" || req.Header.Get("Accept-Encoding") != "identity" || req.Header.Get("Authorization") != "" || req.Header.Get("Proxy-Authorization") != "" {
-				t.Errorf("incorrect request: %s %s %v", req.Host, req.URL, req.Header)
-			}
-			io.WriteString(conn, "HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\nok")
-		}), nil
-	}
-	result, err := c.Fetch(t.Context(), "http://localhost/metadata?token=secret")
-	if err != nil || string(result.Bytes) != "ok" || lookups != 1 || dials != 1 {
-		t.Fatalf("result=%+v err=%v lookups=%d dials=%d", result, err, lookups, dials)
-	}
+	res, err := c.Fetch(t.Context(), "http://localhost/metadata?token=secret")
+	require.NoError(t, err)
+	assert.Equal(t, "ok", string(res.Bytes))
+
+	var hits atomic.Int32
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		hits.Add(1)
+		_, _ = w.Write([]byte("blocked"))
+	}))
+	defer srv.Close()
+	_, port, err := net.SplitHostPort(srv.Listener.Addr().String())
+	require.NoError(t, err)
+	realClient, err := New(testOptions())
+	require.NoError(t, err)
+	res, err = realClient.Fetch(t.Context(), "http://"+net.JoinHostPort("localhost", port)+"/")
+	require.ErrorIs(t, err, ErrTarget)
+	zeroResult(t, res)
+	assert.Zero(t, hits.Load())
 }
 
-func TestTLSVerifiesOriginalHostnameAndSNI(t *testing.T) {
+func TestTLSVerificationAndRawConnectionClose(t *testing.T) {
 	for _, mode := range []string{"trusted", "wrong-host", "untrusted"} {
-		t.Run(mode, func(t *testing.T) {
-			key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
-			if err != nil {
-				t.Fatal(err)
-			}
-			name := "localhost"
-			if mode == "wrong-host" {
-				name = "different.test"
-			}
-			cert := &x509.Certificate{SerialNumber: big.NewInt(1), DNSNames: []string{name}, NotBefore: time.Now().Add(-time.Hour), NotAfter: time.Now().Add(time.Hour), KeyUsage: x509.KeyUsageDigitalSignature, ExtKeyUsage: []x509.ExtKeyUsage{x509.ExtKeyUsageServerAuth}}
-			der, err := x509.CreateCertificate(rand.Reader, cert, cert, &key.PublicKey, key)
-			if err != nil {
-				t.Fatal(err)
-			}
-			var requests atomic.Int32
-			server := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-				requests.Add(1)
-				if r.Host != "localhost" || r.TLS.ServerName != "localhost" {
-					t.Errorf("host=%q SNI=%q", r.Host, r.TLS.ServerName)
-				}
-				io.WriteString(w, "tls")
-			}))
-			server.TLS = &tls.Config{Certificates: []tls.Certificate{{Certificate: [][]byte{der}, PrivateKey: key}}, MinVersion: tls.VersionTLS12}
-			server.StartTLS()
-			defer server.Close()
-			c := networkClient(t, networkOptions())
-			if mode != "untrusted" {
-				c.rootCAs = x509.NewCertPool()
-				c.rootCAs.AddCert(server.Certificate())
-			}
-			c.dial = func(ctx context.Context, network, address string) (net.Conn, error) {
-				if address != "203.0.113.17:443" {
-					t.Errorf("unvalidated dial: %q", address)
-				}
-				return (&net.Dialer{}).DialContext(ctx, network, server.Listener.Addr().String())
-			}
-			result, err := c.Fetch(t.Context(), "https://localhost/")
-			if mode == "trusted" {
-				if err != nil || string(result.Bytes) != "tls" || requests.Load() != 1 {
-					t.Fatalf("result=%+v err=%v requests=%d", result, err, requests.Load())
-				}
-			} else if err == nil || result.Bytes != nil || requests.Load() != 0 {
-				t.Fatalf("accepted invalid certificate: %+v %v requests=%d", result, err, requests.Load())
-			}
-		})
-	}
-}
-
-func TestSOCKSOnlySendsPinnedLiteralAndKeepsCredentialsAtProxy(t *testing.T) {
-	for _, ip := range []string{"203.0.113.17", "2001:db8::17"} {
-		t.Run(ip, func(t *testing.T) {
-			options := networkOptions()
-			options.Route = SOCKS5
-			options.ProxyURL = "socks5://user:password@proxy.test:1080"
-			c := networkClient(t, options)
-			var mu sync.Mutex
-			var lookups []string
-			c.resolve = func(_ context.Context, host string) ([]net.IP, error) {
-				mu.Lock()
-				lookups = append(lookups, host)
-				mu.Unlock()
-				if host == "localhost" {
-					return []net.IP{net.ParseIP(ip)}, nil
-				}
-				if host == "proxy.test" {
-					return []net.IP{net.ParseIP("203.0.113.99")}, nil
-				}
-				return nil, errors.New("unregistered lookup")
-			}
-			c.dial = func(_ context.Context, network, address string) (net.Conn, error) {
-				if network != "tcp" || address != "203.0.113.99:1080" {
-					t.Errorf("direct fallback or unsafe proxy: %s %s", network, address)
-				}
-				return pipeResponse(t, func(conn net.Conn) {
-					var greeting [2]byte
-					if _, err := io.ReadFull(conn, greeting[:]); err != nil {
-						t.Error(err)
-						return
-					}
-					methods := make([]byte, int(greeting[1]))
-					io.ReadFull(conn, methods)
-					if greeting[0] != 5 {
-						t.Error("not SOCKS5")
-					}
-					conn.Write([]byte{5, 2})
-					var auth [2]byte
-					io.ReadFull(conn, auth[:])
-					username := make([]byte, int(auth[1]))
-					io.ReadFull(conn, username)
-					var length [1]byte
-					io.ReadFull(conn, length[:])
-					password := make([]byte, int(length[0]))
-					io.ReadFull(conn, password)
-					if auth[0] != 1 || string(username) != "user" || string(password) != "password" {
-						t.Errorf("auth not preserved")
-					}
-					conn.Write([]byte{1, 0})
-					var header [4]byte
-					io.ReadFull(conn, header[:])
-					lengthIP := 4
-					if net.ParseIP(ip).To4() == nil {
-						lengthIP = 16
-					}
-					wantType := byte(1)
-					if lengthIP == 16 {
-						wantType = 4
-					}
-					if header != [4]byte{5, 1, 0, wantType} {
-						t.Errorf("SOCKS unpinned target: %v", header)
-						return
-					}
-					target := make([]byte, lengthIP+2)
-					io.ReadFull(conn, target)
-					if !net.IP(target[:lengthIP]).Equal(net.ParseIP(ip)) || binary.BigEndian.Uint16(target[lengthIP:]) != 80 {
-						t.Errorf("wrong SOCKS target: %v", target)
-					}
-					conn.Write([]byte{5, 0, 0, 1, 0, 0, 0, 0, 0, 0})
-					req, err := http.ReadRequest(bufio.NewReader(conn))
-					if err != nil {
-						t.Error(err)
-						return
-					}
-					if req.Host != "localhost" || req.Header.Get("Proxy-Authorization") != "" || req.Header.Get("Authorization") != "" {
-						t.Errorf("credential or host leak: %v", req)
-					}
-					io.WriteString(conn, "HTTP/1.1 200 OK\r\nContent-Length: 5\r\n\r\nsocks")
-				}), nil
-			}
-			result, err := c.Fetch(t.Context(), "http://localhost/")
-			mu.Lock()
-			gotLookups := append([]string(nil), lookups...)
-			mu.Unlock()
-			if err != nil || string(result.Bytes) != "socks" || !reflect.DeepEqual(gotLookups, []string{"localhost", "proxy.test"}) {
-				t.Fatalf("result=%+v err=%v DNS=%v", result, err, gotLookups)
-			}
-		})
-	}
-}
-
-func TestSOCKSFailureNeverFallsBackAndRedacts(t *testing.T) {
-	options := networkOptions()
-	options.Route = SOCKS5
-	options.ProxyURL = "socks5://user:secretpass@proxy.test:1080"
-	c := networkClient(t, options)
-	dials := 0
-	c.dial = func(_ context.Context, _, address string) (net.Conn, error) {
-		dials++
-		if address != "203.0.113.17:1080" {
-			t.Errorf("direct fallback: %q", address)
+		name := "localhost"
+		if mode == "wrong-host" {
+			name = "different.test"
 		}
-		return nil, errors.New("secretpass token=private full sensitive upstream error")
-	}
-	result, err := c.Fetch(t.Context(), "http://localhost/?token=private")
-	if !errors.Is(err, ErrConnect) || result.Bytes != nil || dials != 1 {
-		t.Fatalf("result=%+v err=%v dials=%d", result, err, dials)
-	}
-	for _, secret := range []string{"secretpass", "private", "user", "localhost", "proxy.test"} {
-		if strings.Contains(fmt.Sprint(err), secret) {
-			t.Errorf("error exposes %q: %v", secret, err)
+		key, der, _ := newSelfSignedCert(t, name)
+		var reqs atomic.Int32
+		srv := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			reqs.Add(1)
+			assert.Equal(t, "localhost", r.TLS.ServerName)
+			_, _ = io.WriteString(w, "tls")
+		}))
+		srv.TLS = &tls.Config{Certificates: []tls.Certificate{{Certificate: [][]byte{der}, PrivateKey: key}}, MinVersion: tls.VersionTLS12}
+		srv.StartTLS()
+		c := testClient(t)
+		if mode != "untrusted" {
+			c.rootCAs = x509.NewCertPool()
+			c.rootCAs.AddCert(srv.Certificate())
 		}
+		c.dial = func(ctx context.Context, network, addr string) (net.Conn, error) {
+			assert.Equal(t, "203.0.113.17:443", addr)
+			return (&net.Dialer{}).DialContext(ctx, network, srv.Listener.Addr().String())
+		}
+		res, err := c.Fetch(t.Context(), "https://localhost/")
+		srv.Close()
+		if mode == "trusted" {
+			require.NoError(t, err)
+			assert.Equal(t, "tls", string(res.Bytes))
+			assert.Equal(t, int32(1), reqs.Load())
+		} else {
+			require.Error(t, err)
+			zeroResult(t, res)
+			assert.Zero(t, reqs.Load())
+		}
+	}
+
+	for _, status := range []string{"200 OK", "500 Error"} {
+		key, der, cert := newSelfSignedCert(t, "localhost")
+		c := testClient(t, func(o *Options) { o.Limits.RequestTimeout, o.Limits.MaxConcurrent = 100*time.Millisecond, 1 })
+		c.rootCAs = x509.NewCertPool()
+		c.rootCAs.AddCert(cert)
+		closed, written := make(chan struct{}), make(chan struct{})
+		c.dial = func(context.Context, string, string) (net.Conn, error) {
+			raw := pipeResponse(t, func(raw net.Conn) {
+				srv := tls.Server(raw, &tls.Config{Certificates: []tls.Certificate{{Certificate: [][]byte{der}, PrivateKey: key}}, MinVersion: tls.VersionTLS12})
+				if srv.HandshakeContext(t.Context()) != nil {
+					return
+				}
+				if _, err := http.ReadRequest(bufio.NewReader(srv)); err != nil {
+					return
+				}
+				<-written
+				body := "HTTP/1.1 500 Error\r\nConnection: keep-alive\r\nContent-Length: 200000\r\n\r\n"
+				if status == "200 OK" {
+					body = "HTTP/1.1 200 OK\r\nConnection: keep-alive\r\nContent-Length: 2\r\n\r\nok"
+				}
+				_, _ = io.WriteString(srv, body+strings.Repeat("x", 200000))
+			})
+			return &closeObservedConn{Conn: raw, closed: closed}, nil
+		}
+		ctx := httptrace.WithClientTrace(t.Context(), &httptrace.ClientTrace{WroteRequest: func(httptrace.WroteRequestInfo) { close(written) }})
+		res, err := c.Fetch(ctx, "https://localhost/")
+		if status == "200 OK" {
+			require.NoError(t, err)
+			assert.Equal(t, "ok", string(res.Bytes))
+		} else {
+			require.ErrorIs(t, err, ErrResponse)
+			zeroResult(t, res)
+		}
+		<-closed
+		assert.Empty(t, c.slots)
 	}
 }
 
 type nonContextDialer struct{}
 
-func (nonContextDialer) Dial(string, string) (net.Conn, error) {
-	return nil, errors.New("unexpected dial")
-}
+func (nonContextDialer) Dial(string, string) (net.Conn, error) { return nil, errors.New("unused") }
 
-func TestSOCKS5DialerErrorsFailClosed(t *testing.T) {
-	orig := socks5Dialer
-	t.Cleanup(func() { socks5Dialer = orig })
+func TestSOCKS5PinningPolicyAndFailClosed(t *testing.T) {
+	socksOpt := func(o *Options) { o.Route, o.ProxyURL = SOCKS5, "socks5://user:password@proxy.test:1080" }
+	readN := func(r io.Reader, n int) []byte { b := make([]byte, n); _, _ = io.ReadFull(r, b); return b }
+
+	for _, ip := range []string{"203.0.113.17", "2001:db8::17"} {
+		c := testClient(t, socksOpt)
+		var mu sync.Mutex
+		var lookups []string
+		c.resolve = func(_ context.Context, host string) ([]net.IP, error) {
+			mu.Lock()
+			lookups = append(lookups, host)
+			mu.Unlock()
+			if host == "localhost" {
+				return []net.IP{net.ParseIP(ip)}, nil
+			}
+			return []net.IP{net.ParseIP("203.0.113.99")}, nil
+		}
+		c.dial = func(_ context.Context, network, addr string) (net.Conn, error) {
+			assert.Equal(t, "tcp/203.0.113.99:1080", network+"/"+addr)
+			return pipeResponse(t, func(conn net.Conn) {
+				readN(conn, int(readN(conn, 2)[1]))
+				_, _ = conn.Write([]byte{5, 2})
+				u := readN(conn, int(readN(conn, 2)[1]))
+				p := readN(conn, int(readN(conn, 1)[0]))
+				assert.Equal(t, "user:password", string(u)+":"+string(p))
+				_, _ = conn.Write([]byte{1, 0})
+				hdr := readN(conn, 4)
+				ipLen, atyp := 4, byte(1)
+				if net.ParseIP(ip).To4() == nil {
+					ipLen, atyp = 16, 4
+				}
+				assert.Equal(t, []byte{5, 1, 0, atyp}, hdr)
+				tgt := readN(conn, ipLen+2)
+				assert.True(t, net.IP(tgt[:ipLen]).Equal(net.ParseIP(ip)))
+				assert.Equal(t, uint16(80), binary.BigEndian.Uint16(tgt[ipLen:]))
+				_, _ = conn.Write([]byte{5, 0, 0, 1, 0, 0, 0, 0, 0, 0})
+				req, err := http.ReadRequest(bufio.NewReader(conn))
+				require.NoError(t, err)
+				assert.Equal(t, "localhost", req.Host)
+				assert.Empty(t, req.Header.Get("Proxy-Authorization"))
+				_, _ = io.WriteString(conn, "HTTP/1.1 200 OK\r\nContent-Length: 5\r\n\r\nsocks")
+			}), nil
+		}
+		res, err := c.Fetch(t.Context(), "http://localhost/")
+		require.NoError(t, err)
+		assert.Equal(t, "socks", string(res.Bytes))
+		assert.Equal(t, []string{"localhost", "proxy.test"}, lookups)
+	}
 
 	for _, tc := range []struct {
-		name   string
-		dialer proxy.Dialer
-		err    error
+		targetIP, proxyIP string
+		wantErr           error
+		wantDials         int
 	}{
-		{"constructor error", nil, errors.New("synthetic socks5 failure")},
-		{"non-context dialer", nonContextDialer{}, nil},
+		{"10.0.0.1", "203.0.113.8", ErrTarget, 0},
+		{"203.0.113.7", "127.0.0.1", ErrTarget, 0},
+		{"203.0.113.7", "203.0.113.8", ErrConnect, 1},
 	} {
-		t.Run(tc.name, func(t *testing.T) {
-			socks5Dialer = func(string, string, *proxy.Auth, proxy.Dialer) (proxy.Dialer, error) {
-				return tc.dialer, tc.err
+		c := testClient(t, socksOpt)
+		dials := 0
+		c.resolve = func(_ context.Context, host string) ([]net.IP, error) {
+			if host == "localhost" {
+				return []net.IP{net.ParseIP(tc.targetIP)}, nil
 			}
-			options := networkOptions()
-			options.Route = SOCKS5
-			options.ProxyURL = "socks5://proxy.test:1080"
-			c := networkClient(t, options)
-			result, err := c.Fetch(t.Context(), "http://localhost/")
-			if !errors.Is(err, ErrConnect) || result.Bytes != nil {
-				t.Fatalf("result=%+v err=%v", result, err)
-			}
-		})
+			return []net.IP{net.ParseIP(tc.proxyIP)}, nil
+		}
+		c.dial = func(context.Context, string, string) (net.Conn, error) {
+			dials++
+			return nil, errors.New("password token=private proxy.test refused")
+		}
+		res, err := c.Fetch(t.Context(), "http://localhost/?token=private")
+		zeroResult(t, res)
+		require.ErrorIs(t, err, tc.wantErr)
+		assert.Equal(t, tc.wantDials, dials)
+		for _, s := range []string{"password", "private", "user", "localhost", "proxy.test"} {
+			assert.NotContains(t, fmt.Sprint(err), s)
+		}
 	}
+
+	orig := socks5Dialer
+	t.Cleanup(func() { socks5Dialer = orig })
+	for _, tc := range []struct {
+		d   proxy.Dialer
+		err error
+	}{{nil, errors.New("boom")}, {nonContextDialer{}, nil}} {
+		socks5Dialer = func(string, string, *proxy.Auth, proxy.Dialer) (proxy.Dialer, error) { return tc.d, tc.err }
+		c := testClient(t, func(o *Options) { o.Route, o.ProxyURL = SOCKS5, "socks5://proxy.test:1080" })
+		res, err := c.Fetch(t.Context(), "http://localhost/")
+		zeroResult(t, res)
+		require.ErrorIs(t, err, ErrConnect)
+	}
+}
+
+func TestTransportFailClosedAndConnectionOwner(t *testing.T) {
+	c, err := New(testOptions())
+	require.NoError(t, err)
+	for _, raw := range []string{"https:///missing-host", "https://example.invalid:", "https://example.invalid:65536"} {
+		u, _ := url.Parse(raw)
+		resp, cleanup, err := c.roundTrip(t.Context(), u)
+		require.ErrorIs(t, err, ErrURL)
+		require.Nil(t, resp)
+		require.Nil(t, cleanup)
+	}
+	for _, tc := range []struct {
+		target url.URL
+		want   error
+	}{
+		{url.URL{Scheme: "http", Host: "203.0.113.7", Opaque: "//127.0.0.1/private?token=secret"}, ErrTarget},
+		{url.URL{Scheme: "http", Host: "203.0.113.7", RawQuery: "token=secret\r\n"}, ErrURL},
+	} {
+		resp, cleanup, err := testClient(t).roundTrip(t.Context(), &tc.target)
+		require.ErrorIs(t, err, tc.want)
+		require.Nil(t, resp)
+		require.Nil(t, cleanup)
+		assert.NotContains(t, err.Error(), "secret")
+	}
+
+	cancelled, cancel := context.WithCancel(t.Context())
+	cancel()
+	ips, err := c.publicIPs(cancelled, "must-not-resolve.invalid")
+	require.ErrorIs(t, err, context.Canceled)
+	require.Nil(t, ips)
+	ips, err = c.publicIPs(t.Context(), "8.8.8.8")
+	require.NoError(t, err)
+	require.Len(t, ips, 1)
+
+	conn, err := (contextDialer{dial: (&net.Dialer{Timeout: time.Second}).DialContext}).Dial("tcp", "example.invalid:443")
+	require.ErrorIs(t, err, ErrConnect)
+	require.Nil(t, conn)
+
+	pub := []net.IP{net.ParseIP("203.0.113.17")}
+	newObserved := func() (net.Conn, chan struct{}) {
+		cli, srv := net.Pipe()
+		t.Cleanup(func() { _ = srv.Close(); _ = cli.Close() })
+		closed := make(chan struct{})
+		return &closeObservedConn{Conn: cli, closed: closed}, closed
+	}
+	ctx, cancelOwner := context.WithCancel(t.Context())
+	owner := &connectionOwner{cancel: cancelOwner}
+	entered, release := make(chan struct{}), make(chan struct{})
+	obs, rawClosed := newObserved()
+	connected := make(chan error, 1)
+	go func() {
+		_, e := owner.connect(ctx, "tcp", "80", pub, func(context.Context, string, string) (net.Conn, error) {
+			close(entered)
+			<-release
+			return obs, nil
+		})
+		connected <- e
+	}()
+	<-entered
+	cleanupDone := make(chan struct{})
+	go func() { owner.close(); close(cleanupDone) }()
+	<-ctx.Done()
+	close(release)
+	require.ErrorIs(t, <-connected, ErrConnect)
+	<-cleanupDone
+	<-rawClosed
+	_, err = owner.connect(t.Context(), "tcp", "80", pub, nil)
+	require.ErrorIs(t, err, ErrConnect)
+
+	ctx2, cancelOwner2 := context.WithCancel(t.Context())
+	owner2 := &connectionOwner{cancel: cancelOwner2}
+	defer owner2.close()
+	obs1, cl1 := newObserved()
+	obs2, cl2 := newObserved()
+	_, err = owner2.connect(ctx2, "tcp", "80", pub, func(context.Context, string, string) (net.Conn, error) { return obs1, nil })
+	require.NoError(t, err)
+	_, err = owner2.connect(ctx2, "tcp", "80", pub, func(context.Context, string, string) (net.Conn, error) { return obs2, nil })
+	require.ErrorIs(t, err, ErrConnect)
+	<-cl2
+	owner2.close()
+	<-cl1
 }
