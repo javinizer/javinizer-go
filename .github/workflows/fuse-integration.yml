@@ -67,8 +67,6 @@ jobs:
             test -c /dev/fuse && test -r /dev/fuse && test -w /dev/fuse
             test -x /usr/bin/fusermount3
             stat /dev/fuse /usr/bin/fusermount3
-            # Ubuntu Noble records /bin/fusermount3; usrmerge resolves it
-            # to /usr/bin/fusermount3. Verify package status and identity.
             test "$(dpkg-query -W -f='${db:Status-Status}' fuse3)" = installed
             package_files=$(dpkg-query -L fuse3)
             selected_helper=$(readlink -e /usr/bin/fusermount3)
@@ -87,8 +85,6 @@ jobs:
             dpkg-query -W -f='${binary:Package} ${Version} ${db:Status-Status}\n' fuse3
             /usr/bin/fusermount3 --version
           } 2>&1 | tee fuse-evidence/prerequisites.log
-          # Deliberately no sudo, modprobe, mknod, chmod, capabilities,
-          # privileged Docker, AppArmor changes or automatic workaround.
       - name: Fetch public dependencies before offline runtime
         working-directory: tests/fuseintegration
         run: go mod download

@@ -27,14 +27,6 @@
     "description": "Label for the target side of a merge conflict resolution",
     "other": "target"
   },
-  "TUIActressMergeErrInvalidID": {
-    "description": "Validation error when actress merge IDs are not positive",
-    "other": "target and source must be positive actress IDs"
-  },
-  "TUIActressMergeErrSameID": {
-    "description": "Validation error when actress merge target and source IDs are identical",
-    "other": "target and source must be different actress IDs"
-  },
   "TUIActressMergeErrorPrefix": {
     "description": "Prefix shown before an actress merge error message",
     "other": "Error:"
@@ -143,21 +135,9 @@
     "description": "Label for the source path in the browser",
     "other": "From:"
   },
-  "TUIBrowserNoFiles": {
-    "description": "Empty state shown when no files are loaded in the browser",
-    "other": "No files found"
-  },
-  "TUIBrowserTitle": {
-    "description": "Title of the file browser panel",
-    "other": "Browser"
-  },
   "TUIBrowserTo": {
     "description": "Label for the destination path in the browser",
     "other": "To:"
-  },
-  "TUICompleted": {
-    "description": "Completion banner shown when processing finishes",
-    "other": "Complete"
   },
   "TUIConsoleNoOutput": {
     "description": "Empty state shown in the console panel when no output has been produced yet",
@@ -199,10 +179,6 @@
     "description": "Title of the dashboard view",
     "other": "Dashboard"
   },
-  "TUIDryRunBadge": {
-    "description": "Badge shown when dry-run mode is active",
-    "other": "Dry Run"
-  },
   "TUIEmptyBrowser": {
     "description": "Empty state shown when no files are loaded in the browser",
     "other": "No files found. Press 'r' to rescan or 'm' for manual search."
@@ -210,10 +186,6 @@
   "TUIEmptyTasks": {
     "description": "Empty state shown when there are no active tasks",
     "other": "No active tasks"
-  },
-  "TUIEnterFolderPath": {
-    "description": "Placeholder text for the folder path input",
-    "other": "Enter folder path..."
   },
   "TUIFailed": {
     "description": "Number of files that failed processing in the completion banner",
@@ -249,22 +221,6 @@
   "TUIFolderPickerSourceTitle": {
     "description": "Title of the folder picker when selecting a source folder",
     "other": "Select Source Folder"
-  },
-  "TUIFooterHelp": {
-    "description": "Footer key hint to open help",
-    "other": "Help"
-  },
-  "TUIFooterQuit": {
-    "description": "Footer key hint to quit the application",
-    "other": "Quit"
-  },
-  "TUIFooterSettings": {
-    "description": "Footer key hint to open settings",
-    "other": "Settings"
-  },
-  "TUIFooterTab": {
-    "description": "Footer key hint to switch tabs",
-    "other": "Tab"
   },
   "TUIHeaderDryRun": {
     "description": "Dry-run indicator shown in the header bar",
@@ -675,10 +631,6 @@
   "TUITabDashboard": {
     "description": "Tab label for the dashboard view",
     "other": "Dashboard"
-  },
-  "TUITabHelp": {
-    "description": "Tab label for the help view",
-    "other": "Help"
   },
   "TUITabLogs": {
     "description": "Tab label for the logs view",

@@ -63,7 +63,6 @@ concurrency:
 jobs:
   browser:
     name: Genuine R18 source desktop and mobile
-    # Playwright 1.59.1 supports Ubuntu 24.04, not 26.04.
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     env:
@@ -155,10 +154,8 @@ jobs:
           if artifacts.exists():
               shutil.copytree(artifacts, evidence / 'browser-artifacts', dirs_exist_ok=True,
                               ignore=shutil.ignore_patterns('.auth', '*auth-state*', '*.zip', '*.har', '*.webm', '*.mp4'))
-              # This dedicated generated directory is not source or auth state.
               shutil.rmtree(artifacts)
           assert code == 0, 'Browser tests failed; inspect archived results and log'
-          # Keep verifier stdout outside its own hash inventory.
           subprocess.run(['python', '-B', 'scripts/verify_offline_evidence_browser.py', str(evidence)], env=env, check=True, timeout=60)
       - name: Archive exact-head source/browser proof without auth state or recordings
         if: always()
@@ -167,6 +164,5 @@ jobs:
           name: offline-scrape-evidence-browser
           path: offline-scrape-evidence-browser/
           if-no-files-found: error
-          # Preserve hashed metadata such as .last-run.json; auth is excluded and rejected above.
           include-hidden-files: true
           retention-days: 14

@@ -71,6 +71,10 @@ class EntryEvidenceTests(unittest.TestCase):
         commands = [{"stage": "overlay", "cwd": self.proof["repo"], "command": ["python3", "/unit/repo/scripts/build_offline_test_overlay.py", "--output", str(self.root / "overlay")]}, {"stage": "canary", "cwd": "/unit/repo/test/offlineguard", "command": [self.go, "test", "-short", "-p=1", "-count=1", "-timeout=120s", "-json", "./..."]}]
         commands += [{"stage": stage, "cwd": self.proof["repo"], "command": self.proof[stage + "_command"]} for stage in ("build", "child", "convert")]
         self.put_json("commands.json", commands)
+        self._build_source_proof()
+        self.put_json("refusal.json", {"exit": 1, "before": self.proof["before"], "after": self.proof["after"]})
+
+    def _build_source_proof(self):
         source_files = {}
         for name in ("go.mod", "go.sum", "cmd/javinizer-sync-e2e/main.go", "cmd/javinizer-sync-e2e/fixture.go", "cmd/javinizer-sync-e2e/gate.go", "scripts/build_offline_test_overlay.py", "scripts/run_sync_entry_coverage.py", "scripts/verify_sync_entry_coverage.py", "scripts/sync_entry_auth.py", "test/offlineguard/go.mod", "test/offlineguard/guard_test.go", "test/offlineguard/proxy_test.go"):
             data = ("unit source " + name).encode()
@@ -79,26 +83,27 @@ class EntryEvidenceTests(unittest.TestCase):
         objects, hierarchy = {}, {}
         for name, row in source_files.items():
             node = hierarchy
-            parts = name.split("/")
-            for part in parts[:-1]:
+            for part in name.split("/")[:-1]:
                 node = node.setdefault(part, {})
-            node[parts[-1]] = row["git_blob"]
+            node[name.split("/")[-1]] = row["git_blob"]
+
         def obj(kind, data):
             oid = AUTH.git_hash(kind, data)
             self.put("git-objects/" + oid, data)
             objects[oid] = {"type": kind, "artifact": "git-objects/" + oid}
             return oid
+
         def make_tree(node):
             raw = b""
             for name, child in sorted(node.items()):
                 mode, oid = ("40000", make_tree(child)) if isinstance(child, dict) else ("100644", child)
                 raw += mode.encode() + b" " + name.encode() + b"\0" + bytes.fromhex(oid)
             return obj("tree", raw)
+
         self.proof["tree"] = make_tree(hierarchy)
         self.commit = obj("commit", ("tree " + self.proof["tree"] + "\n\nSynthetic schema fixture, not execution proof.\n").encode())
         self.proof["commit"] = self.commit
         self.put_json("source-proof.json", {"commit": self.commit, "tree": self.proof["tree"], "repo": self.proof["repo"], "files": source_files, "git_objects": objects})
-        self.put_json("refusal.json", {"exit": 1, "before": self.proof["before"], "after": self.proof["after"]})
 
     def put(self, name, data):
         (self.root / name).parent.mkdir(parents=True, exist_ok=True)
@@ -248,33 +253,7 @@ class EntryEvidenceTests(unittest.TestCase):
         commands = json.loads((self.root / "commands.json").read_text())
         commands[-1]["command"] = [self.go, "version"]
         self.put_json("commands.json", commands)
-        source_files = {}
-        for name in ("go.mod", "go.sum", "cmd/javinizer-sync-e2e/main.go", "cmd/javinizer-sync-e2e/fixture.go", "cmd/javinizer-sync-e2e/gate.go", "scripts/build_offline_test_overlay.py", "scripts/run_sync_entry_coverage.py", "scripts/verify_sync_entry_coverage.py", "scripts/sync_entry_auth.py", "test/offlineguard/go.mod", "test/offlineguard/guard_test.go", "test/offlineguard/proxy_test.go"):
-            data = ("unit source " + name).encode()
-            self.put("source/" + name, data)
-            source_files[name] = {"sha256": hashlib.sha256(data).hexdigest(), "git_blob": hashlib.sha1(b"blob " + str(len(data)).encode() + b"\0" + data).hexdigest()}
-        objects, hierarchy = {}, {}
-        for name, row in source_files.items():
-            node = hierarchy
-            parts = name.split("/")
-            for part in parts[:-1]:
-                node = node.setdefault(part, {})
-            node[parts[-1]] = row["git_blob"]
-        def obj(kind, data):
-            oid = AUTH.git_hash(kind, data)
-            self.put("git-objects/" + oid, data)
-            objects[oid] = {"type": kind, "artifact": "git-objects/" + oid}
-            return oid
-        def make_tree(node):
-            raw = b""
-            for name, child in sorted(node.items()):
-                mode, oid = ("40000", make_tree(child)) if isinstance(child, dict) else ("100644", child)
-                raw += mode.encode() + b" " + name.encode() + b"\0" + bytes.fromhex(oid)
-            return obj("tree", raw)
-        self.proof["tree"] = make_tree(hierarchy)
-        self.commit = obj("commit", ("tree " + self.proof["tree"] + "\n\nSynthetic schema fixture, not execution proof.\n").encode())
-        self.proof["commit"] = self.commit
-        self.put_json("source-proof.json", {"commit": self.commit, "tree": self.proof["tree"], "repo": self.proof["repo"], "files": source_files, "git_objects": objects})
+        self._build_source_proof()
         with self.assertRaisesRegex(ValueError, "command"):
             self.check()
 

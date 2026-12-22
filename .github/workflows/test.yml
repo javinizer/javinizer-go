@@ -176,7 +176,6 @@ jobs:
 
         emit(flags)
 
-  # Job 1: Fast unit tests and sharded coverage
   test:
     name: Unit Tests & Coverage (${{ matrix.shard }}/2)
     needs: changes
@@ -202,14 +201,7 @@ jobs:
 
     - name: Detect act environment
       id: detect
-      run: |
-        if [ -n "$ACT" ]; then
-          echo "running_in_act=true" >> $GITHUB_OUTPUT
-          echo "Running in act (local testing mode)"
-        else
-          echo "running_in_act=false" >> $GITHUB_OUTPUT
-          echo "Running in GitHub Actions"
-        fi
+      uses: ./.github/actions/detect-act
 
     - name: Download dependencies
       run: go mod download
@@ -271,14 +263,7 @@ jobs:
 
     - name: Detect act environment
       id: detect
-      run: |
-        if [ -n "$ACT" ]; then
-          echo "running_in_act=true" >> $GITHUB_OUTPUT
-          echo "Running in act (local testing mode)"
-        else
-          echo "running_in_act=false" >> $GITHUB_OUTPUT
-          echo "Running in GitHub Actions"
-        fi
+      uses: ./.github/actions/detect-act
 
     - name: Download dependencies
       run: go mod download
@@ -343,14 +328,7 @@ jobs:
 
     - name: Detect act environment
       id: detect
-      run: |
-        if [ -n "$ACT" ]; then
-          echo "running_in_act=true" >> $GITHUB_OUTPUT
-          echo "Running in act (local testing mode)"
-        else
-          echo "running_in_act=false" >> $GITHUB_OUTPUT
-          echo "Running in GitHub Actions"
-        fi
+      uses: ./.github/actions/detect-act
 
     - name: Download dependencies
       run: go mod download
@@ -529,7 +507,6 @@ jobs:
         fail_ci_if_error: true
         verbose: true
 
-  # Job 2: Race detector tests (concurrent code)
   race-tests:
     name: Race Detector Tests
     needs: changes
@@ -561,7 +538,6 @@ jobs:
         -run '^TestMovieRepeatedNewGenreResolvesOneDurableIdentity$'
         ./internal/database
 
-  # Job 3: Linting and code quality
   lint:
     name: Linting & Code Quality
     needs: changes
@@ -587,9 +563,6 @@ jobs:
     - name: Run golangci-lint
       uses: golangci/golangci-lint-action@82606bf257cbaff209d206a39f5134f0cfbfd2ee # v9
       with:
-        # Go 1.26 in go.mod requires a golangci-lint binary built with Go 1.26+;
-        # local machines on Go 1.27 additionally need v2.14.0+ for the new
-        # export-data format ("export data version 4"). Pin to avoid skew.
         version: v2.14.0
         args: --timeout=5m
 
@@ -627,7 +600,6 @@ jobs:
     - name: Run govulncheck
       run: govulncheck ./...
 
-  # Job 4: Windows tests (catches Windows-specific path bugs)
   test-windows:
     name: Unit Tests (Windows / ${{ matrix.shard }})
     needs: changes
@@ -641,12 +613,7 @@ jobs:
 
     steps:
     - name: Exclude workspace and caches from Windows Defender
-      shell: pwsh
-      run: |
-        $paths = @($env:GITHUB_WORKSPACE, $env:RUNNER_TEMP, "$env:LOCALAPPDATA\go-build", "$env:USERPROFILE\go\pkg\mod") | Where-Object { $_ }
-        foreach ($p in $paths) {
-          try { Add-MpPreference -ExclusionPath $p -ErrorAction SilentlyContinue } catch {}
-        }
+      uses: ./.github/actions/exclude-defender
 
     - name: Checkout code
       uses: actions/checkout@93cb6efe18208431cddfb8368fd83d5badbf9bfd # v5
@@ -687,12 +654,7 @@ jobs:
 
     steps:
     - name: Exclude workspace and caches from Windows Defender
-      shell: pwsh
-      run: |
-        $paths = @($env:GITHUB_WORKSPACE, $env:RUNNER_TEMP, "$env:LOCALAPPDATA\go-build", "$env:USERPROFILE\go\pkg\mod") | Where-Object { $_ }
-        foreach ($p in $paths) {
-          try { Add-MpPreference -ExclusionPath $p -ErrorAction SilentlyContinue } catch {}
-        }
+      uses: ./.github/actions/exclude-defender
 
     - name: Checkout code
       uses: actions/checkout@93cb6efe18208431cddfb8368fd83d5badbf9bfd # v5
@@ -836,12 +798,7 @@ jobs:
 
     steps:
     - name: Exclude workspace and caches from Windows Defender
-      shell: pwsh
-      run: |
-        $paths = @($env:GITHUB_WORKSPACE, $env:RUNNER_TEMP, "$env:LOCALAPPDATA\go-build", "$env:USERPROFILE\go\pkg\mod") | Where-Object { $_ }
-        foreach ($p in $paths) {
-          try { Add-MpPreference -ExclusionPath $p -ErrorAction SilentlyContinue } catch {}
-        }
+      uses: ./.github/actions/exclude-defender
 
     - name: Checkout code
       uses: actions/checkout@93cb6efe18208431cddfb8368fd83d5badbf9bfd # v5
@@ -908,15 +865,12 @@ jobs:
             match = re.fullmatch(r"(\d+)\.(\d+),(\d+)\.(\d+)", coordinates)
             assert match, "Invalid coverage block"
             blocks.append((source, int(match[1]), int(match[3]), int(count)))
-        # Locate the platform fallback by source, so unrelated config edits do
-        # not silently redirect this native-runtime coverage assertion.
         storage = pathlib.Path("internal/config/storage.go").read_text(encoding="utf-8").splitlines()
         windows_guards = [i for i, line in enumerate(storage) if 'if runtime.GOOS == "windows" {' in line]
         assert len(windows_guards) == 1, "Ambiguous config directory-sync Windows guard"
         target = windows_guards[0] + 2
         assert storage[target - 1].strip() == "return nil", "Directory-sync fallback changed"
         assert any(path.endswith("/internal/config/storage.go") and first <= target <= last and count > 0 for path, first, last, count in blocks), "Missing native Windows directory-sync fallback counter"
-        # These are actual positive runtime counters, not inferred source mapping.
         for source, targets in (("internal/fsutil/replacement_busy.go", (571, 572, 575, 576)), ("internal/fsutil/replacement_busy_release_windows.go", (15,))):
             for target in targets:
                 assert any(path.endswith("/" + source) and first <= target <= last and count > 0 for path, first, last, count in blocks), "Missing native fallback/predicate counter: " + source + ":" + str(target)
@@ -925,7 +879,6 @@ jobs:
       run: python -m unittest discover -s scripts -p test_verify_windows_autocomplete_coverage.py -v
 
     - name: Collect existing native Windows contract coverage
-      # Match this profile's hosted-only upload; ACT is not native Windows evidence.
       if: ${{ !env.ACT }}
       env:
         AUTOCOMPLETE_DECLARED_HEAD: ${{ github.event.pull_request.head.sha || github.sha }}
@@ -961,8 +914,6 @@ jobs:
             input_go_overrides = None
             child_env = None
             if contract == "fsutil":
-                # Complete package invocation in -short mode. Neither saved Go
-                # settings nor ambient flags/workspaces may silently filter it.
                 sys.path.insert(0, str(pathlib.Path.cwd() / "scripts"))
                 from verify_windows_autocomplete_coverage import FSUTIL_COMMAND, fsutil_environment
                 child_env = fsutil_environment(os.environ)
@@ -1065,8 +1016,6 @@ jobs:
         fail_ci_if_error: true
         verbose: true
 
-    # Native before/after regression evidence for 85201f8:
-    # https://github.com/javinizer/javinizer-go/actions/runs/38643999346
     - name: Verify fixed native Windows NFO paths and collect coverage
       shell: python {0}
       run: |
@@ -1183,12 +1132,7 @@ jobs:
 
     steps:
     - name: Exclude workspace and caches from Windows Defender
-      shell: pwsh
-      run: |
-        $paths = @($env:GITHUB_WORKSPACE, $env:RUNNER_TEMP, "$env:LOCALAPPDATA\go-build", "$env:USERPROFILE\go\pkg\mod") | Where-Object { $_ }
-        foreach ($p in $paths) {
-          try { Add-MpPreference -ExclusionPath $p -ErrorAction SilentlyContinue } catch {}
-        }
+      uses: ./.github/actions/exclude-defender
 
     - name: Checkout code
       uses: actions/checkout@93cb6efe18208431cddfb8368fd83d5badbf9bfd # v5
@@ -1245,7 +1189,6 @@ jobs:
                     code = process.wait(timeout=180)
                 except (subprocess.TimeoutExpired, OSError) as exc:
                     failures.append("wall timeout" if isinstance(exc, subprocess.TimeoutExpired) else "process wait failed: " + repr(exc))
-                    # Terminate only this owned Go process and its descendants.
                     try:
                         with (evidence / "taskkill.log").open("wb") as kill_log:
                             killed = subprocess.run(["taskkill", "/PID", str(process.pid), "/T", "/F"],
@@ -1328,7 +1271,6 @@ jobs:
                         code = process.wait(timeout=240)
                     except subprocess.TimeoutExpired:
                         failures.append({"attempt": attempt, "reason": "wall timeout"})
-                        # Terminate only this owned Go process and its descendants.
                         with prefix.with_suffix(".kill.log").open("wb") as kill_log:
                             try:
                                 killed = subprocess.run(["taskkill", "/PID", str(process.pid), "/T", "/F"],
@@ -1419,8 +1361,6 @@ jobs:
       with:
         persist-credentials: false
 
-    # Fetch the unchanged pin via Git while hosted action archive downloads return 404.
-    # Keep this ref and the verification SHA below in sync with the other setup-go pins.
     - name: Checkout pinned Go setup action
       uses: actions/checkout@93cb6efe18208431cddfb8368fd83d5badbf9bfd # v5
       with:
@@ -1480,7 +1420,6 @@ jobs:
         fail_ci_if_error: true
         verbose: true
 
-  # Job 5: Frontend Tests
   frontend-tests:
     name: Frontend Tests
     needs: changes
@@ -1511,7 +1450,6 @@ jobs:
     - name: Run frontend tests
       run: npm run test --prefix web/frontend
 
-  # Job 6: Build verification
   build:
     name: Build Verification
     needs: changes
@@ -1675,12 +1613,6 @@ jobs:
           exit 1
         fi
 
-  # Job 7: i18n catalog validation (design doc §10.1). Verifies both the
-  # frontend Paraglide catalog and the TUI go-i18n catalog: JSON parses,
-  # canonical BCP 47 filenames, sorted/duplicate keys, missing + stale keys,
-  # placeholder + plural-selector parity, TUI description/other/one fields,
-  # split-key _one/_other remnants, per-surface coverage, and that the
-  # Paraglide generated output compiles for every locale.
   i18n-check:
     name: i18n Catalog Validation
     needs: changes
@@ -1710,13 +1642,6 @@ jobs:
     - name: Run i18n catalog validation
       run: make i18n-check
 
-  # Job: Fullstack E2E — real browser → real SvelteKit frontend → real HTTP
-  # transport → real Go API server (cmd/javinizer-e2e with the deterministic
-  # e2emock scraper substituted at the scraper seam) → real worker pipeline →
-  # real :memory: SQLite. Hermetic + deterministic: no real network scraping.
-  # Playwright's webServer spawns both `go run ./cmd/javinizer-e2e` (on :18080)
-  # and the Vite dev server (on :5175), killing both on teardown.
-  # Gate merge: set this job as a required status check in branch protection.
   fullstack-e2e:
     name: Fullstack E2E Tests (${{ matrix.shard }}/3)
     needs: changes
@@ -1810,12 +1735,6 @@ jobs:
         if-no-files-found: ignore
         retention-days: 14
 
-  # Job: Frontend-only E2E — mocked API (page.route), NO backend. Fast +
-  # deterministic: pins pure frontend rendering + interaction logic + env-gated
-  # UI states (e.g. install_environment=desktop) that the fullstack CLI backend
-  # can't produce. Spawns only the Vite dev server. One of three Playwright
-  # distinctions: frontend-only (this), fullstack-e2e (real backend), and
-  # local-only live scrapers (test/e2e/live, never in CI).
   frontend-e2e:
     name: Frontend-only E2E Tests (${{ matrix.shard }}/2)
     needs: changes
@@ -1868,12 +1787,6 @@ jobs:
         if-no-files-found: ignore
         retention-days: 30
 
-  # Job: Static-flavor E2E — serves the production adapter-static build
-  # through the real embedded-assets Go binary (web/frontend/build → web/dist
-  # → //go:embed all:dist → Gin NoRoute fallback, exactly as Docker/release
-  # binaries serve it) and asserts hard page loads render route content with
-  # zero __data.json server-data requests. This is the deployment flavor the
-  # Vite-dev-server suites (frontend-e2e, fullstack-e2e) cannot exercise.
   static-e2e:
     name: Static-flavor E2E Tests
     needs: changes
@@ -1955,12 +1868,6 @@ jobs:
         if-no-files-found: ignore
         retention-days: 30
 
-  # Job: CLI E2E — builds the real `javinizer` binary and drives its
-  # subcommands (sort, version, --help, --dry-run) end-to-end via os/exec.
-  # Hermetic + deterministic: JAVINIZER_E2E_SCRAPERS=true substitutes the
-  # offline e2emock scraper at the dependency-injection seam, so no real
-  # network scraping happens. This is the CLI counterpart to the fullstack
-  # Playwright suite (which drives the API server).
   cli-e2e:
     name: CLI E2E Tests
     needs: changes

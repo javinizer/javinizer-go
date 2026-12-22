@@ -1,14 +1,4 @@
 #!/usr/bin/env bash
-# package-app-darwin.sh — bundle a javinizer desktop binary into a macOS .app
-#
-# Usage: package-app-darwin.sh <binary> <output.app> <version> [icon.icns]
-#
-# Produces a minimal but valid .app bundle:
-#   Javinizer.app/
-#     Contents/
-#       Info.plist
-#       MacOS/<executable>
-#       Resources/app.icns   (only if an icon is provided)
 set -euo pipefail
 
 if [ "$#" -lt 3 ]; then
@@ -34,11 +24,9 @@ resources_dir="$contents/Resources"
 rm -rf "$out_app"
 mkdir -p "$macos_dir" "$resources_dir"
 
-# Copy the binary in as the bundle executable.
 cp "$binary" "$macos_dir/$app_name"
 chmod +x "$macos_dir/$app_name"
 
-# Icon (optional — macOS falls back to a generic icon if absent).
 if [ -n "$icon" ] && [ -f "$icon" ]; then
 	cp "$icon" "$resources_dir/app.icns"
 	icon_entry="<key>CFBundleIconFile</key>
@@ -84,7 +72,6 @@ cat > "$contents/Info.plist" <<PLIST
 </plist>
 PLIST
 
-# Refresh LaunchServices metadata so the bundle is recognized immediately.
 touch "$out_app"
 
 echo "packaged: $out_app"

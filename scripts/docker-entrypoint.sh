@@ -111,7 +111,6 @@ if [ -n "${requested_gid}" ] && [ "${requested_gid}" != "${container_gid}" ]; th
     echo "         Ensure container is started with matching user mapping."
 fi
 
-# Preflight write checks for mounted state directory.
 if [ ! -d "/javinizer" ]; then
     echo "ERROR: /javinizer does not exist. Check your volume mapping."
     exit 1
@@ -132,7 +131,6 @@ if ! (umask 077 && : > "${javinizer_probe}") 2>/dev/null; then
 fi
 rm -f "${javinizer_probe}" 2>/dev/null || true
 
-# /media may be intentionally read-only for scan-only usage. Warn instead of failing.
 if [ -d "/media" ]; then
     media_writable=0
     media_probe="/media/.javinizer-write-test.$$"
@@ -140,8 +138,6 @@ if [ -d "/media" ]; then
         rm -f "${media_probe}" 2>/dev/null || true
         media_writable=1
     else
-        # Some environments keep /media root read-only while allowing writes
-        # in specific subdirectories. Check existing children before warning.
         for media_dir in /media/*; do
             [ -d "${media_dir}" ] || continue
             media_probe="${media_dir}/.javinizer-write-test.$$"
@@ -159,8 +155,4 @@ if [ -d "/media" ]; then
     fi
 fi
 
-# Config initialization is handled by the app (config.LoadOrCreate) so Docker
-# and non-Docker flows share the same default generation path.
-
-# Execute the main command
 exec "$@"

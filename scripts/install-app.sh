@@ -1,21 +1,6 @@
 #!/bin/bash
 set -e
 
-# Javinizer Desktop App Installer (macOS / Linux)
-# Usage:
-#   curl -sSL https://raw.githubusercontent.com/javinizer/javinizer-go/main/scripts/install-app.sh | bash
-#   # install the newest release including prereleases:
-#   curl -sSL https://raw.githubusercontent.com/javinizer/javinizer-go/main/scripts/install-app.sh | bash -s -- --pre-release
-#
-# Installs the clickable desktop app:
-#   macOS  → /Applications/Javinizer.app (falls back to ~/Applications)
-#   Linux  → ~/Applications/javinizer-desktop-<arch>.AppImage
-#
-# Windows is NOT supported by this script — a bash one-liner can't install a
-# GUI .exe into the Start menu. Windows users should use Scoop
-# (`scoop install javinizer-app`) or download `javinizer-desktop-windows-amd64.exe`
-# directly from the Releases page.
-
 GITHUB_REPO="javinizer/javinizer-go"
 PRE_RELEASE=false
 
@@ -38,9 +23,6 @@ GREEN='\033[0;32m'
 YELLOW='\033[1;33m'
 NC='\033[0m'
 
-# Detect OS and architecture. Desktop assets use bundle-convention arch names:
-# Linux AppImages use uname -m (x86_64/aarch64), not Go's amd64/arm64. macOS
-# ships a single universal zip (no arch suffix).
 detect_platform() {
     OS=$(uname -s | tr '[:upper:]' '[:lower:]')
     ARCH=$(uname -m)
@@ -146,7 +128,6 @@ download_bundle() {
         exit 1
     fi
 
-    # Verify checksum — same fail-closed policy as install.sh / javinizer upgrade.
     echo -e "${YELLOW}Verifying checksum...${NC}"
     if ! curl -fsSL "$CHECKSUM_URL" -o "$TMP_DIR/checksums.txt"; then
         echo -e "${RED}Could not download checksums.txt — refusing to install unverified bundle${NC}"
@@ -173,8 +154,6 @@ download_bundle() {
 }
 
 install_macos() {
-    # The zip was built with `ditto -c -k --keepParent`, so unzipping yields
-    # Javinizer.app/ at the top level.
     STAGE_DIR="$TMP_DIR/stage"
     mkdir -p "$STAGE_DIR"
     unzip -q "$TMP_FILE" -d "$STAGE_DIR"
@@ -185,9 +164,6 @@ install_macos() {
         exit 1
     fi
 
-    # Prefer /Applications; fall back to ~/Applications without sudo, mirroring
-    # install.sh's PATH fallback. Don't run sudo in a curl|bash pipe (no tty)
-    # unless passwordless sudo is available.
     local dest
     if [ -w "/Applications" ]; then
         dest="/Applications"
@@ -207,9 +183,6 @@ install_macos() {
         mv "$STAGE_DIR/Javinizer.app" "$dest/Javinizer.app"
     fi
 
-    # Best-effort quarantine strip so Gatekeeper doesn't re-prompt on the first
-    # launch of the unsigned app. Don't fail if xattr is unavailable (older macOS
-    # or non-HFS volumes).
     if command -v xattr >/dev/null 2>&1; then
         xattr -dr com.apple.quarantine "$dest/Javinizer.app" 2>/dev/null || true
     fi

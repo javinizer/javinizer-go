@@ -1,11 +1,6 @@
-#Requires -Version 7.0
-#Requires -RunAsAdministrator
 [CmdletBinding()]
 param([switch]$CleanupOnly)
 
-# Reviewed, synthetic-only GitHub-hosted Windows job. Never run on a workstation
-# or against a NAS. No accounts, credentials, guest access, SMB1, authentication
-# workarounds, global SMB settings, or service configuration are changed.
 Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
 $PSNativeCommandUseErrorActionPreference = $false
@@ -15,8 +10,6 @@ function Assert-That([bool]$Condition, [string]$Message) {
 }
 
 Assert-That ($IsWindows -and $env:GITHUB_ACTIONS -eq 'true' -and $env:RUNNER_ENVIRONMENT -eq 'github-hosted') 'Only a fresh GitHub-hosted Windows runner is allowed.'
-# Both exact ImageOS values are official Windows Server 2025 image variants.
-# Validate the actual OS as well; never accept arbitrary win25-* labels.
 Assert-That ($env:ImageOS -ceq 'win25' -or $env:ImageOS -ceq 'win25-vs2026') 'This harness requires an approved Windows Server 2025 image variant.'
 $os = Get-CimInstance -ClassName Win32_OperatingSystem -ErrorAction Stop
 $osVersion = [version]$os.Version
@@ -52,9 +45,6 @@ function Get-SecurityDefaults {
 }
 
 function Assert-NoAlternateSMBTransports {
-    # TCP/NetBIOS blocks do not cover SMB-over-QUIC (UDP, including alternate
-    # ports) or SMB Direct (RDMA). Inspect all server mappings/interfaces and
-    # refuse either capability; never disable or reconfigure it to pass.
     $quicMappings = @(Get-SmbServerCertificateMapping -ErrorAction Stop)
     Assert-That ($quicMappings.Count -eq 0) 'SMB-over-QUIC certificate mappings prevent proving TCP-only isolation.'
     $interfaces = @(Get-SmbServerNetworkInterface -ErrorAction Stop)
@@ -76,14 +66,10 @@ function Assert-EffectiveFirewallProfiles($Profiles) {
 }
 
 function Assert-ServicesAndProfiles {
-    # Fail rather than starting services or enabling a firewall on an unexpected
-    # host. There is consequently no service state to restore in cleanup.
     foreach ($name in @('LanmanServer', 'LanmanWorkstation', 'MpsSvc', 'BFE')) {
         Assert-That ((Get-Service -Name $name).Status -eq 'Running') "Required service is not already running: $name"
     }
     Assert-EffectiveFirewallProfiles @(Get-NetFirewallProfile -PolicyStore ActiveStore)
-    # Authenticated bypass rules can override blocks. This fresh test VM must
-    # have none; do not delete or alter somebody else's rule to make it pass.
     $bypass = @(Get-NetFirewallRule -PolicyStore ActiveStore -Enabled True |
         Get-NetFirewallSecurityFilter | Where-Object { [string]$_.OverrideBlockRules -eq 'True' })
     Assert-That ($bypass.Count -eq 0) 'An enabled firewall bypass rule prevents proving isolation.'
@@ -103,10 +89,6 @@ function Assert-SameSet($Actual, $Expected, [string]$Message) {
 }
 
 function Write-EnforcementDiagnostics($Rule) {
-    # Read-only evidence for a rejected guard. Providers can expose formatted
-    # strings instead of numeric enums; retain the value and type without casts.
-    # Emit each section independently so unavailable metadata cannot hide the
-    # profile/interface evidence. The caller still rejects the original guard.
     function Describe-Value($Value) {
         [ordered]@{
             Name = [string]$Value
@@ -174,8 +156,6 @@ function Get-NetworkCoverageSnapshot {
 }
 
 function ConvertTo-NetworkCoverageSnapshot($activeProfile, $comProfiles, $connections, $interfaces, $addresses) {
-    # A single active profile makes the status set unambiguous. Do not infer
-    # array-position/profile associations or accept multiple/unknown profiles.
     Assert-That ($activeProfile -is [int] -and $activeProfile -in @(1, 2, 4)) 'Exactly one known active firewall profile is required.'
     Assert-SameSet $comProfiles.Profile @(1, 2, 4) 'Could not inspect COM exclusions for every firewall profile.'
     foreach ($profile in $comProfiles) {
@@ -192,12 +172,6 @@ function ConvertTo-NetworkCoverageSnapshot($activeProfile, $comProfiles, $connec
         Assert-That ($address.InterfaceIndex -in $interfaces.InterfaceIndex) 'An IP address has no inspected interface.'
         $null = [Net.IPAddress]::Parse($address.IPAddress)
     }
-    # Get-NetConnectionProfile describes physical-adapter connection profiles,
-    # not every host IP interface. Keep unclassified host interfaces (including
-    # vEthernet NAT) in the snapshot: no interface is omitted from the proof.
-    # Coverage comes from all three enabled profiles with NO exclusions, the
-    # single authoritative active-profile mask, and each rule's Any profile,
-    # interface alias and interface type, not an invented NAT network category.
     $unclassified = @($interfaces | Where-Object { $_.InterfaceIndex -notin $connections.InterfaceIndex } | Select-Object -Property @('InterfaceIndex', 'InterfaceAlias') -Unique)
     return [ordered]@{
         CurrentProfileTypes = $activeProfile
@@ -210,11 +184,6 @@ function ConvertTo-NetworkCoverageSnapshot($activeProfile, $comProfiles, $connec
 }
 
 function Test-FullActiveEnforcement($Property) {
-    # MSFT_NetFirewallRule documents UInt16[]: Full=1, InactiveProfile=5.
-    # MS-FASP defines 5 as at least one target profile inactive; it is not an
-    # array-position mapping. Require actual enforcement (1), never 5 alone.
-    # Native NetSecurity formats these as strings Enforced/ProfileInactive.
-    # Read the raw CIM value; never coerce names or assume status array order.
     return ($null -ne $Property -and [string]$Property.CimType -eq 'UInt16Array' -and
         $Property.Value -is [uint16[]] -and $Property.Value.Count -gt 0 -and
         $Property.Value -contains 1 -and @($Property.Value | Where-Object { $_ -notin @(1, 5) }).Count -eq 0)
@@ -225,7 +194,6 @@ function Assert-StableNetworkCoverage([string]$Current, [string]$Expected) {
 }
 
 function Assert-IsolationGuardContracts {
-    # Pure synthetic guard checks: no services, firewall, share or network I/O.
     $cases = @(
         @{ Name = 'full'; Value = [uint16[]]@(1); Accept = $true },
         @{ Name = 'inactive-and-full'; Value = [uint16[]]@(5, 1); Accept = $true },
@@ -348,7 +316,6 @@ function Assert-Share($State) {
 }
 
 function Assert-Session($State) {
-    # The caller holds a file open through the UNC path during this query.
     $connections = @(Get-SmbConnection -ServerName '127.0.0.1' | Where-Object ShareName -eq $State.Share)
     Assert-That ($connections.Count -eq 1) 'No unique real SMB connection for this share; a local-path fallback is forbidden.'
     $connection = $connections[0]
@@ -363,7 +330,6 @@ function Remove-OwnedTree([string]$Path, [string]$Root) {
     $full = [IO.Path]::GetFullPath($Path)
     Assert-That ($full -eq $Root -or $full.StartsWith($Root + '\', [StringComparison]::OrdinalIgnoreCase)) 'Cleanup path escaped the owned subtree.'
     $item = Get-Item -LiteralPath $full -Force
-    # Never follow junctions/symlinks, including optional link-test residue.
     if ($item.Attributes -band [IO.FileAttributes]::ReparsePoint) {
         if ($item.PSIsContainer) { [IO.Directory]::Delete($full) } else { [IO.File]::Delete($full) }
     } elseif ($item.PSIsContainer) {
@@ -381,8 +347,6 @@ function Remove-TestResources {
     $expectedShare = 'javinizer-smb-' + $state.Token
     $expectedRoot = Join-Path $runnerTemp $expectedShare
     Assert-That ($state.Share -ceq $expectedShare -and $state.Root -ceq $expectedRoot) 'Invalid cleanup resource names.'
-    # FIRST remove this exact share. If removal cannot be proved, retain the
-    # block rules and data until the fresh VM is discarded; never expose it.
     $shares = @(Get-SmbShare | Where-Object Name -eq $state.Share)
     Assert-That ($shares.Count -le 1) 'Ambiguous cleanup share.'
     if ($shares.Count -eq 1) {
@@ -431,7 +395,6 @@ $defaults = Get-SecurityDefaults
 $token = [Guid]::NewGuid().ToString('N')
 $state = [ordered]@{ Version = 1; Token = $token; Share = "javinizer-smb-$token"; Root = (Join-Path $runnerTemp "javinizer-smb-$token"); Sid = $identity.User.Value; SecurityDefaults = $defaults }
 Assert-That (-not (Test-Path -LiteralPath $state.Root)) 'Unique synthetic root already exists.'
-# Persist exact cleanup ownership BEFORE making a directory, rule, or share.
 $stateStream = [IO.File]::Open($statePath, [IO.FileMode]::CreateNew, [IO.FileAccess]::Write, [IO.FileShare]::None)
 try {
     $bytes = [Text.Encoding]::UTF8.GetBytes(($state | ConvertTo-Json -Depth 4))
@@ -454,8 +417,6 @@ try {
     }
     $networkCoverage = Assert-Isolation $state
     Assert-That (@(Get-SmbShare | Where-Object Name -eq $state.Share).Count -eq 0) 'Share name collision.'
-    # New-SmbShare -WhatIf is NOT a dry run (documented ineffective). Only this
-    # reviewed execution path creates the temporary, current-account-only share.
     $null = New-SmbShare -Name $state.Share -Path $shareRoot -Description $token -FullAccess $identity.Name -Temporary -EncryptData $true -CachingMode None -FolderEnumerationMode AccessBased
     Assert-Share $state
     $unc = "\\127.0.0.1\$($state.Share)"

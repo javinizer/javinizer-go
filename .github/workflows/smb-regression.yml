@@ -1,7 +1,5 @@
 name: Synthetic Windows SMB Regression
 
-# Publication of changes to this workflow/script requires independent code and
-# security review FIRST: opening or updating a matching PR executes the job.
 on:
   pull_request:
     paths:

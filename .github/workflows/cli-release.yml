@@ -5,7 +5,6 @@ on:
     tags:
       - 'v*'
   schedule:
-    # Midnight UTC daily
     - cron: '0 0 * * *'
   workflow_dispatch:
     inputs:
@@ -471,11 +470,6 @@ jobs:
           set -euo pipefail
           mkdir -p dist
 
-          # -tags desktop,production: `desktop` pulls in the Wails runner
-          # (internal/desktop/app.go); `production` is required by Wails to
-          # enable its real frontend (the default build returns an error).
-          # -X .../internal/desktop.BuildDesktop=1 makes a no-arg launch open
-          # the GUI instead of printing help.
           for arch in amd64 arm64; do
             GOOS=darwin GOARCH="${arch}" go build -trimpath -tags 'desktop,production' \
               -ldflags="-w -s \
@@ -492,7 +486,6 @@ jobs:
           set -euo pipefail
           lipo -create dist/javinizer-app-darwin-amd64 dist/javinizer-app-darwin-arm64 \
             -output dist/javinizer-app-darwin-universal
-          # Per-arch intermediates are no longer needed once the universal exists.
           rm -f dist/javinizer-app-darwin-amd64 dist/javinizer-app-darwin-arm64
 
       - name: Package .app bundle
@@ -502,11 +495,6 @@ jobs:
         run: |
           set -euo pipefail
           ./scripts/package-app-darwin.sh dist/javinizer-app-darwin-universal dist/Javinizer.app "${VERSION}" internal/desktop/icons/javinizer.icns
-          # Release assets must be flat files; zip the .app bundle.
-          # The .app bundle inside stays "Javinizer.app" (what the cask's
-          # `app "Javinizer.app"` installs); only the release asset filename
-          # uses the javinizer-desktop-* scheme to distinguish it from CLI
-          # binaries on the releases page.
           cd dist && ditto -c -k --keepParent Javinizer.app javinizer-desktop-macos-universal.zip
           rm -rf Javinizer.app javinizer-app-darwin-universal
 
@@ -539,13 +527,6 @@ jobs:
       - name: Embed Windows icon
         shell: pwsh
         run: |
-          # Generate a .syso COFF resource from the .ico so `go build`
-          # embeds it into the .exe. genicon (internal/desktop/icons/genicon)
-          # embeds the icon as RT_GROUP_ICON at resource ID 3 — the ID Wails'
-          # window manager loads (AppIconID = 3), so both the .exe/taskbar
-          # icon and the in-app window title-bar icon resolve. rsrc -ico
-          # assigns ID 1, which leaves the window icon generic.
-          # The .syso must live in the main package dir (cmd/javinizer).
           go run ./internal/desktop/icons/genicon `
             -ico internal/desktop/icons/javinizer.ico `
             -o cmd/javinizer/javinizer.syso -arch amd64
@@ -561,7 +542,6 @@ jobs:
           BUILD_DATE: ${{ needs.prepare-release.outputs.build_date }}
         run: |
           New-Item -ItemType Directory -Force -Path dist | Out-Null
-          # See build-desktop-darwin for the tags/ldflags rationale.
           go build -trimpath -tags 'desktop,production' -ldflags "-w -s -H windowsgui -X github.com/javinizer/javinizer-go/internal/version.Version=$env:VERSION -X github.com/javinizer/javinizer-go/internal/version.Commit=$env:COMMIT -X github.com/javinizer/javinizer-go/internal/version.BuildDate=$env:BUILD_DATE -X github.com/javinizer/javinizer-go/internal/desktop.BuildDesktop=1" -o "dist/javinizer-desktop-windows-amd64.exe" ./cmd/javinizer
 
       - name: Upload artifact
@@ -578,9 +558,6 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          # Native runners per arch: CGO + pkg-config against webkit2gtk
-          # needs native libs, and linuxdeploy/appimagetool are themselves
-          # arch-specific (no cross-compile).
           - arch: amd64
             runner: ubuntu-latest
             goarch: amd64
@@ -622,8 +599,6 @@ jobs:
         run: |
           set -euo pipefail
           mkdir -p dist
-          # webkit2_41 selects libwebkit2gtk-4.1 (Ubuntu 24.04's version).
-          # See build-desktop-darwin for the desktop/production tags rationale.
           go build -trimpath -tags 'desktop,production,webkit2_41' -ldflags="-w -s \
             -X github.com/javinizer/javinizer-go/internal/version.Version=${VERSION} \
             -X github.com/javinizer/javinizer-go/internal/version.Commit=${COMMIT} \
@@ -826,79 +801,49 @@ jobs:
           VERSION: ${{ needs.prepare-release.outputs.version }}
         run: |
           set -uo pipefail
-          
-          # Extract the section for this version from CHANGELOG.md
-          # Format: ## [vX.Y.Z] - YYYY-MM-DD ... until next ## [
-          
+
           changelog_file="CHANGELOG.md"
           notes_file="/tmp/release_notes.md"
           delimiter="EOF_$(date +%s)_$$"
-          
           if [[ ! -f "${changelog_file}" ]]; then
             echo "CHANGELOG.md not found, falling back to auto-generated notes"
             echo "notes=" >> "$GITHUB_OUTPUT"
             exit 0
           fi
-          
           if [[ ! -r "${changelog_file}" ]]; then
             echo "::error::CHANGELOG.md exists but is not readable"
             exit 1
           fi
-          
-          # Find the line number where this version starts (fixed-string match)
-          # Capture both output and exit status to distinguish "no match" from errors
           set +o pipefail
           grep_output=$(grep -Fn -- "## [${VERSION}]" "${changelog_file}" 2>&1) || grep_status=$?
           set -o pipefail
-          
           if [[ -n "${grep_status:-}" && "${grep_status}" -ne 1 ]]; then
-            # grep exit 1 = no match (expected); other codes = error
             echo "::error::grep failed on CHANGELOG.md: ${grep_output}"
             exit 1
           fi
-          
           start_line=$(echo "${grep_output}" | head -1 | cut -d: -f1)
-          
           if [[ -z "${start_line}" ]]; then
             echo "Version ${VERSION} not found in CHANGELOG.md, falling back to auto-generated notes"
             echo "notes=" >> "$GITHUB_OUTPUT"
             exit 0
           fi
-          
-          # Find the line number where the next version section starts
           set +o pipefail
           next_output=$(tail -n +"$((start_line + 1))" "${changelog_file}" | grep -Fn "## [" 2>&1) || next_status=$?
           set -o pipefail
-          
           if [[ -n "${next_status:-}" && "${next_status}" -ne 1 ]]; then
             echo "::error::Failed to find next version section: ${next_output}"
             exit 1
           fi
-          
           next_line=$(echo "${next_output}" | head -1 | cut -d: -f1)
-          
           if [[ -z "${next_line}" ]]; then
-            # No next section, extract to end of file
             tail -n +"${start_line}" "${changelog_file}" > "${notes_file}"
           else
-            # Extract from start_line to next_line (exclusive)
-            total_lines=$((start_line + next_line - 1))
-            head -n "${total_lines}" "${changelog_file}" | tail -n +"${start_line}" > "${notes_file}"
+            head -n "$((start_line + next_line - 1))" "${changelog_file}" | tail -n +"${start_line}" > "${notes_file}"
           fi
-          
           echo "Extracted release notes:"
           cat "${notes_file}"
-          echo ""
-          
-          # Store the path for the release action
           echo "notes_file=${notes_file}" >> "$GITHUB_OUTPUT"
-          
-          # Set multiline output for GitHub Actions with unique delimiter
-          {
-            echo "notes<<${delimiter}"
-            cat "${notes_file}"
-            echo "${delimiter}"
-          } >> "$GITHUB_OUTPUT"
+          { echo "notes<<${delimiter}"; cat "${notes_file}"; echo "${delimiter}"; } >> "$GITHUB_OUTPUT"
 
       - name: Download linux-amd64 artifact
         uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7
@@ -990,9 +935,6 @@ jobs:
   update-homebrew-tap:
     name: Update Homebrew tap
     needs: [prepare-release, create-release]
-    # Only update the tap for stable releases. Prereleases (v1.0.0-rc.*) never
-    # reach the tap, so `brew upgrade` never hands a user a release candidate.
-    # Also skip nightlies/snapshots (create_release == 'false').
     if: needs.prepare-release.outputs.create_release == 'true' && needs.prepare-release.outputs.prerelease != 'true'
     runs-on: ubuntu-latest
     steps:
@@ -1049,9 +991,6 @@ jobs:
   update-scoop-bucket:
     name: Update Scoop bucket
     needs: [prepare-release, create-release]
-    # Only update the bucket for stable releases. Prereleases (v1.0.0-rc.*) never
-    # reach the bucket, so `scoop update` never hands a user a release candidate.
-    # Also skip nightlies/snapshots (create_release == 'false').
     if: needs.prepare-release.outputs.create_release == 'true' && needs.prepare-release.outputs.prerelease != 'true'
     runs-on: ubuntu-latest
     steps:
@@ -1108,14 +1047,6 @@ jobs:
   notify-discord:
     name: Notify Discord
     needs: [prepare-release, create-release]
-    # Notify on every published release (stable + prerelease); skip drafts
-    # and non-release runs (snapshots/nightlies where create_release == 'false').
-    #
-    # NOTE: This lives in cli-release.yml rather than a separate
-    # release-event-triggered workflow because the release above is published
-    # with GITHUB_TOKEN, and events triggered by GITHUB_TOKEN do not spawn
-    # downstream workflow runs (GitHub anti-loop protection). Running in the
-    # same workflow avoids that limitation entirely.
     if: needs.prepare-release.outputs.create_release == 'true' && needs.prepare-release.outputs.draft != 'true'
     runs-on: ubuntu-latest
     steps:
@@ -1134,46 +1065,27 @@ jobs:
             echo "DISCORD_WEBHOOK_URL secret is not set; skipping"
             exit 0
           fi
-
           url="https://github.com/${REPO}/releases/tag/${TAG}"
-
-          # Fetch the published release so we can mirror its body, author,
-          # and publish timestamp in the Discord embed.
           release_json="$(gh api "repos/${REPO}/releases/tags/${TAG}" 2>/dev/null || echo '{}')"
           body="$(printf '%s' "${release_json}" | jq -r '.body // ""')"
           author_login="$(printf '%s' "${release_json}" | jq -r '.author.login // ""')"
           author_avatar="$(printf '%s' "${release_json}" | jq -r '.author.avatar_url // ""')"
           published_at="$(printf '%s' "${release_json}" | jq -r '.published_at // (now | todate)')"
-
-          # Truncate the release notes so the embed stays compact. Discord
-          # caps the description at 4096 chars, but a full changelog makes
-          # the card unwieldy; show the first 500 characters and link out for
-          # the rest. jq's slice (.[0:500]) operates on Unicode codepoints, so
-          # multibyte UTF-8 sequences are never split mid-character (head -c
-          # would truncate by byte and could emit invalid UTF-8).
           body_excerpt="$(printf '%s' "${body}" | jq -rsR '.[0:500]')"
           body_len="$(printf '%s' "${body}" | jq -rsR 'length')"
           if [ "${body_len}" -gt 500 ]; then
-            body_preview="${body_excerpt}
-            
-            … *[read full release notes](${url})*"
+            body_preview="${body_excerpt}"$'\n\n'"… *[read full release notes](${url})*"
           else
             body_preview="${body_excerpt}"
           fi
-          title="${NAME:-${TAG}}"
-          title="$(printf '%s' "${title}" | head -c 250)"
-
+          title="$(printf '%s' "${NAME:-${TAG}}" | head -c 250)"
           if [ "${PRERELEASE}" = "true" ]; then
-            color="15844367" # orange — prerelease
+            color="15844367"
             type_label="Pre-release"
           else
-            color="32768"   # green — stable
+            color="32768"
             type_label="Release"
           fi
-
-          # GitHub renders a per-repo Open Graph social card (repo name,
-          # description, stars). Using it as the embed thumbnail gives the
-          # bot post a rich preview comparable to Discord's auto link embed.
           thumbnail="https://opengraph.githubassets.com/1/${REPO}"
           repo_url="https://github.com/${REPO}"
 
