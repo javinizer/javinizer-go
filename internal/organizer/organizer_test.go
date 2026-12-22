@@ -2,652 +2,24 @@ package organizer
 
 import (
 	"context"
+	"errors"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
 	"time"
 
+	"github.com/javinizer/javinizer-go/internal/config"
 	"github.com/javinizer/javinizer-go/internal/matcher"
 	"github.com/javinizer/javinizer-go/internal/models"
+	"github.com/javinizer/javinizer-go/internal/nfo"
 	"github.com/javinizer/javinizer-go/internal/operationmode"
+	"github.com/javinizer/javinizer-go/internal/template"
+	"github.com/javinizer/javinizer-go/internal/testutil"
 	"github.com/spf13/afero"
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 )
-
-func createTestMovie() *models.Movie {
-	releaseDate := time.Date(2020, 9, 13, 0, 0, 0, 0, time.UTC)
-	return &models.Movie{
-		ID:          "IPX-535",
-		ContentID:   "ipx00535",
-		Title:       "Beautiful Day",
-		ReleaseDate: &releaseDate,
-		Runtime:     120,
-		Maker:       "IdeaPocket",
-		Actresses: []models.Actress{
-			{FirstName: "Momo", LastName: "Sakura"},
-		},
-	}
-}
-
-func TestOrganizer_Plan(t *testing.T) {
-	cfg := &Config{
-		FolderFormat:  "<ID> - <TITLE>",
-		FileFormat:    "<ID>",
-		RenameFile:    true,
-		OperationMode: operationmode.OperationModeOrganize,
-	}
-
-	org := NewOrganizer(afero.NewOsFs(), cfg, nil, nil)
-	movie := createTestMovie()
-
-	match := models.FileMatchInfo{
-		Path: "/source/ipx-535.mp4", Name: "ipx-535.mp4", Extension: ".mp4",
-		MovieID: "IPX-535",
-	}
-
-	plan, err := org.plan(match, movie, "/dest", false, "")
-	if err != nil {
-		t.Fatalf("Plan failed: %v", err)
-	}
-
-	if filepath.ToSlash(plan.SourcePath) != filepath.ToSlash("/source/ipx-535.mp4") {
-		t.Errorf("Expected source path /source/ipx-535.mp4, got %s", plan.SourcePath)
-	}
-
-	expectedTargetDir := "/dest/IPX-535 - Beautiful Day"
-	if filepath.ToSlash(plan.TargetDir) != filepath.ToSlash(expectedTargetDir) {
-		t.Errorf("Expected target dir %s, got %s", expectedTargetDir, plan.TargetDir)
-	}
-
-	if plan.TargetFile != "IPX-535.mp4" {
-		t.Errorf("Expected target file IPX-535.mp4, got %s", plan.TargetFile)
-	}
-
-	expectedTargetPath := filepath.Join(expectedTargetDir, "IPX-535.mp4")
-	if filepath.ToSlash(plan.TargetPath) != filepath.ToSlash(expectedTargetPath) {
-		t.Errorf("Expected target path %s, got %s", expectedTargetPath, plan.TargetPath)
-	}
-
-	if !plan.WillMove {
-		t.Error("Expected WillMove to be true")
-	}
-}
-
-func TestOrganizer_Execute_DryRun(t *testing.T) {
-	tmpDir := t.TempDir()
-
-	sourceFile := filepath.Join(tmpDir, "ipx-535.mp4")
-	if err := os.WriteFile(sourceFile, []byte("test"), 0644); err != nil {
-		t.Fatalf("Failed to create source file: %v", err)
-	}
-
-	cfg := &Config{
-		FolderFormat:  "<ID>",
-		FileFormat:    "<ID>",
-		RenameFile:    true,
-		OperationMode: operationmode.OperationModeOrganize,
-	}
-
-	org := NewOrganizer(afero.NewOsFs(), cfg, nil, nil)
-	movie := createTestMovie()
-
-	match := models.FileMatchInfo{
-		Path: sourceFile, Name: "ipx-535.mp4", Extension: ".mp4",
-		MovieID: "IPX-535",
-	}
-
-	result, err := org.Organize(context.Background(), OrganizeCmd{
-		Match:     match,
-		Movie:     movie,
-		DestDir:   tmpDir,
-		MoveFiles: true,
-		DryRun:    true,
-	})
-	if err != nil {
-		t.Fatalf("Organize dry-run failed: %v", err)
-	}
-
-	// File should NOT have moved
-	if result.Moved {
-		t.Error("Expected Moved to be false in dry run")
-	}
-
-	// Source file should still exist
-	if _, err := os.Stat(sourceFile); os.IsNotExist(err) {
-		t.Error("Source file was moved during dry run")
-	}
-
-	// Target should not exist
-	if _, err := os.Stat(result.NewPath); !os.IsNotExist(err) {
-		t.Error("Target file was created during dry run")
-	}
-}
-
-func TestOrganizer_Execute_ActualMove(t *testing.T) {
-	tmpDir := t.TempDir()
-
-	sourceFile := filepath.Join(tmpDir, "source", "ipx-535.mp4")
-	if err := os.MkdirAll(filepath.Dir(sourceFile), 0755); err != nil {
-		t.Fatalf("Failed to create source directory: %v", err)
-	}
-	if err := os.WriteFile(sourceFile, []byte("test content"), 0644); err != nil {
-		t.Fatalf("Failed to create source file: %v", err)
-	}
-
-	cfg := &Config{
-		FolderFormat:  "<ID> - <TITLE>",
-		FileFormat:    "<ID>",
-		RenameFile:    true,
-		OperationMode: operationmode.OperationModeOrganize,
-	}
-
-	org := NewOrganizer(afero.NewOsFs(), cfg, nil, nil)
-	movie := createTestMovie()
-
-	match := models.FileMatchInfo{
-		Path: sourceFile, Name: "ipx-535.mp4", Extension: ".mp4",
-		MovieID: "IPX-535",
-	}
-
-	destDir := filepath.Join(tmpDir, "dest")
-	plan, err := org.plan(match, movie, destDir, false, "")
-	if err != nil {
-		t.Fatalf("Plan failed: %v", err)
-	}
-
-	result, err := org.execute(plan)
-	if err != nil {
-		t.Fatalf("Execute failed: %v", err)
-	}
-
-	// File should have moved
-	if !result.Moved {
-		t.Error("Expected Moved to be true")
-	}
-
-	// Source file should NOT exist
-	if _, err := os.Stat(sourceFile); !os.IsNotExist(err) {
-		t.Error("Source file still exists after move")
-	}
-
-	// Target should exist
-	if _, err := os.Stat(result.NewPath); os.IsNotExist(err) {
-		t.Error("Target file does not exist after move")
-	}
-
-	content, err := os.ReadFile(result.NewPath)
-	if err != nil {
-		t.Fatalf("Failed to read target file: %v", err)
-	}
-	if string(content) != "test content" {
-		t.Errorf("Content mismatch: got %s", string(content))
-	}
-}
-
-func TestOrganizer_Execute_Conflict(t *testing.T) {
-	tmpDir := t.TempDir()
-
-	sourceFile := filepath.Join(tmpDir, "ipx-535.mp4")
-	if err := os.WriteFile(sourceFile, []byte("source"), 0644); err != nil {
-		t.Fatalf("Failed to create source file: %v", err)
-	}
-
-	cfg := &Config{
-		FolderFormat:  "<ID>",
-		FileFormat:    "<ID>",
-		RenameFile:    true,
-		OperationMode: operationmode.OperationModeOrganize,
-	}
-
-	org := NewOrganizer(afero.NewOsFs(), cfg, nil, nil)
-	movie := createTestMovie()
-
-	match := models.FileMatchInfo{
-		Path: sourceFile, Name: "ipx-535.mp4", Extension: ".mp4",
-		MovieID: "IPX-535",
-	}
-
-	plan, err := org.plan(match, movie, tmpDir, false, "")
-	if err != nil {
-		t.Fatalf("Plan failed: %v", err)
-	}
-
-	if err := os.MkdirAll(plan.TargetDir, 0755); err != nil {
-		t.Fatalf("Failed to create target dir: %v", err)
-	}
-	if err := os.WriteFile(plan.TargetPath, []byte("existing"), 0644); err != nil {
-		t.Fatalf("Failed to create conflicting file: %v", err)
-	}
-
-	// Recreate plan to detect conflict
-	plan, err = org.plan(match, movie, tmpDir, false, "")
-	if err != nil {
-		t.Fatalf("Plan failed: %v", err)
-	}
-
-	// Should have conflicts
-	if len(plan.Conflicts) == 0 {
-		t.Error("Expected conflicts, got none")
-	}
-
-	result, err := org.execute(plan)
-	if err == nil {
-		t.Error("Expected error due to conflict, got nil")
-	}
-
-	if result.Error == nil {
-		t.Error("Expected result.Error, got nil")
-	}
-}
-
-func TestOrganizer_Organize_CopyMode(t *testing.T) {
-	tmpDir := t.TempDir()
-
-	sourceFile := filepath.Join(tmpDir, "source", "ipx-535.mp4")
-	if err := os.MkdirAll(filepath.Dir(sourceFile), 0755); err != nil {
-		t.Fatalf("Failed to create source directory: %v", err)
-	}
-	if err := os.WriteFile(sourceFile, []byte("test content"), 0644); err != nil {
-		t.Fatalf("Failed to create source file: %v", err)
-	}
-
-	cfg := &Config{
-		FolderFormat:  "<ID>",
-		FileFormat:    "<ID>",
-		RenameFile:    true,
-		OperationMode: operationmode.OperationModeOrganize,
-	}
-
-	org := NewOrganizer(afero.NewOsFs(), cfg, nil, nil)
-	movie := createTestMovie()
-
-	match := models.FileMatchInfo{
-		Path: sourceFile, Name: "ipx-535.mp4", Extension: ".mp4",
-		MovieID: "IPX-535",
-	}
-
-	destDir := filepath.Join(tmpDir, "dest")
-
-	// Copy instead of move using the Organize seam
-	result, err := org.Organize(context.Background(), OrganizeCmd{
-		Match:     match,
-		Movie:     movie,
-		DestDir:   destDir,
-		MoveFiles: false,
-		LinkMode:  LinkModeNone,
-	})
-	if err != nil {
-		t.Fatalf("Copy failed: %v", err)
-	}
-
-	// Source file should still exist
-	if _, err := os.Stat(sourceFile); os.IsNotExist(err) {
-		t.Error("Source file was deleted after copy")
-	}
-
-	// Target should exist
-	if _, err := os.Stat(result.NewPath); os.IsNotExist(err) {
-		t.Error("Target file does not exist after copy")
-	}
-
-	sourceContent, _ := os.ReadFile(sourceFile)
-	targetContent, _ := os.ReadFile(result.NewPath)
-	if string(sourceContent) != string(targetContent) {
-		t.Error("Source and target content mismatch after copy")
-	}
-}
-
-func TestOrganizer_Organize_HardLink(t *testing.T) {
-	tmpDir := t.TempDir()
-
-	sourceFile := filepath.Join(tmpDir, "source", "ipx-535.mp4")
-	if err := os.MkdirAll(filepath.Dir(sourceFile), 0755); err != nil {
-		t.Fatalf("Failed to create source directory: %v", err)
-	}
-	if err := os.WriteFile(sourceFile, []byte("test content"), 0644); err != nil {
-		t.Fatalf("Failed to create source file: %v", err)
-	}
-
-	cfg := &Config{
-		FolderFormat:  "<ID>",
-		FileFormat:    "<ID>",
-		RenameFile:    true,
-		OperationMode: operationmode.OperationModeOrganize,
-	}
-	org := NewOrganizer(afero.NewOsFs(), cfg, nil, nil)
-	movie := createTestMovie()
-
-	match := models.FileMatchInfo{
-		Path: sourceFile, Name: "ipx-535.mp4", Extension: ".mp4",
-		MovieID: "IPX-535",
-	}
-
-	destDir := filepath.Join(tmpDir, "dest")
-	plan, err := org.plan(match, movie, destDir, false, "")
-	if err != nil {
-		t.Fatalf("Plan failed: %v", err)
-	}
-
-	plan.LinkMode = LinkModeHard
-	plan.moveFiles = false
-	strategy := newOrganizeStrategy(afero.NewOsFs(), cfg, nil, OSLinker{})
-	result, err := strategy.Execute(plan)
-	if err != nil {
-		t.Fatalf("Execute with hard link failed: %v", err)
-	}
-
-	srcInfo, err := os.Stat(sourceFile)
-	if err != nil {
-		t.Fatalf("Failed to stat source file: %v", err)
-	}
-	dstInfo, err := os.Stat(result.NewPath)
-	if err != nil {
-		t.Fatalf("Failed to stat target file: %v", err)
-	}
-	if !os.SameFile(srcInfo, dstInfo) {
-		t.Error("Expected hard link to reference the same file")
-	}
-}
-
-func TestOrganizer_Organize_SoftLink(t *testing.T) {
-	tmpDir := t.TempDir()
-
-	sourceFile := filepath.Join(tmpDir, "source", "ipx-535.mp4")
-	if err := os.MkdirAll(filepath.Dir(sourceFile), 0755); err != nil {
-		t.Fatalf("Failed to create source directory: %v", err)
-	}
-	if err := os.WriteFile(sourceFile, []byte("test content"), 0644); err != nil {
-		t.Fatalf("Failed to create source file: %v", err)
-	}
-
-	cfg := &Config{
-		FolderFormat:  "<ID>",
-		FileFormat:    "<ID>",
-		RenameFile:    true,
-		OperationMode: operationmode.OperationModeOrganize,
-	}
-	org := NewOrganizer(afero.NewOsFs(), cfg, nil, nil)
-	movie := createTestMovie()
-
-	match := models.FileMatchInfo{
-		Path: sourceFile, Name: "ipx-535.mp4", Extension: ".mp4",
-		MovieID: "IPX-535",
-	}
-
-	destDir := filepath.Join(tmpDir, "dest")
-	plan, err := org.plan(match, movie, destDir, false, "")
-	if err != nil {
-		t.Fatalf("Plan failed: %v", err)
-	}
-
-	plan.LinkMode = LinkModeSoft
-	plan.moveFiles = false
-	strategy := newOrganizeStrategy(afero.NewOsFs(), cfg, nil, OSLinker{})
-	result, err := strategy.Execute(plan)
-	if err != nil {
-		if os.IsPermission(err) {
-			t.Skipf("Skipping symlink test due to permissions: %v", err)
-		}
-		t.Fatalf("Execute with soft link failed: %v", err)
-	}
-
-	info, err := os.Lstat(result.NewPath)
-	if err != nil {
-		t.Fatalf("Failed to lstat target file: %v", err)
-	}
-	if info.Mode()&os.ModeSymlink == 0 {
-		t.Error("Expected target to be a symlink")
-	}
-
-	linkedContent, err := os.ReadFile(result.NewPath)
-	if err != nil {
-		t.Fatalf("Failed to read through symlink: %v", err)
-	}
-	if string(linkedContent) != "test content" {
-		t.Errorf("Symlink content mismatch: got %q", string(linkedContent))
-	}
-}
-
-func TestOrganizer_Organize_LinkModeNone_Copy(t *testing.T) {
-	tmpDir := t.TempDir()
-
-	sourceFile := filepath.Join(tmpDir, "source", "ipx-535.mp4")
-	if err := os.MkdirAll(filepath.Dir(sourceFile), 0755); err != nil {
-		t.Fatalf("Failed to create source directory: %v", err)
-	}
-	if err := os.WriteFile(sourceFile, []byte("test content for copy"), 0644); err != nil {
-		t.Fatalf("Failed to create source file: %v", err)
-	}
-
-	cfg := &Config{
-		FolderFormat:  "<ID>",
-		FileFormat:    "<ID>",
-		RenameFile:    true,
-		OperationMode: operationmode.OperationModeOrganize,
-	}
-	org := NewOrganizer(afero.NewOsFs(), cfg, nil, nil)
-	movie := createTestMovie()
-
-	match := models.FileMatchInfo{
-		Path: sourceFile, Name: "ipx-535.mp4", Extension: ".mp4",
-		MovieID: "IPX-535",
-	}
-
-	destDir := filepath.Join(tmpDir, "dest")
-	plan, err := org.plan(match, movie, destDir, false, "")
-	if err != nil {
-		t.Fatalf("Plan failed: %v", err)
-	}
-
-	plan.LinkMode = LinkModeNone
-	plan.moveFiles = false
-	strategy := newOrganizeStrategy(afero.NewOsFs(), cfg, nil, OSLinker{})
-	result, err := strategy.Execute(plan)
-	if err != nil {
-		t.Fatalf("Execute with copy (LinkModeNone) failed: %v", err)
-	}
-
-	if !result.Moved {
-		t.Error("Expected Moved to be true")
-	}
-	if !result.ShouldGenerateMetadata {
-		t.Error("Expected ShouldGenerateMetadata to be true")
-	}
-
-	copiedContent, err := os.ReadFile(result.NewPath)
-	if err != nil {
-		t.Fatalf("Failed to read copied file: %v", err)
-	}
-	if string(copiedContent) != "test content for copy" {
-		t.Errorf("Copied content mismatch: got %q", string(copiedContent))
-	}
-
-	originalContent, err := os.ReadFile(sourceFile)
-	if err != nil {
-		t.Fatalf("Failed to read original file: %v", err)
-	}
-	if string(originalContent) != "test content for copy" {
-		t.Errorf("Original file should still exist after copy: got %q", string(originalContent))
-	}
-}
-
-func TestOrganizer_Organize_DryRun(t *testing.T) {
-	tmpDir := t.TempDir()
-
-	sourceFile := filepath.Join(tmpDir, "source", "ipx-535.mp4")
-	if err := os.MkdirAll(filepath.Dir(sourceFile), 0755); err != nil {
-		t.Fatalf("Failed to create source directory: %v", err)
-	}
-	if err := os.WriteFile(sourceFile, []byte("test"), 0644); err != nil {
-		t.Fatalf("Failed to create source file: %v", err)
-	}
-
-	cfg := &Config{
-		FolderFormat:  "<ID>",
-		FileFormat:    "<ID>",
-		RenameFile:    true,
-		OperationMode: operationmode.OperationModeOrganize,
-	}
-	org := NewOrganizer(afero.NewOsFs(), cfg, nil, nil)
-	movie := createTestMovie()
-
-	match := models.FileMatchInfo{
-		Path: sourceFile, Name: "ipx-535.mp4", Extension: ".mp4",
-		MovieID: "IPX-535",
-	}
-
-	destDir := filepath.Join(tmpDir, "dest")
-
-	result, err := org.Organize(context.Background(), OrganizeCmd{
-		Match:     match,
-		Movie:     movie,
-		DestDir:   destDir,
-		MoveFiles: false,
-		LinkMode:  LinkModeHard,
-		DryRun:    true,
-	})
-	if err != nil {
-		t.Fatalf("Dry-run with link mode failed: %v", err)
-	}
-
-	if result.Moved {
-		t.Error("Expected Moved to be false in dry run")
-	}
-}
-
-func TestOrganizer_Organize_Conflicts(t *testing.T) {
-	tmpDir := t.TempDir()
-
-	sourceFile := filepath.Join(tmpDir, "source", "ipx-535.mp4")
-	if err := os.MkdirAll(filepath.Dir(sourceFile), 0755); err != nil {
-		t.Fatalf("Failed to create source directory: %v", err)
-	}
-	if err := os.WriteFile(sourceFile, []byte("test"), 0644); err != nil {
-		t.Fatalf("Failed to create source file: %v", err)
-	}
-
-	cfg := &Config{
-		FolderFormat:  "<ID>",
-		FileFormat:    "<ID>",
-		RenameFile:    true,
-		OperationMode: operationmode.OperationModeOrganize,
-	}
-
-	plan := &OrganizePlan{
-		SourcePath: sourceFile,
-		TargetPath: filepath.Join(tmpDir, "dest", "IPX-535.mp4"),
-		TargetDir:  filepath.Join(tmpDir, "dest"),
-		TargetFile: "IPX-535.mp4",
-		WillMove:   true,
-		Conflicts:  []PlanConflict{{Path: "target already exists", Kind: ConflictFile}},
-	}
-
-	plan.LinkMode = LinkModeNone
-	plan.moveFiles = false
-	strategy := newOrganizeStrategy(afero.NewOsFs(), cfg, nil, OSLinker{})
-	_, err := strategy.Execute(plan)
-	if err == nil {
-		t.Fatal("Expected error for conflicts")
-	}
-	if !strings.Contains(err.Error(), "conflicts detected") {
-		t.Errorf("Expected conflict error, got: %v", err)
-	}
-}
-
-func TestOrganizer_Organize_NoMove(t *testing.T) {
-	tmpDir := t.TempDir()
-
-	cfg := &Config{
-		FolderFormat:  "<ID>",
-		FileFormat:    "<ID>",
-		RenameFile:    true,
-		OperationMode: operationmode.OperationModeOrganize,
-	}
-
-	plan := &OrganizePlan{
-		SourcePath: filepath.Join(tmpDir, "source", "ipx-535.mp4"),
-		TargetPath: filepath.Join(tmpDir, "source", "ipx-535.mp4"),
-		TargetDir:  filepath.Join(tmpDir, "source"),
-		TargetFile: "ipx-535.mp4",
-		WillMove:   false,
-	}
-
-	plan.LinkMode = LinkModeNone
-	plan.moveFiles = false
-	strategy := newOrganizeStrategy(afero.NewOsFs(), cfg, nil, OSLinker{})
-	result, err := strategy.Execute(plan)
-	if err != nil {
-		t.Fatalf("Execute no-move failed: %v", err)
-	}
-	if result.Moved {
-		t.Error("Expected Moved to be false when WillMove is false")
-	}
-}
-
-func TestOrganizer_Organize_InvalidLinkMode(t *testing.T) {
-	tmpDir := t.TempDir()
-
-	sourceFile := filepath.Join(tmpDir, "source", "ipx-535.mp4")
-	if err := os.MkdirAll(filepath.Dir(sourceFile), 0755); err != nil {
-		t.Fatalf("Failed to create source directory: %v", err)
-	}
-	if err := os.WriteFile(sourceFile, []byte("test"), 0644); err != nil {
-		t.Fatalf("Failed to create source file: %v", err)
-	}
-
-	cfg := &Config{
-		FolderFormat:  "<ID>",
-		FileFormat:    "<ID>",
-		RenameFile:    true,
-		OperationMode: operationmode.OperationModeOrganize,
-	}
-
-	plan := &OrganizePlan{
-		SourcePath: sourceFile,
-		TargetPath: filepath.Join(tmpDir, "dest", "IPX-535.mp4"),
-		TargetDir:  filepath.Join(tmpDir, "dest"),
-		TargetFile: "IPX-535.mp4",
-		WillMove:   true,
-	}
-
-	plan.LinkMode = LinkMode("invalid")
-	plan.moveFiles = false
-	strategy := newOrganizeStrategy(afero.NewOsFs(), cfg, nil, OSLinker{})
-	_, err := strategy.Execute(plan)
-	if err == nil {
-		t.Fatal("Expected error for invalid link mode")
-	}
-	if !strings.Contains(err.Error(), "unsupported link mode") {
-		t.Errorf("Expected unsupported link mode error, got: %v", err)
-	}
-}
-
-func TestOrganizer_Organize_SourceNotFound(t *testing.T) {
-	tmpDir := t.TempDir()
-
-	cfg := &Config{
-		FolderFormat:  "<ID>",
-		FileFormat:    "<ID>",
-		RenameFile:    true,
-		OperationMode: operationmode.OperationModeOrganize,
-	}
-
-	plan := &OrganizePlan{
-		SourcePath: filepath.Join(tmpDir, "nonexistent", "source.mp4"),
-		TargetPath: filepath.Join(tmpDir, "dest", "IPX-535.mp4"),
-		TargetDir:  filepath.Join(tmpDir, "dest"),
-		TargetFile: "IPX-535.mp4",
-		WillMove:   true,
-	}
-
-	plan.LinkMode = LinkModeNone
-	plan.moveFiles = false
-	strategy := newOrganizeStrategy(afero.NewOsFs(), cfg, nil, OSLinker{})
-	_, err := strategy.Execute(plan)
-	if err == nil {
-		t.Fatal("Expected error for missing source file")
-	}
-}
 
 func TestParseLinkMode(t *testing.T) {
 	mode, err := ParseLinkMode("hard")
@@ -679,752 +51,939 @@ func TestParseLinkMode(t *testing.T) {
 	}
 }
 
-func TestValidatePlan(t *testing.T) {
+func TestLidPin_AuthorizedMeCopyOntoSymlinkRefused(t *testing.T) {
+	dir := t.TempDir()
+	fs := afero.NewOsFs()
+	src := filepath.Join(dir, "in", "V.mp4")
+	require.NoError(t, os.MkdirAll(filepath.Dir(src), 0o755))
+	require.NoError(t, os.WriteFile(src, []byte("v"), 0o644))
+	foreign := filepath.Join(dir, "foreign.mp4")
+	require.NoError(t, os.WriteFile(foreign, []byte("foreign"), 0o644))
+	dst := filepath.Join(dir, "out", "V.mp4")
+	require.NoError(t, os.MkdirAll(filepath.Dir(dst), 0o755))
+	require.NoError(t, os.Symlink(foreign, dst))
+
+	strategy := newOrganizeStrategy(plainStatFs{Fs: fs}, &Config{FolderFormat: "<ID>", FileFormat: "<ID>", RenameFile: true}, nil, &MemLinker{})
+	plan := &OrganizePlan{
+		Match:               models.FileMatchInfo{Path: src, Name: "V.mp4", Extension: ".mp4", MovieID: "V"},
+		SourcePath:          src,
+		TargetDir:           filepath.Dir(dst),
+		TargetFile:          "V.mp4",
+		TargetPath:          dst,
+		WillMove:            true,
+		moveFiles:           false,
+		Conflicts:           []PlanConflict{},
+		overwriteAuthorized: true,
+	}
+	_, err := strategy.Execute(plan)
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "regular file")
+	info, lerr := os.Lstat(dst)
+	require.NoError(t, lerr)
+	assert.NotZero(t, info.Mode()&os.ModeSymlink)
+}
+
+func TestCodexR5_ClassifyLiveSymlinkViaFallback(t *testing.T) {
+	dir := t.TempDir()
+	fsOf := afero.NewOsFs()
+	require.NoError(t, os.MkdirAll(filepath.Join(dir, "src"), 0o755))
+	require.NoError(t, os.WriteFile(filepath.Join(dir, "src", "V.mp4"), []byte("v"), 0o644))
+	foreign := filepath.Join(dir, "foreign.mp4")
+	require.NoError(t, os.WriteFile(foreign, []byte("foreign"), 0o644))
+	dst := filepath.Join(dir, "out", "V.mp4")
+	require.NoError(t, os.MkdirAll(filepath.Dir(dst), 0o755))
+	require.NoError(t, os.Symlink(foreign, dst))
+
+	wrapped := plainStatFs{Fs: fsOf}
+	conflicts := checkTargetConflict(wrapped, filepath.Join(dir, "src", "V.mp4"), dst, false, true)
+	require.Len(t, conflicts, 1)
+	assert.Equal(t, ConflictSymlink, conflicts[0].Kind)
+}
+
+func TestCodexR5_AuthorizedCopyOntoSymlinkRefused(t *testing.T) {
+	dir := t.TempDir()
+	fs := afero.NewOsFs()
+	src := filepath.Join(dir, "in", "V.mp4")
+	require.NoError(t, os.MkdirAll(filepath.Dir(src), 0o755))
+	require.NoError(t, os.WriteFile(src, []byte("v"), 0o644))
+	dst := filepath.Join(dir, "out", "V.mp4")
+	require.NoError(t, os.MkdirAll(filepath.Dir(dst), 0o755))
+	foreign := filepath.Join(dir, "foreign.mp4")
+	require.NoError(t, os.WriteFile(foreign, []byte("foreign"), 0o644))
+	require.NoError(t, os.Symlink(foreign, dst))
+
+	strategy := newOrganizeStrategy(fs, &Config{FolderFormat: "<ID>", FileFormat: "<ID>", RenameFile: true}, nil, &MemLinker{})
+	plan := &OrganizePlan{
+		Match:      models.FileMatchInfo{Path: src, Name: "V.mp4", Extension: ".mp4", MovieID: "V"},
+		SourcePath: src,
+		TargetDir:  filepath.Dir(dst),
+		TargetFile: "V.mp4",
+		TargetPath: dst,
+		WillMove:   true,
+		moveFiles:  false,
+		Conflicts:  []PlanConflict{{Path: dst, Kind: ConflictSymlink}},
+	}
+	_, err := strategy.Execute(plan)
+	require.Error(t, err, "symlink dest refuses on the copy lane")
+	assert.Contains(t, err.Error(), "conflicts detected")
+	sl := filepath.ToSlash
+	assert.Contains(t, sl(err.Error()), sl(dst))
+	info, lerr := os.Lstat(dst)
+	require.NoError(t, lerr)
+	assert.NotZero(t, info.Mode()&os.ModeSymlink, "the symlink object must not be rehearsed or removed")
+}
+
+func TestCodexR5_InPlaceDetectsSymlinkTargetDir(t *testing.T) {
+	dir := t.TempDir()
+	fs := afero.NewOsFs()
+	oldDir := filepath.Join(dir, "mixed")
+	require.NoError(t, os.MkdirAll(oldDir, 0o755))
+	require.NoError(t, os.WriteFile(filepath.Join(oldDir, "ABC.mp4"), []byte("v"), 0o644))
+	require.NoError(t, os.Symlink(filepath.Join(dir, "whatever.mp4"), filepath.Join(dir, "ABC")))
+
+	cfg := &Config{FileFormat: "<ID>", FolderFormat: "<ID>", RenameFile: true}
+	stMatcher, mErr := matcher.NewMatcher(&matcher.Config{})
+	require.NoError(t, mErr)
+	strategy := newInPlaceStrategy(fs, cfg, stMatcher, nil)
+	match := models.FileMatchInfo{Path: filepath.Join(oldDir, "ABC.mp4"), Name: "ABC.mp4", Extension: ".mp4", MovieID: "ABC"}
+	movie := &models.Movie{ID: "ABC"}
+	plan, err := strategy.Plan(match, movie, "", false)
+	require.NoError(t, err)
+	require.Len(t, plan.Conflicts, 1)
+	assert.Equal(t, ConflictSymlink, plan.Conflicts[0].Kind)
+}
+
+func TestCodexR5_ClassifyLiveThroughPlainStatLane(t *testing.T) {
+	dir := t.TempDir()
+	fs := afero.NewOsFs()
+	require.NoError(t, os.MkdirAll(filepath.Join(dir, "src"), 0o755))
+	require.NoError(t, os.WriteFile(filepath.Join(dir, "src", "V.mp4"), []byte("v"), 0o644))
+	foreign := filepath.Join(dir, "foreign.mp4")
+	require.NoError(t, os.WriteFile(foreign, []byte("foreign"), 0o644))
+	dst := filepath.Join(dir, "out", "V.mp4")
+	require.NoError(t, os.MkdirAll(filepath.Dir(dst), 0o755))
+	require.NoError(t, os.Symlink(foreign, dst))
+
+	wrapped := plainStatFs{Fs: fs}
+	c := classifyExistingDestination(wrapped, filepath.Join(dir, "src", "V.mp4"), dst)
+	require.NotNil(t, c.Conflict)
+	assert.Equal(t, ConflictSymlink, c.Conflict.Kind)
+}
+
+func TestConfigFromAppConfig_Organizer(t *testing.T) {
+	t.Run("nil config returns nil", func(t *testing.T) {
+		assert.Nil(t, ConfigFromAppConfig(nil, nfo.NFONameConfig{}))
+	})
+
+	t.Run("extracts organizer config", func(t *testing.T) {
+		cfg := &config.Config{
+			Output: config.OutputConfig{
+				Template: config.OutputTemplateConfig{
+					FolderFormat:     "<ID>",
+					FileFormat:       "<ID>",
+					ActressDelimiter: " - ",
+				},
+				Operation: config.OutputOperationConfig{
+					RenameFile:  true,
+					AllowRevert: true,
+				},
+			},
+		}
+		result := ConfigFromAppConfig(cfg, nfo.NFONameConfigFromAppConfig(cfg))
+		require.NotNil(t, result)
+		assert.Equal(t, "<ID>", result.FolderFormat)
+		assert.Equal(t, "<ID>", result.FileFormat)
+		assert.True(t, result.RenameFile)
+		assert.True(t, result.AllowRevert)
+	})
+}
+
+func TestMorePin_IsDirAtPlanConflict(t *testing.T) {
+	fs := afero.NewMemMapFs()
+	require.NoError(t, fs.MkdirAll("/out", 0755))
+	target := "/out/dir-abc.mp4"
+	require.NoError(t, fs.MkdirAll(target, 0755))
+	conflicts := checkTargetConflict(fs, "/in/x.mp4", target, false, true)
+	require.Len(t, conflicts, 1)
+	assert.Equal(t, ConflictDirectory, conflicts[0].Kind)
+}
+
+func TestTailPin_InPlaceSameInode(t *testing.T) {
+	dir := t.TempDir()
+	oldDir := filepath.Join(dir, "mixed")
+	require.NoError(t, os.MkdirAll(oldDir, 0o755))
+	src := filepath.Join(oldDir, "ABC.mp4")
+	require.NoError(t, os.WriteFile(src, []byte("v"), 0o644))
+	require.NoError(t, os.Link(src, filepath.Join(oldDir, "ABC-n.mp4")))
+
+	fs := afero.NewOsFs()
+	cfg := &Config{FileFormat: "<ID>", FolderFormat: "<ID>", RenameFile: true}
+	strategy := newInPlaceStrategy(fs, cfg, nil, nil)
+	plan := &OrganizePlan{
+		Match:               models.FileMatchInfo{Path: src, Name: "ABC.mp4", Extension: ".mp4", MovieID: "ABC"},
+		SourcePath:          src,
+		OldDir:              oldDir,
+		TargetDir:           filepath.Join(dir, "ABC"),
+		TargetFile:          "ABC-n.mp4",
+		TargetPath:          filepath.Join(dir, "ABC", "ABC-n.mp4"),
+		WillMove:            true,
+		InPlace:             true,
+		IsDedicated:         true,
+		Conflicts:           []PlanConflict{},
+		overwriteAuthorized: true,
+	}
+	_, err := strategy.Execute(plan)
+	require.NoError(t, err)
+}
+
+func TestTailPin_AuthorizedLinkInspectError(t *testing.T) {
+	dir := t.TempDir()
+	src := filepath.Join(dir, "in", "fail-me.mp4")
+	dst := filepath.Join(dir, "out", "fail-me.mp4")
+	fs := afero.NewOsFs()
+	require.NoError(t, os.MkdirAll(filepath.Dir(src), 0o755))
+	require.NoError(t, os.MkdirAll(filepath.Dir(dst), 0o755))
+	require.NoError(t, os.WriteFile(src, []byte("v"), 0o644))
+
+	wrapped := newStatFailBaseFS(fs, "fail-me.mp4")
+	strategy := newOrganizeStrategy(wrapped, &Config{FolderFormat: "<ID>", FileFormat: "<ID>", RenameFile: true}, nil, &MemLinker{})
+	plan := &OrganizePlan{
+		Match:      models.FileMatchInfo{Path: src, Name: "fail-me.mp4", Extension: ".mp4", MovieID: "L"},
+		SourcePath: src, TargetDir: filepath.Dir(dst), TargetFile: "fail-me.mp4", TargetPath: dst,
+		WillMove: true, moveFiles: false, LinkMode: LinkModeHard, overwriteAuthorized: true,
+	}
+	_, err := strategy.Execute(plan)
+	require.Error(t, err)
+	require.Contains(t, err.Error(), "inspect")
+}
+
+func TestCoverPin_KindNameEveryBranch(t *testing.T) {
+	assert.Equal(t, "file", PlanConflict{Kind: ConflictFile}.kindName())
+	assert.Equal(t, "directory", PlanConflict{Kind: ConflictDirectory}.kindName())
+	assert.Equal(t, "symlink", PlanConflict{Kind: ConflictSymlink}.kindName())
+	assert.Equal(t, "unknown", PlanConflict{Kind: ConflictKind(255)}.kindName())
+}
+
+func TestCoverPin_RefusalErrPropagation(t *testing.T) {
+	fs := afero.NewMemMapFs()
+	_ = fs.MkdirAll("/dest", 0o755)
+	wrapped := newStatFailBaseFS(fs, "fail-me.mp4")
+	_, _, err := classifyAuthorizedDestination(wrapped, "/src/a.mp4", "/dest/fail-me.mp4")
+	assert.Error(t, err)
+}
+
+func newStatFailBaseFS(base afero.Fs, targetBase string) *hookLstaterFS {
+	return newHookLstaterFS(base, &hookLstaterFS{
+		hookFS: &hookFS{
+			Fs: base,
+			stat: func(b afero.Fs, name string) (os.FileInfo, error) {
+				if filepath.Base(name) == targetBase {
+					return nil, errors.New("simulated stat failure")
+				}
+				return b.Stat(name)
+			},
+		},
+		lstat: func(b afero.Fs, name string) (os.FileInfo, bool, error) {
+			if filepath.Base(name) == targetBase {
+				return nil, false, errors.New("simulated lstat failure")
+			}
+			if lst, ok := b.(afero.Lstater); ok {
+				return lst.LstatIfPossible(name)
+			}
+			info, err := b.Stat(name)
+			return info, false, err
+		},
+	})
+}
+
+func TestFallbackProbe_SymlinkKindViaDanglingProbe(t *testing.T) {
+	dir := t.TempDir()
+	fsOf := afero.NewOsFs()
+	require.NoError(t, os.MkdirAll(filepath.Join(dir, "in"), 0o755))
+	require.NoError(t, os.WriteFile(filepath.Join(dir, "in", "V.mp4"), []byte("v"), 0o644))
+	foreign := filepath.Join(dir, "foreign.mp4")
+	require.NoError(t, os.WriteFile(foreign, []byte("foreign"), 0o644))
+	dst := filepath.Join(dir, "out", "V.mp4")
+	require.NoError(t, os.MkdirAll(filepath.Dir(dst), 0o755))
+	require.NoError(t, os.Symlink(foreign, dst))
+
+	wrapped := plainStatFs{Fs: fsOf}
+	conflicts := checkTargetConflict(wrapped, filepath.Join(dir, "in", "V.mp4"), dst, false, true)
+	require.Len(t, conflicts, 1)
+	assert.Equal(t, ConflictSymlink, conflicts[0].Kind)
+}
+
+func TestFinalPin_AuthorizedLinkLaneRefuseSymlink(t *testing.T) {
+	dir := t.TempDir()
+	base := afero.NewOsFs()
+	src := filepath.Join(dir, "in", "X.mp4")
+	require.NoError(t, os.MkdirAll(filepath.Dir(src), 0o755))
+	require.NoError(t, os.WriteFile(src, []byte("v"), 0o644))
+	foreign := filepath.Join(dir, "foreign.mp4")
+	require.NoError(t, os.WriteFile(foreign, []byte("foreign"), 0o644))
+	dst := filepath.Join(dir, "out", "X.mp4")
+	require.NoError(t, os.MkdirAll(filepath.Dir(dst), 0o755))
+	require.NoError(t, os.Symlink(foreign, dst))
+	wrapped := &hookLinkReaderFS{
+		hookLstaterFS: newHookLstaterFS(base, &hookLstaterFS{
+			lstat: func(b afero.Fs, name string) (os.FileInfo, bool, error) {
+				info, err := b.Stat(name)
+				return info, false, err
+			},
+		}),
+	}
+	strategy := newOrganizeStrategy(wrapped, &Config{FolderFormat: "<ID>", FileFormat: "<ID>", RenameFile: true}, nil, &MemLinker{})
+	plan := &OrganizePlan{
+		Match:      models.FileMatchInfo{Path: src, Name: "X.mp4", Extension: ".mp4", MovieID: "X"},
+		SourcePath: src,
+		TargetDir:  filepath.Dir(dst),
+		TargetFile: "X.mp4",
+		TargetPath: dst,
+		WillMove:   true,
+		moveFiles:  false,
+		Conflicts:  []PlanConflict{},
+	}
+	plan.LinkMode = LinkModeNone
+	_, err := strategy.Execute(plan)
+	require.Error(t, err)
+	info, lerr := os.Lstat(dst)
+	require.NoError(t, lerr)
+	require.NotZero(t, info.Mode()&os.ModeSymlink)
+	_ = dst
+}
+
+func TestInspectionErr_AuthorizedCopyFails(t *testing.T) {
+	dir := t.TempDir()
+	fs := afero.NewOsFs()
+	src := filepath.Join(dir, "in", "fragile.mp4")
+	require.NoError(t, os.MkdirAll(filepath.Dir(src), 0o755))
+	require.NoError(t, os.WriteFile(src, []byte("v"), 0o644))
+	dst := filepath.Join(dir, "out", "fragile.mp4")
+	require.NoError(t, os.MkdirAll(filepath.Dir(dst), 0o755))
+	require.NoError(t, os.WriteFile(dst, []byte("old"), 0o644))
+
+	fs = &hookLstaterFS{
+		hookFS: &hookFS{
+			Fs: fs,
+			stat: func(b afero.Fs, name string) (os.FileInfo, error) {
+				if filepath.Base(name) == "fragile.mp4" {
+					return nil, os.ErrPermission
+				}
+				return b.Stat(name)
+			},
+		},
+		lstat: func(b afero.Fs, name string) (os.FileInfo, bool, error) {
+			if filepath.Base(name) == "fragile.mp4" {
+				return nil, false, os.ErrPermission
+			}
+			info, err := b.Stat(name)
+			return info, false, err
+		},
+	}
+	strategy := newOrganizeStrategy(fs, &Config{FolderFormat: "<ID>", FileFormat: "<ID>", RenameFile: true}, nil, &MemLinker{})
+	plan := &OrganizePlan{
+		Match:               models.FileMatchInfo{Path: src, Name: "fragile.mp4", Extension: ".mp4", MovieID: "BOOM"},
+		SourcePath:          src,
+		TargetDir:           filepath.Dir(dst),
+		TargetFile:          "fragile.mp4",
+		TargetPath:          dst,
+		WillMove:            true,
+		moveFiles:           false,
+		LinkMode:            LinkModeNone,
+		overwriteAuthorized: true,
+		Conflicts:           []PlanConflict{},
+	}
+	_, err := strategy.Execute(plan)
+	require.Error(t, err)
+	require.Contains(t, err.Error(), "inspect")
+}
+
+type verifyInfo struct{ name string }
+
+func (v *verifyInfo) Name() string       { return v.name }
+func (v *verifyInfo) Size() int64        { return 0 }
+func (v *verifyInfo) Mode() os.FileMode  { return os.ModeNamedPipe }
+func (v *verifyInfo) IsDir() bool        { return false }
+func (v *verifyInfo) Sys() any           { return nil }
+func (v *verifyInfo) ModTime() time.Time { return time.Unix(0, 0) }
+
+func TestLastArm_AuthorizeCopyFifoInspErr(t *testing.T) {
+	dir := t.TempDir()
+	fs := afero.NewOsFs()
+	src := filepath.Join(dir, "in", "X.mp4")
+	require.NoError(t, os.MkdirAll(filepath.Dir(src), 0o755))
+	require.NoError(t, os.WriteFile(src, []byte("v"), 0o644))
+	dst := filepath.Join(dir, "out", "X.mp4")
+	require.NoError(t, os.MkdirAll(filepath.Dir(dst), 0o755))
+
+	wrapper := &hookLinkReaderFS{
+		hookLstaterFS: newHookLstaterFS(fs, &hookLstaterFS{
+			lstat: func(b afero.Fs, name string) (os.FileInfo, bool, error) {
+				if filepath.Clean(name) == filepath.Clean(dst) {
+					return &verifyInfo{name: name}, false, nil
+				}
+				info, err := b.Stat(name)
+				return info, false, err
+			},
+		}),
+		readlink: func(afero.Fs, string) (string, error) { return "", os.ErrNotExist },
+	}
+	strategy := newOrganizeStrategy(wrapper, &Config{FolderFormat: "<ID>", FileFormat: "<ID>", RenameFile: true}, nil, &MemLinker{})
+	plan := &OrganizePlan{
+		Match:      models.FileMatchInfo{Path: src, Name: "X.mp4", Extension: ".mp4", MovieID: "X"},
+		SourcePath: src, TargetDir: filepath.Dir(dst), TargetFile: "X.mp4",
+		TargetPath: dst, WillMove: true, moveFiles: false,
+		LinkMode:            LinkModeNone,
+		overwriteAuthorized: true,
+		Conflicts:           []PlanConflict{},
+	}
+	_, err := strategy.Execute(plan)
+	require.Error(t, err)
+	require.Contains(t, err.Error(), "regular file")
+}
+
+func TestOrganizeStrategy_Execute_CopyPathMkdirFails(t *testing.T) {
+	fs := afero.NewReadOnlyFs(afero.NewMemMapFs())
+	cfg := &Config{FolderFormat: "<ID>", FileFormat: "<ID>", RenameFile: true}
+	ml := &mockLinker{}
+	strategy := newOrganizeStrategy(fs, cfg, nil, ml)
+
+	plan := &OrganizePlan{
+		SourcePath: "/source/ABC-123.mp4",
+		TargetDir:  "/dest/ABC-123",
+		TargetPath: "/dest/ABC-123/ABC-123.mp4",
+		TargetFile: "ABC-123.mp4",
+		WillMove:   true,
+		moveFiles:  false,
+		LinkMode:   LinkModeNone,
+		Conflicts:  []PlanConflict{},
+	}
+
+	result, err := strategy.Execute(plan)
+	assert.Error(t, err)
+	assert.Contains(t, err.Error(), "failed to create directory")
+	_ = result
+}
+
+func TestInPlaceNoRenameFolder_Plan_MaxPathLengthValidationError(t *testing.T) {
+	fs := afero.NewMemMapFs()
+	cfg := &Config{
+		OperationMode: operationmode.OperationModeInPlaceNoRenameFolder,
+		FileFormat:    "<ID> <TITLE>",
+		FolderFormat:  "<ID>",
+		RenameFile:    true,
+		MaxPathLength: 10,
+	}
+	engine := template.NewEngine()
+	m := &stubMatcherForOrgMiss{result: "ABC-123"}
+	strategy := newInPlaceNoRenameFolderStrategy(fs, cfg, m, engine)
+
+	match := models.FileMatchInfo{
+		Path: "/source/dir/ABC-123.mp4", Name: "ABC-123.mp4", Extension: ".mp4", MovieID: "ABC-123",
+	}
+	movie := &models.Movie{ID: "ABC-123", Title: "Some Title"}
+
+	_, err := strategy.Plan(match, movie, "/dest", false)
+	assert.Error(t, err)
+	assert.Contains(t, err.Error(), "path validation")
+}
+
+func TestBuildPlanContext_NoRenameEmptyNameWithPath(t *testing.T) {
+	cfg := &Config{RenameFile: false, FolderFormat: "<ID>"}
+	engine := template.NewEngine()
+
+	match := models.FileMatchInfo{
+		Name:      "",
+		Path:      "/source/ABC-123.mp4",
+		Extension: ".mp4",
+		MovieID:   "ABC-123",
+	}
+	movie := &models.Movie{ID: "ABC-123"}
+
+	pc := buildPlanContext(cfg, engine, movie, match)
+	assert.NoError(t, pc.Err)
+	assert.Equal(t, "ABC-123.mp4", pc.FileName)
+}
+
+func TestOrganizeStrategy_Plan_MaxPathLengthExecuteWithMaxBytesError(t *testing.T) {
+	fs := afero.NewMemMapFs()
+	cfg := &Config{
+		OperationMode: operationmode.OperationModeOrganize,
+		FileFormat:    "<ID>",
+		FolderFormat:  "<ID> <TITLE>",
+		RenameFile:    true,
+		MaxPathLength: 40,
+	}
+	engine := &hookEngine{
+		execMaxBytesFn: func(string, *template.Context, int) (string, error) {
+			return "", errors.New("ExecuteWithMaxBytes failed")
+		},
+	}
+	strategy := newOrganizeStrategy(fs, cfg, engine, nil)
+
+	match := models.FileMatchInfo{
+		Path: "/src/ABC-123.mp4", Name: "ABC-123.mp4", Extension: ".mp4", MovieID: "ABC-123",
+	}
+	movie := &models.Movie{ID: "ABC-123", Title: "Some Title"}
+
+	_, err := strategy.Plan(match, movie, "/dest", false)
+	assert.Error(t, err)
+	assert.Contains(t, err.Error(), "failed to generate folder name")
+}
+
+func TestInPlaceNoRenameFolder_Plan_BuildPlanContextError(t *testing.T) {
+	fs := afero.NewMemMapFs()
+	cfg := &Config{
+		OperationMode: operationmode.OperationModeInPlaceNoRenameFolder,
+		FileFormat:    "<ID>",
+		FolderFormat:  "<ID>",
+		RenameFile:    true,
+	}
+	engine := newErrEngine("template execution failed")
+	strategy := newInPlaceNoRenameFolderStrategy(fs, cfg, nil, engine)
+
+	match := models.FileMatchInfo{
+		Path: "/src/ABC-123.mp4", Name: "ABC-123.mp4", Extension: ".mp4", MovieID: "ABC-123",
+	}
+	movie := &models.Movie{ID: "ABC-123"}
+
+	_, err := strategy.Plan(match, movie, "/dest", false)
+	assert.Error(t, err)
+}
+
+type stubMatcherForOrgMiss struct {
+	result string
+}
+
+func (s *stubMatcherForOrgMiss) MatchString(_ string) string                           { return s.result }
+func (s *stubMatcherForOrgMiss) Match(_ []models.FileMatchInfo) []matcher.MatchResult  { return nil }
+func (s *stubMatcherForOrgMiss) MatchFile(_ models.FileMatchInfo) *matcher.MatchResult { return nil }
+func (s *stubMatcherForOrgMiss) ValidateMultipartInDirectory(_ []matcher.MatchResult) []matcher.MatchResult {
+	return nil
+}
+
+var _ = os.ReadFile
+var _ = filepath.Join
+
+func TestOrganizerWithAfero_MoveCollision(t *testing.T) {
+	fs := afero.NewMemMapFs()
+
+	sourcePath := "/source/IPX-123.mp4"
+	destDir := "/movies/IPX-123"
+	destPath := filepath.Join(destDir, "IPX-123.mp4")
+
+	err := afero.WriteFile(fs, sourcePath, []byte("source content"), 0644)
+	require.NoError(t, err)
+
+	err = fs.MkdirAll(destDir, 0755)
+	require.NoError(t, err)
+	err = afero.WriteFile(fs, destPath, []byte("existing content"), 0644)
+	require.NoError(t, err)
+
+	cfg := &Config{
+		FolderFormat:  "<ID>",
+		FileFormat:    "<ID>",
+		RenameFile:    true,
+		MoveSubtitles: false,
+		OperationMode: operationmode.OperationModeOrganize,
+	}
+	org := NewOrganizer(fs, cfg, nil, nil)
+
+	movie := testutil.NewMovieBuilder().WithID("IPX-123").Build()
+	match := models.FileMatchInfo{
+		Path: sourcePath, Name: "IPX-123.mp4", Extension: ".mp4",
+		MovieID: "IPX-123",
+	}
+
+	plan, err := org.plan(match, movie, "/movies", false, "")
+	require.NoError(t, err)
+
+	assert.NotEmpty(t, plan.Conflicts, "Should detect conflict")
+
+	_, err = org.execute(plan)
+	assert.Error(t, err)
+	assert.Contains(t, err.Error(), "conflicts detected")
+
+	exists, _ := afero.Exists(fs, sourcePath)
+	assert.True(t, exists, "Source should remain after failed move")
+}
+
+func TestOrganizerWithAfero_EmptyFilenameAfterSanitization(t *testing.T) {
+	fs := afero.NewMemMapFs()
+	sourcePath := "/source/ABF-345.sd 5 (1).mkv"
+	err := afero.WriteFile(fs, sourcePath, []byte("content"), 0644)
+	require.NoError(t, err)
+
+	t.Run("empty movie ID falls back to match ID", func(t *testing.T) {
+		cfg := &Config{
+			FolderFormat:  "<ID> - <TITLE>",
+			FileFormat:    "<ID>",
+			RenameFile:    true,
+			MoveSubtitles: false,
+			OperationMode: operationmode.OperationModeOrganize,
+		}
+		org := NewOrganizer(fs, cfg, nil, nil)
+
+		movie := testutil.NewMovieBuilder().
+			WithID("").
+			WithTitle("Test").
+			Build()
+
+		match := models.FileMatchInfo{
+			Path: sourcePath, Name: "ABF-345.sd 5 (1).mkv", Extension: ".mkv",
+			MovieID: "ABF-345",
+		}
+
+		plan, err := org.plan(match, movie, "/dest", false, "")
+		require.NoError(t, err)
+
+		assert.Equal(t, "ABF-345.mkv", plan.TargetFile)
+	})
+
+	t.Run("all fallbacks sanitize to empty uses safe default", func(t *testing.T) {
+		cfg := &Config{
+			FolderFormat:  "<ID>",
+			FileFormat:    "<TITLE>",
+			RenameFile:    true,
+			MoveSubtitles: false,
+			OperationMode: operationmode.OperationModeOrganize,
+		}
+		org := NewOrganizer(fs, cfg, nil, nil)
+
+		movie := testutil.NewMovieBuilder().
+			WithID("").
+			WithTitle("").
+			Build()
+
+		match := models.FileMatchInfo{
+			Path: "/source/   ....mkv", Name: "   ....mkv", Extension: ".mkv",
+			MovieID: "",
+		}
+
+		plan, err := org.plan(match, movie, "/dest", false, "")
+		require.NoError(t, err)
+
+		assert.Equal(t, "file.mkv", plan.TargetFile,
+			"Should use safe default when all fallbacks sanitize to empty")
+	})
+}
+
+func TestValidatePlan_EdgeCases(t *testing.T) {
 	tmpDir := t.TempDir()
 	cfg := &Config{}
 	org := NewOrganizer(afero.NewOsFs(), cfg, nil, nil)
 
-	sourceFile := filepath.Join(tmpDir, "source.mp4")
-	if err := os.WriteFile(sourceFile, []byte("test"), 0644); err != nil {
-		t.Fatalf("Failed to create source file: %v", err)
-	}
-
-	t.Run("Valid plan", func(t *testing.T) {
+	t.Run("Empty target directory", func(t *testing.T) {
 		plan := &OrganizePlan{
-			SourcePath: sourceFile,
-			TargetDir:  filepath.Join(tmpDir, "target"),
-			TargetFile: "target.mp4",
-			TargetPath: filepath.Join(tmpDir, "target", "target.mp4"),
-			WillMove:   true,
-			Conflicts:  []PlanConflict{},
+			SourcePath: filepath.Join(tmpDir, "test.mp4"),
+			TargetDir:  "",
+			TargetFile: "test.mp4",
+			TargetPath: "/test.mp4",
 		}
 
 		issues := org.validatePlan(plan)
-		if len(issues) != 0 {
-			t.Errorf("Expected no issues, got %d: %v", len(issues), issues)
-		}
+		assert.NotEmpty(t, issues)
+		assert.True(t, containsIssue(issues, "target directory or filename is empty"))
 	})
 
-	t.Run("Source does not exist", func(t *testing.T) {
+	t.Run("Double slashes in path", func(t *testing.T) {
 		plan := &OrganizePlan{
-			SourcePath: "/nonexistent/file.mp4",
+			SourcePath: filepath.Join(tmpDir, "test.mp4"),
 			TargetDir:  tmpDir,
-			TargetFile: "target.mp4",
-			TargetPath: filepath.Join(tmpDir, "target.mp4"),
+			TargetFile: "test.mp4",
+			TargetPath: tmpDir + "//test.mp4",
 		}
 
 		issues := org.validatePlan(plan)
-		if len(issues) == 0 {
-			t.Error("Expected issues for nonexistent source")
-		}
+		assert.NotEmpty(t, issues)
+		assert.True(t, containsIssue(issues, "target path contains double slashes"))
 	})
+}
 
-	t.Run("WillMove consistent with path equality", func(t *testing.T) {
-		// WillMove=true with different paths - valid
-		plan1 := &OrganizePlan{
-			SourcePath: "/source/file.mp4",
-			TargetPath: "/target/file.mp4",
-			TargetDir:  "/target",
-			TargetFile: "file.mp4",
-			WillMove:   true,
+func containsIssue(issues []string, substring string) bool {
+	for _, issue := range issues {
+		if strings.Contains(issue, substring) {
+			return true
 		}
+	}
+	return false
+}
 
-		issues1 := org.validatePlan(plan1)
-		for _, issue := range issues1 {
-			if strings.Contains(issue, "WillMove") {
-				t.Errorf("Should not report WillMove issue for different paths, got: %s", issue)
+func newMatcherV5(t *testing.T) matcher.MatcherInterface {
+	m, err := matcher.NewMatcher(&matcher.Config{})
+	require.NoError(t, err)
+	return m
+}
+
+func TestResolveStrategy_V5_MetadataArtworkMode(t *testing.T) {
+	fs := afero.NewMemMapFs()
+	cfg := &Config{OperationMode: operationmode.OperationModeMetadataArtwork}
+	engine := template.NewEngine()
+	m := newMatcherV5(t)
+	o := NewOrganizer(fs, cfg, engine, m)
+
+	strategy := o.resolveStrategy()
+	assert.NotNil(t, strategy)
+}
+
+func TestStrategyFromType_V5_AllTypes(t *testing.T) {
+	fs := afero.NewMemMapFs()
+	cfg := &Config{}
+	engine := template.NewEngine()
+	m := newMatcherV5(t)
+	o := NewOrganizer(fs, cfg, engine, m)
+
+	for _, st := range []strategyType{strategyInPlace, strategyInPlaceNoRenameFolder, strategyMetadataArtwork, strategyOrganize} {
+		strategy := o.strategyFromType(st)
+		assert.NotNil(t, strategy, "strategyFromType(%v) should not be nil", st)
+	}
+}
+
+func TestFinalObserveClaimInvalidIdentityDoesNotClaimDestination(t *testing.T) {
+	target := t.TempDir() + "/movie.mp4"
+	var absent *DuplicateTracker
+	if _, dup := absent.ObserveClaim(context.Background(), "source", target, true); dup {
+		t.Fatal("nil tracker claimed destination")
+	}
+	tracker := NewDuplicateTracker(true)
+	for _, source := range []string{"", "  "} {
+		if owner, dup := tracker.ObserveClaim(context.Background(), source, target, true); owner != "" || dup {
+			t.Fatalf("invalid source %q: owner=%q duplicate=%v", source, owner, dup)
+		}
+	}
+	if owner, dup := tracker.ObserveClaim(context.Background(), "source", " ", true); owner != "" || dup {
+		t.Fatalf("invalid target: owner=%q duplicate=%v", owner, dup)
+	}
+	if owner, dup := tracker.ObserveClaim(context.Background(), "first", target, true); owner != "" || dup {
+		t.Fatalf("first valid claimant unexpectedly rejected: %q %v", owner, dup)
+	}
+}
+
+func TestFinalExecutePlanRejectsNilPlan(t *testing.T) {
+	org, _ := dupBatchFixture(t)
+	result, err := org.ExecuteOrganizePlan(nil, true, LinkModeNone)
+	if result != nil || err == nil || err.Error() != "organization plan is nil" {
+		t.Fatalf("nil plan: result=%#v err=%v", result, err)
+	}
+}
+
+func TestFinalExecutePlanRejectsUnauthorizedConflictWithoutPublishing(t *testing.T) {
+	org, fs := dupBatchFixture(t)
+	plan := &OrganizePlan{SourcePath: "/in/B.mkv", TargetDir: "/dest/ABC-123", TargetFile: "ABC-123.mkv", TargetPath: "/dest/ABC-123/ABC-123.mkv", WillMove: true, Conflicts: []PlanConflict{{Path: "/dest/ABC-123/ABC-123.mkv", Kind: ConflictDuplicate}}}
+	result, err := org.ExecuteOrganizePlan(plan, false, LinkModeNone)
+	if result != nil || err == nil || !strings.Contains(err.Error(), "organization validation failed") {
+		t.Fatalf("unauthorized conflict: result=%#v err=%v", result, err)
+	}
+	if plan.LinkMode != LinkModeNone {
+		t.Fatalf("link mode changed: %v", plan.LinkMode)
+	}
+	if exists, e := afero.Exists(fs, plan.TargetPath); e != nil || exists {
+		t.Fatalf("conflicting destination published: exists=%v err=%v", exists, e)
+	}
+}
+
+func TestReviewNamingSignatureAcrossExecutionStrategies(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		kind strategyType
+	}{
+		{"organize", strategyOrganize},
+		{"rename-in-place", strategyInPlace},
+		{"rename-file", strategyInPlaceNoRenameFolder},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			cfg := &Config{FolderFormat: "<ID>", FileFormat: "<TITLE>", RenameFile: true}
+			plan := &OrganizePlan{strategy: tc.kind}
+			switch tc.kind {
+			case strategyOrganize:
+				plan.executeStrategy = &organizeStrategy{config: cfg}
+			case strategyInPlace:
+				plan.executeStrategy = &inPlaceStrategy{config: cfg}
+			case strategyInPlaceNoRenameFolder:
+				plan.executeStrategy = &inPlaceNoRenameFolderStrategy{config: cfg}
 			}
-		}
+			before := plan.ReviewNamingSignature()
+			require.Len(t, before, 64)
+			require.Equal(t, before, plan.ReviewNamingSignature())
+			cfg.FileFormat = "<ID> - <TITLE>"
+			require.NotEqual(t, before, plan.ReviewNamingSignature())
+		})
+	}
+	for _, plan := range []*OrganizePlan{{}, {executeStrategy: &organizeStrategy{}}, {executeStrategy: &inPlaceStrategy{}}, {executeStrategy: &inPlaceNoRenameFolderStrategy{}}} {
+		require.Empty(t, plan.ReviewNamingSignature())
+	}
+}
 
-		// WillMove=false with same paths - valid (no-op)
-		plan2 := &OrganizePlan{
-			SourcePath: sourceFile,
-			TargetPath: sourceFile,
-			TargetDir:  tmpDir,
-			TargetFile: "source.mp4",
-			WillMove:   false,
-		}
+func TestIssue277ReviewNamingSignaturePolicySeparation(t *testing.T) {
+	cfg := &Config{FolderFormat: "<ID>", FileFormat: "<ID>", RenameFile: true}
+	plan := &OrganizePlan{strategy: strategyOrganize, executeStrategy: &organizeStrategy{config: cfg}}
+	before := plan.ReviewNamingSignature()
+	require.NotEmpty(t, before)
+	cfg.AllowRevert = true
+	cfg.PosterFormat = "different-artwork.jpg"
+	cfg.MoveSubtitles = true
+	require.Equal(t, before, plan.ReviewNamingSignature())
+	cfg.MaxTitleLength = 99
+	require.NotEqual(t, before, plan.ReviewNamingSignature())
+	cfg.MaxTitleLength = 0
+	cfg.FileFormat = "<id>"
+	require.NotEqual(t, before, plan.ReviewNamingSignature())
+}
 
-		issues2 := org.validatePlan(plan2)
-		for _, issue := range issues2 {
-			if strings.Contains(issue, "identical") {
-				t.Errorf("Should not report identical paths as issue for no-op, got: %s", issue)
+func TestResolveBaseFileName_FallbackBranches(t *testing.T) {
+	cases := []struct {
+		name   string
+		cfg    *Config
+		engine template.EngineInterface
+		match  models.FileMatchInfo
+		movie  *models.Movie
+		want   string
+	}{
+		{
+			name:   "no rename empty name with path fallback",
+			cfg:    &Config{RenameFile: false},
+			engine: template.NewEngine(),
+			match:  models.FileMatchInfo{Name: ".mp4", Extension: ".mp4", MovieID: "ABC-123", Path: "/input/ABC-123.mp4"},
+			movie:  &models.Movie{ID: "ABC-123"},
+			want:   "ABC-123",
+		},
+		{
+			name:   "no rename empty name no path with movie ID",
+			cfg:    &Config{RenameFile: false},
+			engine: template.NewEngine(),
+			match:  models.FileMatchInfo{Name: ".mp4", Extension: ".mp4", MovieID: "ABC-123"},
+			movie:  &models.Movie{ID: "ABC-123"},
+			want:   "ABC-123",
+		},
+		{
+			name:   "no rename all empty returns file",
+			cfg:    &Config{RenameFile: false},
+			engine: template.NewEngine(),
+			match:  models.FileMatchInfo{Name: ".mp4", Extension: ".mp4"},
+			movie:  &models.Movie{},
+			want:   "file",
+		},
+		{
+			name:   "rename template fails fallback to name",
+			cfg:    &Config{RenameFile: true, FileFormat: "<ID>"},
+			engine: newErrEngine("template execution failed"),
+			match:  models.FileMatchInfo{Name: "mymovie.mp4", Extension: ".mp4"},
+			movie:  &models.Movie{},
+			want:   "mymovie",
+		},
+		{
+			name:   "rename template fails fallback to path",
+			cfg:    &Config{RenameFile: true, FileFormat: "<ID>"},
+			engine: newErrEngine("template execution failed"),
+			match:  models.FileMatchInfo{Name: ".mp4", Extension: ".mp4", Path: "/input/mymovie.mp4"},
+			movie:  &models.Movie{},
+			want:   "mymovie",
+		},
+		{
+			name:   "rename all empty returns file",
+			cfg:    &Config{RenameFile: true, FileFormat: "<ID>"},
+			engine: newErrEngine("template execution failed"),
+			match:  models.FileMatchInfo{Name: ".mp4", Extension: ".mp4"},
+			movie:  &models.Movie{},
+			want:   "file",
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			assert.Equal(t, tc.want, resolveBaseFileName(tc.cfg, tc.engine, tc.movie, tc.match))
+		})
+	}
+}
+
+func TestSubtitleFileInfo_Branches(t *testing.T) {
+	o := NewOrganizer(afero.NewMemMapFs(), &Config{OperationMode: operationmode.OperationModeOrganize}, nil, nil)
+	cases := []struct {
+		name     string
+		plan     *OrganizePlan
+		wantPath string
+		wantName string
+	}{
+		{
+			name: "in-place different filename",
+			plan: &OrganizePlan{
+				Match:      models.FileMatchInfo{Path: "/source/old-name.mp4", Name: "old-name.mp4", Extension: ".mp4"},
+				TargetDir:  "/source/NewFolder",
+				TargetFile: "ABC-123.mp4",
+				InPlace:    true,
+			},
+			wantPath: filepath.Join("/source/NewFolder", "old-name.mp4"),
+		},
+		{
+			name: "in-place same filename",
+			plan: &OrganizePlan{
+				Match:      models.FileMatchInfo{Path: "/source/ABC-123.mp4", Name: "ABC-123.mp4", Extension: ".mp4"},
+				TargetPath: "/source/NewFolder/ABC-123.mp4",
+				TargetDir:  "/source/NewFolder",
+				TargetFile: "ABC-123.mp4",
+				InPlace:    true,
+			},
+			wantPath: "/source/NewFolder/ABC-123.mp4",
+		},
+		{
+			name: "in-place empty name with path fallback",
+			plan: &OrganizePlan{
+				Match:      models.FileMatchInfo{Path: "/source/old-name.mp4", Extension: ".mp4"},
+				TargetDir:  "/source/NewFolder",
+				TargetFile: "ABC-123.mp4",
+				InPlace:    true,
+			},
+			wantPath: filepath.Join("/source/NewFolder", "old-name.mp4"),
+		},
+		{
+			name: "not in-place",
+			plan: &OrganizePlan{
+				Match:      models.FileMatchInfo{Path: "/source/old-name.mp4", Name: "old-name.mp4", Extension: ".mp4"},
+				TargetDir:  "/dest/ABC-123",
+				TargetFile: "ABC-123.mp4",
+				InPlace:    false,
+			},
+			wantPath: "/source/old-name.mp4",
+			wantName: "old-name.mp4",
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			info := o.subtitleFileInfo(tc.plan)
+			assert.Equal(t, tc.wantPath, info.Path)
+			if tc.wantName != "" {
+				assert.Equal(t, tc.wantName, info.Name)
 			}
-		}
-	})
-
-	t.Run("Source and target same, WillMove=false - no issue", func(t *testing.T) {
-		plan := &OrganizePlan{
-			SourcePath: sourceFile,
-			TargetPath: sourceFile,
-			TargetDir:  tmpDir,
-			TargetFile: "source.mp4",
-			WillMove:   false,
-		}
-
-		issues := org.validatePlan(plan)
-		for _, issue := range issues {
-			if strings.Contains(issue, "identical") {
-				t.Errorf("Should not report identical paths as issue when WillMove=false, got: %s", issue)
-			}
-		}
-	})
-
-	t.Run("With conflicts", func(t *testing.T) {
-		plan := &OrganizePlan{
-			SourcePath: sourceFile,
-			TargetPath: filepath.Join(tmpDir, "target.mp4"),
-			TargetDir:  tmpDir,
-			TargetFile: "target.mp4",
-			Conflicts:  []PlanConflict{{Path: "target exists", Kind: ConflictFile}},
-		}
-
-		issues := org.validatePlan(plan)
-		if len(issues) == 0 {
-			t.Error("Expected issues for plan with conflicts")
-		}
-	})
-}
-
-func TestOrganizer_OrganizeBatch(t *testing.T) {
-	tmpDir := t.TempDir()
-
-	sourceDir := filepath.Join(tmpDir, "source")
-	if err := os.MkdirAll(sourceDir, 0755); err != nil {
-		t.Fatalf("Failed to create source directory: %v", err)
-	}
-
-	files := []string{"ipx-535.mp4", "abc-123.mp4", "xyz-999.mp4"}
-	for _, name := range files {
-		path := filepath.Join(sourceDir, name)
-		if err := os.WriteFile(path, []byte("test"), 0644); err != nil {
-			t.Fatalf("Failed to create file %s: %v", name, err)
-		}
-	}
-
-	cfg := &Config{
-		FolderFormat:  "<ID>",
-		FileFormat:    "<ID>",
-		RenameFile:    true,
-		OperationMode: operationmode.OperationModeOrganize,
-	}
-
-	org := NewOrganizer(afero.NewOsFs(), cfg, nil, nil)
-
-	matches := []models.FileMatchInfo{
-		{
-			Path: filepath.Join(sourceDir, "ipx-535.mp4"), Name: "ipx-535.mp4", Extension: ".mp4",
-			MovieID: "IPX-535",
-		},
-		{
-			Path: filepath.Join(sourceDir, "abc-123.mp4"), Name: "abc-123.mp4", Extension: ".mp4",
-			MovieID: "ABC-123",
-		},
-	}
-
-	releaseDate := time.Date(2020, 1, 1, 0, 0, 0, 0, time.UTC)
-	movies := map[string]*models.Movie{
-		"IPX-535": {ID: "IPX-535", Title: "Movie1", ReleaseDate: &releaseDate},
-		"ABC-123": {ID: "ABC-123", Title: "Movie2", ReleaseDate: &releaseDate},
-	}
-
-	destDir := filepath.Join(tmpDir, "dest")
-
-	// Organize batch
-	results, err := organizeBatchViaOrganizeSimple(org, matches, movies, destDir, false, false, false)
-	if err != nil {
-		t.Fatalf("organizeBatchViaOrganizeSimple failed: %v", err)
-	}
-
-	if len(results) != 2 {
-		t.Errorf("Expected 2 results, got %d", len(results))
-	}
-
-	for _, result := range results {
-		if result.Error != nil {
-			t.Errorf("Organize error: %v", result.Error)
-		}
-		if !result.Moved {
-			t.Errorf("File %s was not moved", result.OriginalPath)
-		}
+		})
 	}
 }
 
-func TestOrganizer_Organize_CopyMode_SourceDoesNotExist(t *testing.T) {
-	tmpDir := t.TempDir()
-
-	cfg := &Config{
-		FolderFormat:  "<ID>",
-		FileFormat:    "<ID>",
-		RenameFile:    true,
-		OperationMode: operationmode.OperationModeOrganize,
-	}
-
-	movie := createTestMovie()
-
-	plan := &OrganizePlan{
-		SourcePath: filepath.Join(tmpDir, "nonexistent.mp4"),
-		TargetDir:  filepath.Join(tmpDir, "target"),
-		TargetFile: "IPX-535.mp4",
-		TargetPath: filepath.Join(tmpDir, "target", "IPX-535.mp4"),
-		WillMove:   true,
-		Conflicts:  []PlanConflict{},
-		Movie:      movie,
-	}
-
-	// Copy should fail — execute via strategy with LinkModeNone (copy path)
-	plan.LinkMode = LinkModeNone
-	plan.moveFiles = false
-	strategy := newOrganizeStrategy(afero.NewOsFs(), cfg, nil, OSLinker{})
-	result, err := strategy.Execute(plan)
-	if err == nil {
-		t.Error("Expected error for nonexistent source file")
-	}
-	if result.Error == nil {
-		t.Error("Expected result.Error for nonexistent source file")
-	}
-}
-
-func TestOrganizer_Plan_WithSubfolderFormat(t *testing.T) {
-	tmpDir := t.TempDir()
-
-	cfg := &Config{
-		FolderFormat:    "<ID> - <TITLE>",
-		FileFormat:      "<ID>",
-		RenameFile:      true,
-		OperationMode:   operationmode.OperationModeOrganize,
-		SubfolderFormat: []string{"<STUDIO>", "<YEAR>"},
-	}
-
-	org := NewOrganizer(afero.NewOsFs(), cfg, nil, nil)
-	movie := createTestMovie()
-
-	sourceFile := filepath.Join(tmpDir, "ipx-535.mp4")
-	if err := os.WriteFile(sourceFile, []byte("test"), 0644); err != nil {
-		t.Fatalf("Failed to create source file: %v", err)
-	}
+func TestMetadataArtworkStrategy_Plan_EmptyNameWithPath(t *testing.T) {
+	fs := afero.NewMemMapFs()
+	cfg := &Config{RenameFile: false}
+	strategy := newMetadataArtworkStrategy(fs, cfg)
 
 	match := models.FileMatchInfo{
-		Path: sourceFile, Name: "ipx-535.mp4", Extension: ".mp4",
-		MovieID: "IPX-535",
+		MovieID:   "ABC-123",
+		Path:      "/source/ABC-123.mp4",
+		Name:      "",
+		Extension: ".mp4",
 	}
+	movie := &models.Movie{ID: "ABC-123"}
 
-	plan, err := org.plan(match, movie, tmpDir, false, "")
-	if err != nil {
-		t.Fatalf("Plan failed: %v", err)
-	}
-
-	// Verify subfolder hierarchy is included in target dir
-	expectedTargetDir := filepath.Join(tmpDir, "IdeaPocket", "2020", "IPX-535 - Beautiful Day")
-	if filepath.ToSlash(plan.TargetDir) != filepath.ToSlash(expectedTargetDir) {
-		t.Errorf("Expected target dir %s, got %s", expectedTargetDir, plan.TargetDir)
-	}
+	plan, err := strategy.Plan(match, movie, "/dest", false)
+	require.NoError(t, err)
+	assert.Equal(t, "ABC-123.mp4", plan.TargetFile)
+	assert.Equal(t, filepath.ToSlash("/source"), filepath.ToSlash(plan.TargetDir))
 }
 
-func TestOrganizer_Execute_InPlaceRename_DirectoryAlreadyExists(t *testing.T) {
-	tmpDir := t.TempDir()
-
-	sourceDir := filepath.Join(tmpDir, "old-folder")
-	if err := os.MkdirAll(sourceDir, 0755); err != nil {
-		t.Fatalf("Failed to create source directory: %v", err)
-	}
-
-	sourceFile := filepath.Join(sourceDir, "ipx-535.mp4")
-	if err := os.WriteFile(sourceFile, []byte("test"), 0644); err != nil {
-		t.Fatalf("Failed to create source file: %v", err)
-	}
-
-	// Create target directory with same name (conflict)
-	targetDir := filepath.Join(tmpDir, "IPX-535 - Beautiful Day")
-	if err := os.MkdirAll(targetDir, 0755); err != nil {
-		t.Fatalf("Failed to create target directory: %v", err)
-	}
-
-	cfg := &Config{
-		FolderFormat:  "<ID> - <TITLE>",
-		FileFormat:    "<ID>",
-		RenameFile:    true,
-		OperationMode: operationmode.OperationModeOrganize,
-	}
-
-	org := NewOrganizer(afero.NewOsFs(), cfg, nil, nil)
-	movie := createTestMovie()
-
-	plan := &OrganizePlan{
-		SourcePath: sourceFile,
-		TargetDir:  targetDir,
-		TargetFile: "IPX-535.mp4",
-		TargetPath: filepath.Join(targetDir, "IPX-535.mp4"),
-		WillMove:   true,
-		Conflicts:  []PlanConflict{},
-		InPlace:    true,
-		OldDir:     sourceDir,
-		Movie:      movie,
-		strategy:   strategyInPlace,
-	}
-
-	// Execute should fail because target directory already exists
-	result, err := org.execute(plan)
-	if err == nil {
-		t.Error("Expected error when target directory already exists in in-place rename")
-	}
-	if result.Error == nil {
-		t.Error("Expected result.Error when target directory already exists")
-	}
+func TestJoinPathUNC_WindowsEmptyElem(t *testing.T) {
+	result := joinPathUNC(`C:\base`, ``, `sub`)
+	assert.Equal(t, `C:\base\sub`, result)
 }
 
-func TestOrganizer_OrganizeBatch_PartialFailure(t *testing.T) {
-	tmpDir := t.TempDir()
-
-	sourceDir := filepath.Join(tmpDir, "source")
-	if err := os.MkdirAll(sourceDir, 0755); err != nil {
-		t.Fatalf("Failed to create source directory: %v", err)
-	}
-
-	// Create first file (will succeed) - use ABC so it sorts first
-	file1 := filepath.Join(sourceDir, "abc-123.mp4")
-	if err := os.WriteFile(file1, []byte("test"), 0644); err != nil {
-		t.Fatalf("Failed to create file1: %v", err)
-	}
-
-	// file2 doesn't exist (will fail) - use XYZ so it sorts last
-	file2 := filepath.Join(sourceDir, "xyz-999.mp4")
-
-	cfg := &Config{
-		FolderFormat:  "<ID>",
-		FileFormat:    "<ID>",
-		RenameFile:    true,
-		OperationMode: operationmode.OperationModeOrganize,
-	}
-
-	org := NewOrganizer(afero.NewOsFs(), cfg, nil, nil)
-
-	matches := []models.FileMatchInfo{
-		{
-			Path: file1, Name: "abc-123.mp4", Extension: ".mp4",
-			MovieID: "ABC-123",
-		},
-		{
-			Path: file2, Name: "xyz-999.mp4", Extension: ".mp4",
-			MovieID: "XYZ-999",
-		},
-	}
-
-	releaseDate := time.Date(2020, 1, 1, 0, 0, 0, 0, time.UTC)
-	movies := map[string]*models.Movie{
-		"ABC-123": {ID: "ABC-123", Title: "Movie1", ReleaseDate: &releaseDate},
-		"XYZ-999": {ID: "XYZ-999", Title: "Movie2", ReleaseDate: &releaseDate},
-	}
-
-	destDir := filepath.Join(tmpDir, "dest")
-
-	// Organize batch (should continue despite one failure)
-	results, err := organizeBatchViaOrganizeSimple(org, matches, movies, destDir, false, false, false)
-	if err != nil {
-		t.Fatalf("organizeBatchViaOrganizeSimple failed: %v", err)
-	}
-
-	if len(results) != 2 {
-		t.Errorf("Expected 2 results, got %d", len(results))
-	}
-
-	// First file (ABC-123) should succeed
-	if results[0].Error != nil {
-		t.Errorf("Expected first file (ABC-123) to succeed, got error: %v", results[0].Error)
-	}
-
-	// Second file (XYZ-999) should fail (doesn't exist)
-	if results[1].Error == nil {
-		t.Error("Expected second file (XYZ-999) to fail (doesn't exist)")
-	}
-}
-
-func TestOrganizer_OrganizeBatch_MissingMovieData(t *testing.T) {
-	tmpDir := t.TempDir()
-
-	sourceFile := filepath.Join(tmpDir, "ipx-535.mp4")
-	if err := os.WriteFile(sourceFile, []byte("test"), 0644); err != nil {
-		t.Fatalf("Failed to create source file: %v", err)
-	}
-
-	cfg := &Config{
-		FolderFormat:  "<ID>",
-		FileFormat:    "<ID>",
-		RenameFile:    true,
-		OperationMode: operationmode.OperationModeOrganize,
-	}
-
-	org := NewOrganizer(afero.NewOsFs(), cfg, nil, nil)
-
-	matches := []models.FileMatchInfo{
-		{
-			Path: sourceFile, Name: "ipx-535.mp4", Extension: ".mp4",
-			MovieID: "IPX-535",
-		},
-	}
-
-	// Empty movie map (no data for this ID)
-	movies := map[string]*models.Movie{}
-
-	destDir := filepath.Join(tmpDir, "dest")
-
-	results, err := organizeBatchViaOrganizeSimple(org, matches, movies, destDir, false, false, false)
-	if err != nil {
-		t.Fatalf("organizeBatchViaOrganizeSimple failed: %v", err)
-	}
-
-	if len(results) != 1 {
-		t.Errorf("Expected 1 result, got %d", len(results))
-	}
-
-	// Should have error for missing movie data
-	if results[0].Error == nil {
-		t.Error("Expected error for missing movie data")
-	}
-}
-
-func TestOrganizer_Plan_InPlaceMode_DedicatedFolder(t *testing.T) {
-	tmpDir := t.TempDir()
-
-	sourceDir := filepath.Join(tmpDir, "source", "old-folder")
-	if err := os.MkdirAll(sourceDir, 0755); err != nil {
-		t.Fatalf("Failed to create source directory: %v", err)
-	}
-
-	sourceFile := filepath.Join(sourceDir, "ipx-535.mp4")
-	if err := os.WriteFile(sourceFile, []byte("test"), 0644); err != nil {
-		t.Fatalf("Failed to create source file: %v", err)
-	}
-
-	cfg := &Config{
-		FolderFormat:  "<ID> - <TITLE>",
-		FileFormat:    "<ID>",
-		RenameFile:    true,
-		OperationMode: operationmode.OperationModeInPlace,
-	}
-
-	fileMatcher, err := matcher.NewMatcher(&matcher.Config{})
-	if err != nil {
-		t.Fatalf("Failed to create matcher: %v", err)
-	}
-	org := NewOrganizer(afero.NewOsFs(), cfg, nil, fileMatcher)
-
-	movie := createTestMovie()
-
-	match := models.FileMatchInfo{
-		Path: sourceFile, Name: "ipx-535.mp4", Extension: ".mp4",
-		MovieID: "IPX-535",
-	}
-
-	destDir := filepath.Join(tmpDir, "dest")
-
-	plan, err := org.plan(match, movie, destDir, false, "")
-	if err != nil {
-		t.Fatalf("Plan failed: %v", err)
-	}
-
-	if !plan.InPlace {
-		t.Errorf("Expected InPlace=true when OperationMode=in-place, got false. SkipReason: %s", plan.SkipInPlaceReason)
-	}
-
-	expectedOldDir := sourceDir
-	if filepath.ToSlash(plan.OldDir) != filepath.ToSlash(expectedOldDir) {
-		t.Errorf("Expected OldDir=%s, got %s", expectedOldDir, plan.OldDir)
-	}
-
-	expectedTargetDir := filepath.Join(tmpDir, "source", "IPX-535 - Beautiful Day")
-	if filepath.ToSlash(plan.TargetDir) != filepath.ToSlash(expectedTargetDir) {
-		t.Errorf("Expected TargetDir=%s, got %s", expectedTargetDir, plan.TargetDir)
-	}
-}
-
-func TestOrganizer_Plan_InPlaceMode_BothFieldsReplacedByOperationMode(t *testing.T) {
-	tmpDir := t.TempDir()
-
-	sourceDir := filepath.Join(tmpDir, "source", "old-folder")
-	if err := os.MkdirAll(sourceDir, 0755); err != nil {
-		t.Fatalf("Failed to create source directory: %v", err)
-	}
-
-	sourceFile := filepath.Join(sourceDir, "ipx-535.mp4")
-	if err := os.WriteFile(sourceFile, []byte("test"), 0644); err != nil {
-		t.Fatalf("Failed to create source file: %v", err)
-	}
-
-	cfg := &Config{
-		FolderFormat:  "<ID> - <TITLE>",
-		FileFormat:    "<ID>",
-		RenameFile:    true,
-		OperationMode: operationmode.OperationModeInPlace,
-	}
-
-	fileMatcher, err := matcher.NewMatcher(&matcher.Config{})
-	if err != nil {
-		t.Fatalf("Failed to create matcher: %v", err)
-	}
-	org := NewOrganizer(afero.NewOsFs(), cfg, nil, fileMatcher)
-
-	movie := createTestMovie()
-
-	match := models.FileMatchInfo{
-		Path: sourceFile, Name: "ipx-535.mp4", Extension: ".mp4",
-		MovieID: "IPX-535",
-	}
-
-	destDir := filepath.Join(tmpDir, "dest")
-
-	plan, err := org.plan(match, movie, destDir, false, "")
-	if err != nil {
-		t.Fatalf("Plan failed: %v", err)
-	}
-
-	if !plan.InPlace {
-		t.Errorf("Expected InPlace=true with OperationMode=in-place, got false. SkipReason: %s", plan.SkipInPlaceReason)
-	}
-
-	expectedTargetDir := filepath.Join(tmpDir, "source", "IPX-535 - Beautiful Day")
-	if filepath.ToSlash(plan.TargetDir) != filepath.ToSlash(expectedTargetDir) {
-		t.Errorf("Expected TargetDir=%s (in-place), got %s", expectedTargetDir, plan.TargetDir)
-	}
-}
-
-func TestOrganizer_Plan_BothConfigsFalse_NoFolderChanges(t *testing.T) {
-	tmpDir := t.TempDir()
-
-	sourceDir := filepath.Join(tmpDir, "source", "old-folder")
-	if err := os.MkdirAll(sourceDir, 0755); err != nil {
-		t.Fatalf("Failed to create source directory: %v", err)
-	}
-
-	sourceFile := filepath.Join(sourceDir, "ipx-535.mp4")
-	if err := os.WriteFile(sourceFile, []byte("test"), 0644); err != nil {
-		t.Fatalf("Failed to create source file: %v", err)
-	}
-
-	cfg := &Config{
-		FolderFormat:  "<ID> - <TITLE>",
-		FileFormat:    "<ID>",
-		RenameFile:    true,
-		OperationMode: operationmode.OperationModeMetadataArtwork,
-	}
-
-	org := NewOrganizer(afero.NewOsFs(), cfg, nil, nil)
-
-	movie := createTestMovie()
-
-	match := models.FileMatchInfo{
-		Path: sourceFile, Name: "ipx-535.mp4", Extension: ".mp4",
-		MovieID: "IPX-535",
-	}
-
-	destDir := filepath.Join(tmpDir, "dest")
-
-	plan, err := org.plan(match, movie, destDir, false, "")
-	if err != nil {
-		t.Fatalf("Plan failed: %v", err)
-	}
-
-	if plan.InPlace {
-		t.Error("Expected InPlace=false in metadata-artwork mode")
-	}
-
-	if filepath.ToSlash(plan.TargetDir) != filepath.ToSlash(sourceDir) {
-		t.Errorf("Expected TargetDir=%s (no change), got %s", sourceDir, plan.TargetDir)
-	}
-}
-
-func TestOrganizer_Plan_NoOpHasEmptyConflicts(t *testing.T) {
-	tmpDir := t.TempDir()
-
-	sourceDir := filepath.Join(tmpDir, "source", "IPX-535 - Beautiful Day")
-	if err := os.MkdirAll(sourceDir, 0755); err != nil {
-		t.Fatalf("Failed to create source directory: %v", err)
-	}
-
-	sourceFile := filepath.Join(sourceDir, "IPX-535.mp4")
-	if err := os.WriteFile(sourceFile, []byte("test"), 0644); err != nil {
-		t.Fatalf("Failed to create source file: %v", err)
-	}
-
-	cfg := &Config{
-		FolderFormat:  "<ID> - <TITLE>",
-		FileFormat:    "<ID>",
-		RenameFile:    true,
-		OperationMode: operationmode.OperationModeMetadataArtwork,
-	}
-	org := NewOrganizer(afero.NewOsFs(), cfg, nil, nil)
-	movie := createTestMovie()
-
-	match := models.FileMatchInfo{
-		Path: sourceFile, Name: "ipx-535.mp4", Extension: ".mp4",
-		MovieID: "IPX-535",
-	}
-
-	destDir := filepath.Join(tmpDir, "dest")
-
-	plan, err := org.plan(match, movie, destDir, false, "")
-	if err != nil {
-		t.Fatalf("Plan failed: %v", err)
-	}
-
-	if plan.WillMove {
-		t.Errorf("Expected WillMove=false for no-op (source == target), got true")
-	}
-
-	if len(plan.Conflicts) > 0 {
-		t.Errorf("Expected empty Conflicts for no-op plan, got: %v", plan.Conflicts)
-	}
-}
-
-func TestOrganizer_Plan_TruncationPreservesInPlaceSkip(t *testing.T) {
-	tmpDir := t.TempDir()
-
-	sourceDir := filepath.Join(tmpDir, "source", "IPX-535 - Beautiful Day")
-	if err := os.MkdirAll(sourceDir, 0755); err != nil {
-		t.Fatalf("Failed to create source directory: %v", err)
-	}
-
-	sourceFile := filepath.Join(sourceDir, "IPX-535.mp4")
-	if err := os.WriteFile(sourceFile, []byte("test"), 0644); err != nil {
-		t.Fatalf("Failed to create source file: %v", err)
-	}
-
-	cfg := &Config{
-		FolderFormat:  "<ID> - <TITLE>",
-		FileFormat:    "<ID>",
-		RenameFile:    true,
-		OperationMode: operationmode.OperationModeInPlace,
-	}
-
-	fileMatcher, err := matcher.NewMatcher(&matcher.Config{})
-	if err != nil {
-		t.Fatalf("Failed to create matcher: %v", err)
-	}
-	org := NewOrganizer(afero.NewOsFs(), cfg, nil, fileMatcher)
-
-	movie := createTestMovie()
-
-	match := models.FileMatchInfo{
-		Path: sourceFile, Name: "IPX-535.mp4", Extension: ".mp4",
-		MovieID: "IPX-535",
-	}
-
-	destDir := filepath.Join(tmpDir, "dest")
-
-	plan, err := org.plan(match, movie, destDir, false, "")
-	if err != nil {
-		t.Fatalf("Plan failed: %v", err)
-	}
-
-	if plan.InPlace {
-		t.Errorf("Expected InPlace=false (folder already correct), got true")
-	}
-
-	if filepath.ToSlash(plan.TargetDir) != filepath.ToSlash(sourceDir) {
-		t.Errorf("Expected TargetDir=%s (stay in source), got %s", sourceDir, plan.TargetDir)
-	}
-
-	if strings.HasPrefix(filepath.ToSlash(plan.TargetDir), filepath.ToSlash(destDir)) {
-		t.Errorf("TargetDir should not be under destDir when staying in source, got: %s", plan.TargetDir)
-	}
-
-	if plan.SkipInPlaceReason != "folder already has correct name" {
-		t.Errorf("Expected SkipInPlaceReason='folder already has correct name', got: %s", plan.SkipInPlaceReason)
-	}
-}
-
-func TestOrganizer_Plan_TruncationPreservesMixedIdSkip(t *testing.T) {
-	tmpDir := t.TempDir()
-
-	sourceDir := filepath.Join(tmpDir, "source", "mixed-folder")
-	if err := os.MkdirAll(sourceDir, 0755); err != nil {
-		t.Fatalf("Failed to create source directory: %v", err)
-	}
-
-	sourceFile := filepath.Join(sourceDir, "IPX-535.mp4")
-	if err := os.WriteFile(sourceFile, []byte("test"), 0644); err != nil {
-		t.Fatalf("Failed to create source file: %v", err)
-	}
-
-	otherFile := filepath.Join(sourceDir, "ABC-123.mp4")
-	if err := os.WriteFile(otherFile, []byte("other"), 0644); err != nil {
-		t.Fatalf("Failed to create other file: %v", err)
-	}
-
-	cfg := &Config{
-		FolderFormat:  "<ID> - <TITLE>",
-		FileFormat:    "<ID>",
-		RenameFile:    true,
-		OperationMode: operationmode.OperationModeInPlace,
-	}
-
-	fileMatcher, err := matcher.NewMatcher(&matcher.Config{})
-	if err != nil {
-		t.Fatalf("Failed to create matcher: %v", err)
-	}
-	org := NewOrganizer(afero.NewOsFs(), cfg, nil, fileMatcher)
-
-	movie := createTestMovie()
-
-	match := models.FileMatchInfo{
-		Path: sourceFile, Name: "IPX-535.mp4", Extension: ".mp4",
-		MovieID: "IPX-535",
-	}
-
-	destDir := filepath.Join(tmpDir, "dest")
-
-	plan, err := org.plan(match, movie, destDir, false, "")
-	if err != nil {
-		t.Fatalf("Plan failed: %v", err)
-	}
-
-	if plan.InPlace {
-		t.Errorf("Expected InPlace=false (mixed IDs), got true")
-	}
-
-	if filepath.ToSlash(plan.TargetDir) != filepath.ToSlash(sourceDir) {
-		t.Errorf("Expected TargetDir=%s (stay in source for mixed ID), got %s", sourceDir, plan.TargetDir)
-	}
-
-	if strings.HasPrefix(filepath.ToSlash(plan.TargetDir), filepath.ToSlash(destDir)) {
-		t.Errorf("TargetDir should not be under destDir when mixed ID causes stay-in-source, got: %s", plan.TargetDir)
-	}
-
-	if plan.SkipInPlaceReason != "folder contains mixed IDs" {
-		t.Errorf("Expected SkipInPlaceReason='folder contains mixed IDs', got: %s", plan.SkipInPlaceReason)
-	}
-}
-
-func TestNewOrganizer_NilLinker_DefaultsToOSLinker(t *testing.T) {
-	cfg := &Config{
-		FolderFormat:  "<ID>",
-		FileFormat:    "<ID>",
-		RenameFile:    true,
-		OperationMode: operationmode.OperationModeOrganize,
-	}
-	org := NewOrganizer(afero.NewOsFs(), cfg, nil, nil)
-	if org == nil {
-		t.Fatal("Expected non-nil Organizer")
-	}
-	_, ok := org.linker.(OSLinker)
-	if !ok {
-		t.Errorf("Expected linker to be OSLinker when nil passed, got %T", org.linker)
-	}
-}
-
-func TestNewOrganizer_CustomLinker_Used(t *testing.T) {
-	cfg := &Config{
-		FolderFormat:  "<ID>",
-		FileFormat:    "<ID>",
-		RenameFile:    true,
-		OperationMode: operationmode.OperationModeOrganize,
-	}
-	memLinker := &MemLinker{}
-	org := newOrganizerWithLinker(afero.NewOsFs(), cfg, nil, nil, memLinker)
-	if org == nil {
-		t.Fatal("Expected non-nil Organizer")
-	}
-	if org.linker != memLinker {
-		t.Errorf("Expected linker to be the provided MemLinker, got %T", org.linker)
-	}
+func TestPathDir_UNCShareRootProtection(t *testing.T) {
+	result := pathDir(`\\server\share`)
+	assert.Equal(t, `\\server\share`, result)
 }

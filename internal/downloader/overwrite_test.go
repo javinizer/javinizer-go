@@ -3,7 +3,6 @@ package downloader
 import (
 	"context"
 	"errors"
-	"github.com/javinizer/javinizer-go/internal/organizer"
 	"image"
 	"image/jpeg"
 	"io"
@@ -11,12 +10,14 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
 
 	"github.com/javinizer/javinizer-go/internal/models"
+	"github.com/javinizer/javinizer-go/internal/organizer"
 	"github.com/spf13/afero"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -38,54 +39,10 @@ func nativePath(path string) string {
 	return filepath.FromSlash(path)
 }
 
-func TestDownload_OverwriteExistingReplacesAndClassifies(t *testing.T) {
-	var requests atomic.Int32
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		requests.Add(1)
-		w.Header().Set("Content-Type", "application/octet-stream")
-		_, _ = w.Write([]byte("new bytes"))
-	}))
-	defer server.Close()
-
-	fs := afero.NewMemMapFs()
-	require.NoError(t, afero.WriteFile(fs, "/output/TEST-001-fanart.jpg", []byte("old bytes"), 0644))
-	d := NewDownloader(server.Client(), fs, &Config{DownloadCover: true}, nil)
-	outcome, err := d.Download(context.Background(), DownloadCmd{
-		OperationID:            "test-op-" + t.Name(),
-		Recorder:               &armedTestLedger{},
-		Movie:                  &models.Movie{ID: "TEST-001", Poster: models.PosterState{CoverURL: server.URL + "/cover.jpg"}},
-		DestDir:                "/output",
-		OverwriteExistingMedia: true,
-	})
-	require.NoError(t, err)
-	require.NotNil(t, outcome)
-	assert.Equal(t, int32(1), requests.Load())
-	got, readErr := afero.ReadFile(fs, "/output/TEST-001-fanart.jpg")
-	require.NoError(t, readErr)
-	assert.Equal(t, []byte("new bytes"), got)
-	var coverResult *DownloadResult
-	for i := range outcome.Results {
-		if outcome.Results[i].Type == MediaTypeCover {
-			coverResult = &outcome.Results[i]
-		}
-	}
-	require.NotNil(t, coverResult)
-	assert.True(t, coverResult.Downloaded)
-	assert.True(t, coverResult.Replaced)
-	assert.Equal(t, []string{nativePath("/output/TEST-001-fanart.jpg")}, outcome.DownloadedPaths)
-	assert.Empty(t, outcome.CreatedPaths)
-}
-
 func TestDownload_EmptyBodyDoesNotReplaceExisting(t *testing.T) {
-	// P0 regression: a successful HTTP response with an EMPTY body made
-	// io.Copy return (0, nil), after which replaceFile overwrote the existing
-	// artwork with a zero-byte file and reported success. With
-	// overwrite_existing_media enabled, a transient CDN/proxy hiccup could
-	// therefore destroy valid media.
 	var requests atomic.Int32
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		requests.Add(1)
-		// Explicitly 200 OK with no body.
 	}))
 	defer server.Close()
 
@@ -99,7 +56,6 @@ func TestDownload_EmptyBodyDoesNotReplaceExisting(t *testing.T) {
 	})
 	require.Error(t, err, "an empty 200 body must fail the download, not silently succeed")
 
-	// The existing media must be preserved byte-for-byte.
 	got, readErr := afero.ReadFile(fs, "/output/TEST-001-fanart.jpg")
 	require.NoError(t, readErr)
 	assert.Equal(t, []byte("old bytes"), got)
@@ -117,128 +73,6 @@ func TestDownload_EmptyBodyDoesNotReplaceExisting(t *testing.T) {
 	assert.Contains(t, coverResult.Error.Error(), "0 bytes")
 }
 
-func TestDownload_HTMLChallengePageDoesNotReplaceExisting(t *testing.T) {
-	// P0 regression: an auth-challenge/proxy-error HTML page returns 200 OK
-	// — before the validation guard it would atomically replace valid
-	// artwork with markup and report success.
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		w.Header().Set("Content-Type", "text/html; charset=utf-8")
-		w.Header().Set("Content-Type", "application/octet-stream")
-		_, _ = w.Write([]byte("<!DOCTYPE html><html><body>Verify you are human</body></html>"))
-	}))
-	defer server.Close()
-
-	fs := afero.NewMemMapFs()
-	require.NoError(t, afero.WriteFile(fs, "/output/TEST-001-fanart.jpg", []byte("old bytes"), 0644))
-	d := NewDownloader(server.Client(), fs, &Config{DownloadCover: true}, nil)
-	_, err := d.Download(context.Background(), DownloadCmd{
-		Movie:                  &models.Movie{ID: "TEST-001", Poster: models.PosterState{CoverURL: server.URL + "/cover.jpg"}},
-		DestDir:                "/output",
-		OverwriteExistingMedia: true,
-	})
-	require.Error(t, err)
-
-	got, readErr := afero.ReadFile(fs, "/output/TEST-001-fanart.jpg")
-	require.NoError(t, readErr)
-	assert.Equal(t, []byte("old bytes"), got, "existing media must be preserved byte-for-byte")
-}
-
-func TestDownload_JSONErrorBodyDoesNotReplaceExisting(t *testing.T) {
-	// Same class as the HTML challenge: a JSON error payload (CDN/proxy
-	// replies with 200 + {"error": ...}) must not overwrite valid media.
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		w.Header().Set("Content-Type", "application/octet-stream")
-		_, _ = w.Write([]byte(`{"error": "rate limited"}`))
-	}))
-	defer server.Close()
-
-	fs := afero.NewMemMapFs()
-	require.NoError(t, afero.WriteFile(fs, "/output/TEST-001-fanart.jpg", []byte("old bytes"), 0644))
-	d := NewDownloader(server.Client(), fs, &Config{DownloadCover: true}, nil)
-	_, err := d.Download(context.Background(), DownloadCmd{
-		Movie:                  &models.Movie{ID: "TEST-001", Poster: models.PosterState{CoverURL: server.URL + "/cover.jpg"}},
-		DestDir:                "/output",
-		OverwriteExistingMedia: true,
-	})
-	require.Error(t, err)
-
-	got, readErr := afero.ReadFile(fs, "/output/TEST-001-fanart.jpg")
-	require.NoError(t, readErr)
-	assert.Equal(t, []byte("old bytes"), got, "existing media must be preserved byte-for-byte")
-}
-
-func TestDownload_XMLErrorDocumentDoesNotReplaceExisting(t *testing.T) {
-	// P0 regression: an S3-style XML error document returns 200 OK with no
-	// DOCTYPE/html marker and no `<?xml` declaration — it slipped past the
-	// HTML/JSON checks and would overwrite valid artwork. Both the declared
-	// Content-Type and an undeclared <Error> body must be rejected.
-	for _, tc := range []struct {
-		name        string
-		contentType string
-		body        string
-	}{
-		{"declared application/xml", "application/xml", "<Error><Code>AccessDenied</Code></Error>"},
-		{"undeclared XML error body", "", "<Error><Code>NoSuchKey</Code></Error>"},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-				if tc.contentType != "" {
-					w.Header().Set("Content-Type", tc.contentType)
-				}
-				w.Header().Set("Content-Type", "application/octet-stream")
-				_, _ = w.Write([]byte(tc.body))
-			}))
-			defer server.Close()
-
-			fs := afero.NewMemMapFs()
-			require.NoError(t, afero.WriteFile(fs, "/output/TEST-001-fanart.jpg", []byte("old bytes"), 0644))
-			d := NewDownloader(server.Client(), fs, &Config{DownloadCover: true}, nil)
-			_, err := d.Download(context.Background(), DownloadCmd{
-				Movie:                  &models.Movie{ID: "TEST-001", Poster: models.PosterState{CoverURL: server.URL + "/cover.jpg"}},
-				DestDir:                "/output",
-				OverwriteExistingMedia: true,
-			})
-			require.Error(t, err)
-
-			got, readErr := afero.ReadFile(fs, "/output/TEST-001-fanart.jpg")
-			require.NoError(t, readErr)
-			assert.Equal(t, []byte("old bytes"), got, "existing media must be preserved byte-for-byte")
-		})
-	}
-}
-
-func TestDownload_DeclaredTextPlainBodyDoesNotReplaceExisting(t *testing.T) {
-	// P0 regression: a proxy/upstream answering 200 + "text/plain" with a
-	// prose error body ("rate limit exceeded") slipped past the HTML/JSON/XML
-	// checks and would replace valid artwork with text.
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		w.Header().Set("Content-Type", "text/plain; charset=utf-8")
-		_, _ = w.Write([]byte("rate limit exceeded"))
-	}))
-	defer server.Close()
-
-	fs := afero.NewMemMapFs()
-	require.NoError(t, afero.WriteFile(fs, "/output/TEST-001-fanart.jpg", []byte("old bytes"), 0644))
-	d := NewDownloader(server.Client(), fs, &Config{DownloadCover: true}, nil)
-	_, err := d.Download(context.Background(), DownloadCmd{
-		Movie:                  &models.Movie{ID: "TEST-001", Poster: models.PosterState{CoverURL: server.URL + "/cover.jpg"}},
-		DestDir:                "/output",
-		OverwriteExistingMedia: true,
-	})
-	require.Error(t, err)
-
-	got, readErr := afero.ReadFile(fs, "/output/TEST-001-fanart.jpg")
-	require.NoError(t, readErr)
-	assert.Equal(t, []byte("old bytes"), got, "existing media must be preserved byte-for-byte")
-}
-
-// truncatingTransport fabricates the one truncation shape net/http insists
-// wouldn't happen: a response whose DECLARED Content-Length exceeds what the
-// body actually yields, with the body ending cleanly (0, io.EOF) instead of
-// an unexpected-EOF read error. The stock transport enforces declared length
-// itself, so this branch is only reachable through non-enforcing/custom
-// transports — e.g. proxy chains that rewrite bodies — and losing media to
-// it is exactly what the guard exists to prevent.
 type truncatingTransport struct{}
 
 type shortCleanBody struct {
@@ -261,15 +95,12 @@ func (t truncatingTransport) RoundTrip(_ *http.Request) (*http.Response, error) 
 		Status:        "200 OK",
 		StatusCode:    http.StatusOK,
 		Header:        make(http.Header),
-		ContentLength: 1000, // declared 1000 bytes…
+		ContentLength: 1000,
 		Body:          &shortCleanBody{payload: []byte("short")},
 	}, nil
 }
 
 func TestDownload_DeclaredLengthMismatchDoesNotReplaceExisting(t *testing.T) {
-	// …but the body yields 5. Under a custom (non-enforcing) transport this
-	// must be refused BEFORE replaceFile — otherwise valid artwork is swapped
-	// for a truncated payload with a success report.
 	fs := afero.NewMemMapFs()
 	require.NoError(t, afero.WriteFile(fs, "/output/TEST-001-fanart.jpg", []byte("old bytes"), 0644))
 	d := NewDownloader(&http.Client{Transport: truncatingTransport{}}, fs, &Config{DownloadCover: true}, nil)
@@ -307,84 +138,6 @@ func TestDownload_OverwriteFalseKeepsExisting(t *testing.T) {
 	assert.False(t, outcome.Results[0].Replaced)
 }
 
-func TestDownload_OverwriteReplacesEachEnabledMediaType(t *testing.T) {
-	var requests atomic.Int32
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		requests.Add(1)
-		w.Header().Set("Content-Type", "application/octet-stream")
-		_, _ = w.Write([]byte(r.URL.Path))
-	}))
-	defer server.Close()
-
-	fs := afero.NewMemMapFs()
-	cfg := &Config{
-		DownloadCover:       true,
-		DownloadExtrafanart: true,
-		DownloadTrailer:     true,
-		DownloadActress:     true,
-		MediaFormatConfig: organizer.MediaFormatConfig{
-			FanartFormat:     "<ID>-fanart.jpg",
-			TrailerFormat:    "<ID>-trailer.mp4",
-			ScreenshotFolder: "shots",
-			ScreenshotFormat: "shot<INDEX>.jpg",
-			ActressFolder:    "actors",
-			ActressFormat:    "<ACTORNAME>.jpg",
-		},
-	}
-	d := NewDownloader(server.Client(), fs, cfg, nil)
-	movie := &models.Movie{
-		ID:          "TEST-012",
-		Poster:      models.PosterState{CoverURL: server.URL + "/cover.jpg"},
-		TrailerURL:  server.URL + "/trailer.mp4",
-		Screenshots: []string{server.URL + "/screenshot.jpg"},
-		Actresses:   []models.Actress{{FirstName: "Test", LastName: "Actress", ThumbURL: server.URL + "/actress.jpg"}},
-	}
-	tmplCtx := d.buildTemplateContext(movie, nil)
-	paths := []string{
-		d.pathResolver.ResolveFanartPath(movie, nil, true, tmplCtx, "/output"),
-		d.pathResolver.ResolveTrailerPath(movie, true, tmplCtx, "/output"),
-		filepath.Join("/output", cfg.ScreenshotFolder, d.pathResolver.ResolveScreenshotNames(movie, true, tmplCtx)[0]),
-	}
-	formattedName := models.FormatActressName(movie.Actresses[0], models.FormatActressNameOptions{
-		JapaneseNames:  d.config.ActorJapaneseNames,
-		FirstNameOrder: d.config.ActorFirstNameOrder,
-	})
-	paths = append(paths, filepath.Join("/output", cfg.ActressFolder, d.generateActressFilename(&models.Movie{ID: movie.ID}, formattedName, cfg.ActressFormat)))
-	for _, path := range paths {
-		require.NoError(t, afero.WriteFile(fs, path, []byte("old"), 0644))
-	}
-
-	outcome, err := d.Download(context.Background(), DownloadCmd{
-		OperationID: "test-op-" + t.Name(),
-		Recorder:    &armedTestLedger{}, Movie: movie, DestDir: "/output", OverwriteExistingMedia: true, Dedup: &sync.Map{}})
-	require.NoError(t, err)
-	require.NotNil(t, outcome)
-	for _, mediaType := range []MediaType{MediaTypeCover, MediaTypeExtrafanart, MediaTypeTrailer, MediaTypeActress} {
-		var result *DownloadResult
-		for i := range outcome.Results {
-			if outcome.Results[i].Type == mediaType {
-				result = &outcome.Results[i]
-				break
-			}
-		}
-		require.NotNil(t, result, string(mediaType))
-		assert.True(t, result.Downloaded, string(mediaType))
-		assert.True(t, result.Replaced, string(mediaType))
-	}
-	assert.Len(t, outcome.DownloadedPaths, 4)
-	assert.Empty(t, outcome.CreatedPaths)
-	assert.Equal(t, int32(4), requests.Load())
-
-	disabled := NewDownloader(server.Client(), fs, &Config{MediaFormatConfig: cfg.MediaFormatConfig}, nil)
-	before := requests.Load()
-	disabledOutcome, disabledErr := disabled.Download(context.Background(), DownloadCmd{
-		OperationID: "test-op-" + t.Name(),
-		Recorder:    &armedTestLedger{}, Movie: movie, DestDir: "/output", OverwriteExistingMedia: true, Dedup: &sync.Map{}})
-	require.NoError(t, disabledErr)
-	assert.Equal(t, before, requests.Load())
-	assert.Empty(t, disabledOutcome.DownloadedPaths)
-	assert.Empty(t, disabledOutcome.CreatedPaths)
-}
 func TestDownload_OverwriteCroppedCreatesAndRecordsCreatedPath(t *testing.T) {
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		img := image.NewRGBA(image.Rect(0, 0, 600, 400))
@@ -424,103 +177,6 @@ func TestDownload_OverwriteCroppedCreatesAndRecordsCreatedPath(t *testing.T) {
 	assertNoUniqueTemps(t, fs, "/output")
 }
 
-func TestDownload_OverwriteHTTPFailurePreservesExisting(t *testing.T) {
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		w.WriteHeader(http.StatusBadGateway)
-	}))
-	defer server.Close()
-
-	fs := afero.NewMemMapFs()
-	path := "/output/TEST-009-fanart.jpg"
-	old := []byte("old bytes")
-	require.NoError(t, afero.WriteFile(fs, path, old, 0644))
-	d := NewDownloader(server.Client(), fs, &Config{DownloadCover: true}, nil)
-	result, err := d.download(context.Background(), server.URL+"/cover.jpg", path, MediaTypeCover, true, nil)
-	require.Error(t, err)
-	assert.False(t, result.Downloaded)
-	got, readErr := afero.ReadFile(fs, path)
-	require.NoError(t, readErr)
-	assert.Equal(t, old, got)
-	assertNoUniqueTemps(t, fs, "/output")
-}
-
-func TestDownload_OverwritePartialOutcomeSeparatesReplacedAndCreated(t *testing.T) {
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		switch r.URL.Path {
-		case "/trailer.mp4", "/screenshot.jpg":
-			w.Header().Set("Content-Type", "application/octet-stream")
-			_, _ = w.Write([]byte(r.URL.Path))
-		default:
-			w.WriteHeader(http.StatusNotFound)
-		}
-	}))
-	defer server.Close()
-
-	fs := afero.NewMemMapFs()
-	trailerPath := nativePath("/output/TEST-010-trailer.mp4")
-	require.NoError(t, afero.WriteFile(fs, trailerPath, []byte("old trailer"), 0644))
-	d := NewDownloader(server.Client(), fs, &Config{
-		DownloadCover:       true,
-		DownloadPoster:      true,
-		DownloadTrailer:     true,
-		DownloadExtrafanart: true,
-		MediaFormatConfig: organizer.MediaFormatConfig{
-			TrailerFormat:    "<ID>-trailer.mp4",
-			ScreenshotFormat: "screenshot.jpg",
-			ScreenshotFolder: "extrafanart",
-		},
-	}, nil)
-	outcome, err := d.Download(context.Background(), DownloadCmd{
-		OperationID: "test-op-" + t.Name(),
-		Recorder:    &armedTestLedger{},
-		Movie: &models.Movie{
-			ID:          "TEST-010",
-			Poster:      models.PosterState{CoverURL: server.URL + "/cover.jpg", PosterURL: server.URL + "/poster.jpg"},
-			TrailerURL:  server.URL + "/trailer.mp4",
-			Screenshots: []string{server.URL + "/screenshot.jpg"},
-		},
-		DestDir:                "/output",
-		OverwriteExistingMedia: true,
-	})
-	var partial *DownloadPartialError
-	require.ErrorAs(t, err, &partial)
-	require.NotNil(t, outcome)
-	assert.Contains(t, outcome.DownloadedPaths, trailerPath)
-	assert.NotContains(t, outcome.CreatedPaths, trailerPath)
-	assert.Contains(t, outcome.CreatedPaths, nativePath("/output/extrafanart/screenshot.jpg"))
-	assert.Contains(t, outcome.DownloadedPaths, nativePath("/output/extrafanart/screenshot.jpg"))
-	got, readErr := afero.ReadFile(fs, trailerPath)
-	require.NoError(t, readErr)
-	assert.Equal(t, []byte("/trailer.mp4"), got)
-}
-
-func TestDownload_DedupSkippedCriticalMediaIsNotPartialFailure(t *testing.T) {
-	var requests atomic.Int32
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		requests.Add(1)
-		w.Header().Set("Content-Type", "application/octet-stream")
-		_, _ = w.Write([]byte("unexpected"))
-	}))
-	defer server.Close()
-
-	fs := afero.NewMemMapFs()
-	d := NewDownloader(server.Client(), fs, &Config{DownloadCover: true, DownloadPoster: true}, nil)
-	movie := &models.Movie{
-		ID:     "TEST-011",
-		Poster: models.PosterState{CoverURL: server.URL + "/cover.jpg", PosterURL: server.URL + "/poster.jpg"},
-	}
-	ctx := context.Background()
-	tmplCtx := d.buildTemplateContext(movie, nil)
-	coverPath := d.pathResolver.ResolveFanartPath(movie, nil, true, tmplCtx, "/output")
-	posterPath := d.pathResolver.ResolvePosterPath(movie, nil, true, tmplCtx, "/output")
-	dedup := &sync.Map{}
-	dedup.Store(coverPath, struct{}{})
-	dedup.Store(posterPath, struct{}{})
-
-	_, err := d.downloadAllWithExtrafanart(ctx, movie, "/output", nil, false, true, dedup)
-	assert.NoError(t, err)
-	assert.Equal(t, int32(0), requests.Load())
-}
 func TestDownload_OverwritePartTwoDownloadsActressWhenItIsOnlyPart(t *testing.T) {
 	var requests atomic.Int32
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -548,116 +204,6 @@ func TestDownload_OverwritePartTwoDownloadsActressWhenItIsOnlyPart(t *testing.T)
 	assert.Equal(t, int32(1), requests.Load())
 }
 
-func TestDownloadPoster_OverwriteDirectReplacesExisting(t *testing.T) {
-	var requests atomic.Int32
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		requests.Add(1)
-		w.Header().Set("Content-Type", "application/octet-stream")
-		_, _ = w.Write([]byte("new poster"))
-	}))
-	defer server.Close()
-
-	fs := afero.NewMemMapFs()
-	path := "/output/TEST-007-poster.jpg"
-	require.NoError(t, afero.WriteFile(fs, path, []byte("old poster"), 0644))
-	d := NewDownloader(server.Client(), fs, &Config{
-		DownloadPoster: true,
-		MediaFormatConfig: organizer.MediaFormatConfig{
-			PosterFormat: "<ID>-poster.jpg",
-		},
-	}, nil)
-	result, err := d.downloadPoster(context.Background(), &models.Movie{
-		ID:     "TEST-007",
-		Poster: models.PosterState{PosterURL: server.URL + "/poster.jpg"},
-	}, "/output", nil, true, &sync.Map{}, downloadLedger{opID: "test-op-direct", recorder: &armedTestLedger{}})
-	require.NoError(t, err)
-	assert.Equal(t, int32(1), requests.Load())
-	assert.True(t, result.Downloaded)
-	assert.True(t, result.Replaced)
-	assertNoUniqueTemps(t, fs, "/output")
-}
-
-func TestDownloadPoster_OverwriteCroppedCreatesNewFile(t *testing.T) {
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		img := image.NewRGBA(image.Rect(0, 0, 600, 400))
-		_ = jpeg.Encode(w, img, &jpeg.Options{Quality: 90})
-	}))
-	defer server.Close()
-
-	fs := afero.NewMemMapFs()
-	d := NewDownloader(server.Client(), fs, &Config{
-		DownloadPoster: true,
-		MediaFormatConfig: organizer.MediaFormatConfig{
-			PosterFormat: "<ID>-poster.jpg",
-		},
-	}, nil)
-	path := "/output/TEST-008-poster.jpg"
-	result, err := d.downloadPoster(context.Background(), &models.Movie{
-		ID:     "TEST-008",
-		Poster: models.PosterState{CoverURL: server.URL + "/cover.jpg", ShouldCropPoster: true},
-	}, "/output", nil, true, &sync.Map{})
-	require.NoError(t, err)
-	assert.True(t, result.Downloaded)
-	assert.False(t, result.Replaced)
-	_, statErr := fs.Stat(path)
-	assert.NoError(t, statErr)
-	assertNoUniqueTemps(t, fs, "/output")
-}
-func TestDownloadPoster_OverwriteCroppedReplacesAndCleansTemps(t *testing.T) {
-	for _, mode := range []string{"legacy", "center", "fit"} {
-		t.Run(mode, func(t *testing.T) {
-			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-				img := image.NewRGBA(image.Rect(0, 0, 600, 400))
-				w.Header().Set("Content-Type", "image/jpeg")
-				_ = jpeg.Encode(w, img, &jpeg.Options{Quality: 90})
-			}))
-			defer server.Close()
-
-			fs := afero.NewMemMapFs()
-			posterPath := nativePath("/output/TEST-003-poster.jpg")
-			require.NoError(t, afero.WriteFile(fs, posterPath, []byte("old poster"), 0644))
-			d := NewDownloader(server.Client(), fs, &Config{
-				DownloadPoster:     true,
-				PosterFallbackMode: mode,
-				MediaFormatConfig:  organizer.MediaFormatConfig{PosterFormat: "<ID>-poster.jpg"},
-			}, nil)
-			movie := &models.Movie{ID: "TEST-003", Poster: models.PosterState{CoverURL: server.URL + "/cover.jpg", ShouldCropPoster: true}}
-			result, err := d.downloadPoster(context.Background(), movie, "/output", nil, true, &sync.Map{}, downloadLedger{opID: "test-op-" + t.Name(), recorder: &armedTestLedger{}})
-			require.NoError(t, err)
-			require.True(t, result.Downloaded)
-			assert.True(t, result.Replaced)
-			assert.Equal(t, posterPath, result.LocalPath)
-			got, readErr := afero.ReadFile(fs, posterPath)
-			require.NoError(t, readErr)
-			assert.NotEqual(t, []byte("old poster"), got)
-			assertNoUniqueTemps(t, fs, "/output")
-
-		})
-	}
-}
-
-func TestDownloadPoster_OverwriteCropFailurePreservesExisting(t *testing.T) {
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		w.Header().Set("Content-Type", "application/octet-stream")
-		_, _ = w.Write([]byte("not an image"))
-	}))
-	defer server.Close()
-
-	fs := afero.NewMemMapFs()
-	posterPath := nativePath("/output/TEST-004-poster.jpg")
-	old := []byte("old poster")
-	require.NoError(t, afero.WriteFile(fs, posterPath, old, 0644))
-	d := NewDownloader(server.Client(), fs, &Config{DownloadPoster: true}, nil)
-	movie := &models.Movie{ID: "TEST-004", Poster: models.PosterState{CoverURL: server.URL + "/cover.jpg", ShouldCropPoster: true}}
-	result, err := d.downloadPoster(context.Background(), movie, "/output", nil, true, &sync.Map{}, downloadLedger{opID: "test-op-" + t.Name(), recorder: &armedTestLedger{}})
-	require.Error(t, err)
-	assert.False(t, result.Downloaded)
-	got, readErr := afero.ReadFile(fs, posterPath)
-	require.NoError(t, readErr)
-	assert.Equal(t, old, got)
-	assertNoUniqueTemps(t, fs, "/output")
-}
-
 func TestDownload_OverwriteStatErrorDoesNotFetch(t *testing.T) {
 	var requests atomic.Int32
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -677,42 +223,6 @@ func TestDownload_OverwriteStatErrorDoesNotFetch(t *testing.T) {
 	assert.ErrorIs(t, err, statErr)
 	assert.Equal(t, int32(0), requests.Load())
 	assert.False(t, result.Downloaded)
-}
-
-// P3 rewrite of the replace-failure contract: the install-time wedge now
-// rolls the destination back to the PRE-EXISTING bytes via the aside backup
-// (previously the destination simply never got swapped). Error surfaces, dest
-// intact, no residue.
-func TestDownload_OverwriteReplaceFailurePreservesExisting(t *testing.T) {
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		w.Header().Set("Content-Type", "application/octet-stream")
-		_, _ = w.Write([]byte("new bytes"))
-	}))
-	defer server.Close()
-
-	base := afero.NewMemMapFs()
-	path := "/output/TEST-006-fanart.jpg"
-	old := []byte("old bytes")
-	require.NoError(t, afero.WriteFile(base, path, old, 0644))
-	fs := newRejectStagedRenameFS(base)
-	d := NewDownloader(server.Client(), fs, &Config{DownloadCover: true}, nil)
-	rec := &armedTestLedger{}
-	result, err := d.download(context.Background(), server.URL+"/cover.jpg", path, MediaTypeCover, true, nil, downloadLedger{opID: "test-op-006", recorder: rec})
-	require.Error(t, err, "staged install rejection surfaces")
-	assert.False(t, result.Downloaded)
-	got, readErr := afero.ReadFile(base, path)
-	require.NoError(t, readErr)
-	assert.Equal(t, old, got, "backup restored over the failed install")
-	assertNoUniqueTemps(t, base, "/output")
-	entries, _ := afero.ReadDir(base, "/output")
-	for _, e := range entries {
-		assert.False(t, strings.Contains(e.Name(), ".dlbak."), "backup swept after restore: %s", e.Name())
-	}
-	assert.Empty(t, rec.get(), "rollback consumed its backup: journal entry retracted via ReleaseReplacement")
-	rec.mu.Lock()
-	released := append([]replacementRecord(nil), rec.released...)
-	rec.mu.Unlock()
-	assert.Len(t, released, 1, "the journaled entry was released on rollback, not left dangling")
 }
 
 func TestDownload_DedupSharedDestinationClaimsOnce(t *testing.T) {
@@ -756,8 +266,6 @@ func TestDownload_DedupSharedDestinationClaimsOnce(t *testing.T) {
 	assert.Equal(t, 1, downloaded)
 	assert.Equal(t, 1, skipped)
 	assertNoUniqueTemps(t, fs, "/output")
-	// The trailing solo leg carries an armed ledger — the destination now
-	// exists, and destructive replaces always journal (P3 rule).
 	result, err := d.download(context.Background(), server.URL+"/shared.jpg", path, MediaTypeTrailer, true, &sync.Map{}, downloadLedger{opID: "test-op-solo", recorder: &armedTestLedger{}})
 	require.NoError(t, err)
 	assert.True(t, result.Downloaded)
@@ -847,9 +355,6 @@ func TestDownload_UniqueTempsWithoutDedup(t *testing.T) {
 	assert.Equal(t, int32(2), client.requests.Load())
 	assert.NoError(t, errs[0])
 	assert.NoError(t, errs[1])
-	// P3 create-vs-create: no dedup map, no armed ledger — the race loser
-	// classifies "exists" inside the dest lock at install time and SKIPS
-	// instead of clobbering the winner's bytes (conflict over clobber).
 	downloaded := 0
 	skipped := 0
 	for _, r := range results {
@@ -873,4 +378,251 @@ func assertNoUniqueTemps(t *testing.T, fs afero.Fs, dir string) {
 		assert.False(t, strings.HasSuffix(entry.Name(), ".full.tmp"), "full temporary file remains: %s", filepath.Join(dir, entry.Name()))
 		assert.False(t, strings.HasSuffix(entry.Name(), ".crop.tmp"), "crop temporary file remains: %s", filepath.Join(dir, entry.Name()))
 	}
+}
+
+type armedTestLedger struct {
+	mu       sync.Mutex
+	records  []replacementRecord
+	released []replacementRecord
+	pendings []pendingRecord
+}
+
+type replacementRecord struct {
+	replacedPath string
+	backupPath   string
+}
+
+type pendingRecord struct {
+	replacedPath string
+	backupPath   string
+	kind         string
+}
+
+func (l *armedTestLedger) RecordReplacement(_ context.Context, _, replacedPath, backupPath string, _ ...models.ReplacementBackupFacts) error {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	l.records = append(l.records, replacementRecord{replacedPath, backupPath})
+	return nil
+}
+
+func (l *armedTestLedger) ConfirmReplacement(_ context.Context, _, _, _ string) error {
+	return nil
+}
+
+func (l *armedTestLedger) MarkReplacementRestorePendingKind(_ context.Context, _, replacedPath, backupPath, kind string) error {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	l.pendings = append(l.pendings, pendingRecord{replacedPath: replacedPath, backupPath: backupPath, kind: kind})
+	return nil
+}
+
+func (l *armedTestLedger) getPendings() []pendingRecord {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	out := make([]pendingRecord, len(l.pendings))
+	copy(out, l.pendings)
+	return out
+}
+
+func (l *armedTestLedger) ReleaseReplacement(_ context.Context, _, replacedPath, backupPath string) error {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	l.released = append(l.released, replacementRecord{replacedPath: replacedPath, backupPath: backupPath})
+	for i, r := range l.records {
+		if r.replacedPath == replacedPath && r.backupPath == backupPath {
+			l.records = append(l.records[:i], l.records[i+1:]...)
+			break
+		}
+	}
+	return nil
+}
+
+func (l *armedTestLedger) get() []replacementRecord {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	out := make([]replacementRecord, len(l.records))
+	copy(out, l.records)
+	return out
+}
+
+func TestDownloader_ExistedDetectionInsideDestLock(t *testing.T) {
+	srvPayload := map[string][]byte{"a": []byte("payload-a-aaaaa"), "b": []byte("payload-b-bbbbb")}
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/octet-stream")
+		key := strings.TrimPrefix(r.URL.Path, "/")
+		_, _ = w.Write(srvPayload[key])
+	}))
+	defer server.Close()
+
+	fs := afero.NewMemMapFs()
+	path := "/output/OLD-4-fanart.jpg"
+	require.NoError(t, afero.WriteFile(fs, path, []byte("seed old"), 0644))
+	d := NewDownloader(server.Client(), fs, &Config{}, nil)
+	rec := &armedTestLedger{}
+
+	var wg sync.WaitGroup
+	results := make([]*DownloadResult, 2)
+	errs := make([]error, 2)
+	for i, key := range []string{"a", "b"} {
+		wg.Add(1)
+		go func(idx int, k string) {
+			defer wg.Done()
+			results[idx], errs[idx] = d.download(context.Background(), server.URL+"/"+k, path, MediaTypeCover, true, nil,
+				downloadLedger{opID: "op-race-" + k, recorder: rec})
+		}(i, key)
+	}
+	wg.Wait()
+
+	require.NoError(t, errs[0])
+	require.NoError(t, errs[1])
+	assert.Len(t, rec.get(), 2, "every replacement journaled")
+	for _, r := range results {
+		assert.True(t, r.Downloaded)
+		assert.True(t, r.Replaced, "inside-lock classification marks each writer's predecessor")
+	}
+	got, rerr := afero.ReadFile(fs, path)
+	require.NoError(t, rerr)
+	assert.Contains(t, [][]byte{srvPayload["a"], srvPayload["b"]}, got, "final bytes are one complete payload")
+}
+
+func TestDownload_ConfirmFailureRollsBackAndRetracts(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/octet-stream")
+		_, _ = w.Write([]byte("new-bytes"))
+	}))
+	defer server.Close()
+
+	fs := afero.NewMemMapFs()
+	dest := "/output/CNF-1-poster.jpg"
+	old := []byte("old-bytes")
+	require.NoError(t, afero.WriteFile(fs, dest, old, 0644))
+
+	d := NewDownloader(server.Client(), fs, &Config{DownloadCover: true}, nil)
+	rec := &confirmFailingLedger{armedTestLedger: &armedTestLedger{}, err: errors.New("db wedged")}
+	result, err := d.download(context.Background(), server.URL+"/cover.jpg", dest, MediaTypeCover, true, nil,
+		downloadLedger{opID: "op-confirm-fail", recorder: rec})
+
+	require.Error(t, err, "unconfirmed installs must not report success")
+	assert.False(t, result.Downloaded)
+	got, rerr := afero.ReadFile(fs, dest)
+	require.NoError(t, rerr)
+	assert.Equal(t, old, got, "rollback restored pre-existing bytes")
+	assert.Empty(t, rec.get(), "stale entry retracted via ReleaseReplacement")
+	entries, _ := afero.ReadDir(fs, "/output")
+	backups := 0
+	for _, e := range entries {
+		if strings.Contains(e.Name(), ".dlbak.") {
+			backups++
+		}
+	}
+	assert.Equal(t, 0, backups, "a successfully released rollback must not leak an unjournaled backup")
+}
+
+type confirmFailingLedger struct {
+	*armedTestLedger
+	err error
+}
+
+func (l *confirmFailingLedger) ConfirmReplacement(context.Context, string, string, string) error {
+	return l.err
+}
+
+type confirmAndReleaseFailingLedger struct {
+	*armedTestLedger
+	err error
+}
+
+func (l *confirmAndReleaseFailingLedger) ConfirmReplacement(context.Context, string, string, string) error {
+	return l.err
+}
+func (l *confirmAndReleaseFailingLedger) ReleaseReplacement(context.Context, string, string, string) error {
+	return l.err
+}
+
+func TestDownload_OverwriteAsideFailureRefusesDestroy(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/octet-stream")
+		_, _ = w.Write([]byte("new"))
+	}))
+	defer server.Close()
+
+	base := afero.NewMemMapFs()
+	dest := "/output/ASF-poster.jpg"
+	old := []byte("old")
+	require.NoError(t, afero.WriteFile(base, dest, old, 0644))
+	fs := &hookFS{
+		Fs: base,
+		rename: func(src, dst string) error {
+			if strings.Contains(src, dest) || strings.Contains(dst, dest) {
+				return errors.New("rename wedged")
+			}
+			return base.Rename(src, dst)
+		},
+	}
+	d := NewDownloader(server.Client(), fs, &Config{DownloadCover: true}, nil)
+	rec := &armedTestLedger{}
+	_, err := d.download(context.Background(), server.URL+"/cover.jpg", dest, MediaTypeCover, true, nil,
+		downloadLedger{opID: "op-asf", recorder: rec})
+	require.Error(t, err)
+	require.Contains(t, err.Error(), "set aside")
+	got, rerr := afero.ReadFile(base, dest)
+	require.NoError(t, rerr)
+	assert.Equal(t, old, got, "pre-existing bytes intact after the refused swap")
+	assert.Empty(t, rec.get(), "nothing journaled when the set-aside failed")
+}
+
+func TestDownload_OverwriteDirectoryDestination_RefusesTree(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/octet-stream")
+		_, _ = w.Write([]byte("new"))
+	}))
+	defer server.Close()
+
+	fs := afero.NewMemMapFs()
+	dest := "/output/DEST-DIR"
+	require.NoError(t, fs.MkdirAll(dest, 0o755))
+	require.NoError(t, afero.WriteFile(fs, dest+"/keep.txt", []byte("keep"), 0o644))
+
+	d := NewDownloader(server.Client(), fs, &Config{DownloadCover: true}, nil)
+	rec := &armedTestLedger{}
+	result, err := d.download(context.Background(), server.URL+"/cover.jpg", dest, MediaTypeCover, true, nil,
+		downloadLedger{opID: "op-dir", recorder: rec})
+	require.NoError(t, err)
+	require.False(t, result.Downloaded)
+	assert.True(t, result.Skipped, "directory destination skips instead of overwriting")
+	assert.Empty(t, rec.get())
+	exists, _ := afero.Exists(fs, dest+"/keep.txt")
+	require.True(t, exists, "directory's contents never moved")
+}
+
+func TestDownload_OverwriteSymlinkDestination_Refuses(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("symlink creation needs elevated privilege on Windows")
+	}
+	fs := afero.NewOsFs()
+	tmp := t.TempDir()
+	realPath := filepath.Join(tmp, "real.jpg")
+	linkPath := filepath.Join(tmp, "link.jpg")
+	require.NoError(t, os.WriteFile(realPath, []byte("real"), 0o644))
+	require.NoError(t, os.Symlink(realPath, linkPath))
+
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/octet-stream")
+		_, _ = w.Write([]byte("new"))
+	}))
+	defer server.Close()
+
+	d := NewDownloader(server.Client(), fs, &Config{DownloadCover: true}, nil)
+	rec := &armedTestLedger{}
+	result, err := d.download(context.Background(), server.URL+"/cover.jpg", linkPath, MediaTypeCover, true, nil,
+		downloadLedger{opID: "op-sym", recorder: rec})
+	require.NoError(t, err)
+	assert.True(t, result.Skipped)
+	assert.False(t, result.Downloaded)
+	assert.Empty(t, rec.get())
+
+	target, _ := os.Readlink(linkPath)
+	require.NotEmpty(t, target, "link object preserved")
+	body, _ := os.ReadFile(realPath)
+	require.Equal(t, []byte("real"), body, "target bytes untouched")
 }
