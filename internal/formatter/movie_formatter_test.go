@@ -1,156 +1,142 @@
-package formatter_test
+package formatter
 
 import (
 	"bytes"
+	"fmt"
 	"strings"
 	"testing"
 	"time"
 
-	"github.com/javinizer/javinizer-go/internal/formatter"
 	"github.com/javinizer/javinizer-go/internal/models"
 	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 )
 
+func renderMovie(m *models.Movie, r []*models.ScraperResult) string {
+	var buf bytes.Buffer
+	WriteMovie(&buf, m, r)
+	return buf.String()
+}
+
 func TestWriteMovie(t *testing.T) {
-	releaseDate := time.Date(2026, 2, 20, 0, 0, 0, 0, time.UTC)
-	movie := &models.Movie{
-		ID:          "IPX-123",
-		ContentID:   "ipx00123",
-		Title:       "Sample Movie",
-		Description: "This is a long enough description to verify that the description section is printed separately from the metadata table.",
-		ReleaseDate: &releaseDate,
-		Runtime:     125,
-		Director:    "Director Test",
-		Maker:       "Maker Test",
-		Label:       "Label Test",
-		Series:      "Series Test",
-		RatingScore: 8.7,
-		RatingVotes: 210,
-		Poster:      models.PosterState{CoverURL: "https://images.example.com/cover.jpg", PosterURL: "https://images.example.com/poster.jpg"},
-		TrailerURL:  "https://images.example.com/trailer.mp4",
-		Screenshots: []string{
-			"https://images.example.com/shot1.jpg",
-			"https://images.example.com/shot2.jpg",
+	rd := time.Date(2026, 2, 20, 0, 0, 0, 0, time.UTC)
+	manyGenres := make([]models.Genre, 12)
+	for i := range manyGenres {
+		manyGenres[i] = models.Genre{Name: fmt.Sprintf("Genre%d", i)}
+	}
+	tests := []struct {
+		name             string
+		movie            *models.Movie
+		results          []*models.ScraperResult
+		contains, absent []string
+	}{
+		{name: "nil"},
+		{
+			name: "full",
+			movie: &models.Movie{
+				ID: "IPX-123", ContentID: "ipx00123", Title: "Sample Movie",
+				Description: "Long description text rendered in the separate description section.",
+				ReleaseDate: &rd, Runtime: 125, Director: "Dir", Maker: "Mkr", Label: "Lbl", Series: "Ser",
+				RatingScore: 8.7, RatingVotes: 210, SourceName: "r18dev",
+				Poster:      models.PosterState{CoverURL: "https://img.test/c.jpg", PosterURL: "https://img.test/p.jpg"},
+				TrailerURL:  "https://img.test/t.mp4",
+				Screenshots: []string{"https://img.test/s1.jpg", "https://img.test/s2.jpg"},
+				Actresses: []models.Actress{
+					{DMMID: 1234, FirstName: "Jane", LastName: "Doe", JapaneseName: "花子", ThumbURL: "https://img.test/th.jpg"},
+					{JapaneseName: "波多野結衣"},
+				},
+				Genres: []models.Genre{{Name: "Drama"}, {Name: "Romance"}},
+				Translations: []models.MovieTranslation{
+					{Language: "en", SourceName: "r18dev"},
+					{Language: "zh", SourceName: "javdb"},
+					{Language: "fr", SourceName: "r18dev"},
+				},
+			},
+			results: []*models.ScraperResult{{Source: "r18dev", SourceURL: "https://r18dev.test/IPX-123"}},
+			contains: []string{
+				"IPX-123", "ipx00123", "Sample Movie", "2026-02-20", "125 min", "Dir", "Mkr", "Lbl", "Ser",
+				"8.7/10 (210 votes)", "Actresses (2)", "Doe Jane (花子) - ID: 1234", "Thumb: https://img.test/th.jpg",
+				"波多野結衣", "Drama, Romance", "English (r18dev), Chinese (javdb), fr (r18dev)", "Sources",
+				"Source URLs:", "r18dev       : https://r18dev.test/IPX-123", "Media URLs:",
+				"Cover URL    : https://img.test/c.jpg", "Poster URL   : https://img.test/p.jpg",
+				"Trailer URL  : https://img.test/t.mp4", "Screenshots  : 2 total", "Description:",
+			},
+			absent: []string{"波多野結衣 (波多野結衣)"},
 		},
-		Actresses: []models.Actress{{
-			DMMID:        1234,
-			FirstName:    "Jane",
-			LastName:     "Doe",
-			JapaneseName: "花子",
-			ThumbURL:     "https://images.example.com/thumb.jpg",
-		}},
-		Genres:       []models.Genre{{Name: "Drama"}, {Name: "Romance"}},
-		Translations: []models.MovieTranslation{{Language: "en", SourceName: "r18dev"}, {Language: "zh", SourceName: "javdb"}},
-		SourceName:   "r18dev",
+		{
+			name: "edge omissions",
+			movie: &models.Movie{
+				ID: "MIN-001", ContentID: "MIN-001", Title: "Minimal", RatingScore: 8.7, SourceName: "internal",
+				Poster:       models.PosterState{CoverURL: "https://img.test/same.jpg", PosterURL: "https://img.test/same.jpg"},
+				Genres:       manyGenres,
+				Translations: []models.MovieTranslation{{Language: "ja"}},
+			},
+			contains: []string{"MIN-001", "Minimal", "8.7/10", "and 4 more", "Sources", "internal", "Cover URL"},
+			absent:   []string{"ContentID", "0 votes", "Translations", "Source URLs:", "Poster URL", "Description:"},
+		},
+		{
+			name:     "bare",
+			movie:    &models.Movie{ID: "BARE-1"},
+			contains: []string{"BARE-1"},
+			absent:   []string{"Source URLs:", "Media URLs:", "Description:", "Sources"},
+		},
 	}
-	results := []*models.ScraperResult{{Source: "r18dev", SourceURL: "https://r18dev.example.com/IPX-123"}}
-
-	var buf bytes.Buffer
-	formatter.WriteMovie(&buf, movie, results)
-	output := buf.String()
-
-	checks := []string{
-		"ID",
-		"ContentID",
-		"Title",
-		"ReleaseDate",
-		"Runtime",
-		"Director",
-		"Maker",
-		"Label",
-		"Series",
-		"Rating",
-		"Actresses (1)",
-		"Doe Jane (花子) - ID: 1234",
-		"Thumb: https://images.example.com/thumb.jpg",
-		"Genres",
-		"Drama, Romance",
-		"Translations",
-		"English (r18dev), Chinese (javdb)",
-		"Sources",
-		"Source URLs:",
-		"r18dev       : https://r18dev.example.com/IPX-123",
-		"Media URLs:",
-		"Cover URL    : https://images.example.com/cover.jpg",
-		"Poster URL   : https://images.example.com/poster.jpg",
-		"Trailer URL  : https://images.example.com/trailer.mp4",
-		"Screenshots  : 2 total",
-		"Description:",
-		"the description section is printed separately",
-	}
-	for _, check := range checks {
-		if !strings.Contains(output, check) {
-			t.Fatalf("expected output to contain %q\nfull output:\n%s", check, output)
-		}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			out := renderMovie(tc.movie, tc.results)
+			if tc.movie == nil {
+				assert.Empty(t, out)
+				return
+			}
+			for _, s := range tc.contains {
+				assert.Contains(t, out, s)
+			}
+			for _, s := range tc.absent {
+				assert.NotContains(t, out, s)
+			}
+		})
 	}
 }
 
-func TestWriteMovie_Minimal(t *testing.T) {
-	movie := &models.Movie{ID: "MIN-001", Title: "Minimal"}
+func TestWriteMovie_WrappingAndImmutability(t *testing.T) {
+	for _, tc := range []struct {
+		name, title string
+		wantWraps   bool
+	}{
+		{"short", "A quiet morning by the river", false},
+		{"long", "A quiet morning by the river where the city wakes slowly and neighbors walk past the market with fresh flowers while sunlight reaches the old bridge and the first boats begin their journey toward the sea", true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			m := &models.Movie{
+				ID: "FIX-001", Title: tc.title,
+				Translations: []models.MovieTranslation{
+					{MovieID: "FIX-001", Language: "en", SourceName: "r18dev", Title: tc.title},
+					{MovieID: "FIX-001", Language: "fr", SourceName: "translation:deepl", Title: "Un matin calme"},
+				},
+			}
+			before := *m
+			before.Translations = append([]models.MovieTranslation(nil), m.Translations...)
+			out := renderMovie(m, nil)
+			require.Equal(t, before, *m)
+			require.Equal(t, out, renderMovie(m, nil))
 
-	var buf bytes.Buffer
-	formatter.WriteMovie(&buf, movie, nil)
-	output := buf.String()
-
-	if !strings.Contains(output, "ID") || !strings.Contains(output, "Minimal") {
-		t.Fatalf("unexpected minimal output:\n%s", output)
+			contPrefix := strings.Repeat(" ", 15)
+			var frags []string
+			conts := 0
+			for _, line := range strings.Split(out, "\n") {
+				require.LessOrEqual(t, len(line), 120)
+				if strings.HasPrefix(line, contPrefix) {
+					frags = append(frags, strings.TrimPrefix(line, contPrefix))
+					conts++
+				} else if lbl, val, ok := strings.Cut(line, " : "); ok && strings.TrimSpace(lbl) == "Title" {
+					frags = append(frags, val)
+				}
+			}
+			require.Equal(t, strings.Join(strings.Fields(tc.title), " "), strings.Join(frags, " "))
+			assert.Equal(t, tc.wantWraps, conts > 0)
+		})
 	}
-	for _, absent := range []string{"Source URLs:", "Media URLs:", "Description:"} {
-		if strings.Contains(output, absent) {
-			t.Fatalf("did not expect %q in minimal output:\n%s", absent, output)
-		}
-	}
-}
-
-func TestWriteMovie_NilInput(t *testing.T) {
-	var buf bytes.Buffer
-	formatter.WriteMovie(&buf, nil, nil)
-	assert.Empty(t, buf.String())
-}
-
-func TestWriteMovie_JapaneseNameOnly(t *testing.T) {
-	movie := &models.Movie{
-		ID:    "ABC-456",
-		Title: "Test Movie",
-		Actresses: []models.Actress{{
-			JapaneseName: "波多野結衣",
-		}},
-	}
-
-	var buf bytes.Buffer
-	formatter.WriteMovie(&buf, movie, nil)
-	output := buf.String()
-
-	// The Japanese name should appear exactly once (not duplicated as "波多野結衣 (波多野結衣)")
-	if strings.Count(output, "波多野結衣") != 1 {
-		t.Fatalf("expected Japanese name to appear exactly once, got %d occurrences\nfull output:\n%s",
-			strings.Count(output, "波多野結衣"), output)
-	}
-	if strings.Contains(output, "波多野結衣 (波多野結衣)") {
-		t.Fatalf("Japanese name should not be duplicated in output\nfull output:\n%s", output)
-	}
-	if !strings.Contains(output, "波多野結衣") {
-		t.Fatalf("expected output to contain Japanese name\nfull output:\n%s", output)
-	}
-}
-
-func TestWriteMovie_RatingZeroVotes(t *testing.T) {
-	movie := &models.Movie{
-		ID:          "DEF-789",
-		Title:       "Test Movie",
-		RatingScore: 8.7,
-		RatingVotes: 0,
-	}
-
-	var buf bytes.Buffer
-	formatter.WriteMovie(&buf, movie, nil)
-	output := buf.String()
-
-	// Should show rating without vote count (no "0 votes")
-	if !strings.Contains(output, "8.7/10") {
-		t.Fatalf("expected output to contain rating score\nfull output:\n%s", output)
-	}
-	if strings.Contains(output, "0 votes") {
-		t.Fatalf("should not show '0 votes' when RatingVotes is zero\nfull output:\n%s", output)
-	}
+	assert.Equal(t, []string{""}, wrapText("", 80))
+	assert.Equal(t, []string{"hello world"}, wrapText("hello world", 0))
+	assert.Equal(t, []string{"hello world", "foo bar baz"}, wrapText("hello world foo bar baz", 11))
 }

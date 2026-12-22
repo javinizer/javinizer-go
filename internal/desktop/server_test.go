@@ -2,463 +2,358 @@ package desktop
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
+	"fmt"
+	"io"
 	"net"
+	"net/http"
 	"net/url"
 	"os"
 	"path/filepath"
+	"sync/atomic"
 	"testing"
 	"time"
 
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+
 	apicore "github.com/javinizer/javinizer-go/internal/api/core"
 	"github.com/javinizer/javinizer-go/internal/config"
+	"github.com/javinizer/javinizer-go/internal/logging"
+	"github.com/javinizer/javinizer-go/internal/models"
 )
 
-// writeTestConfig creates a minimal config file in t.TempDir() with an
-// in-memory SQLite database, matching the pattern used by
-// cmd/javinizer/commands/api tests. Returns the config file path.
-func writeTestConfig(t *testing.T) string {
+func newTestConfig(tmpDir string, port int, dsn string) *config.Config {
+	cfg := config.DefaultConfig([]string{"r18dev"}, nil)
+	cfg.Database.DSN, cfg.Database.Type = dsn, "sqlite"
+	cfg.Server.Host, cfg.Server.Port = "localhost", port
+	cfg.System.TempDir, cfg.System.VersionCheckEnabled = tmpDir, false
+	return cfg
+}
+
+func writeMinimalConfig(t *testing.T, port int, dsn string) string {
 	t.Helper()
 	tmpDir := t.TempDir()
-	configPath := tmpDir + "/config.yaml"
-	configContent := `config_version: 3
-database:
-  dsn: ":memory:"
-  type: sqlite
-server:
-  host: localhost
-  port: 8080
-system:
-  temp_dir: ` + tmpDir + `
-`
-	if err := os.WriteFile(configPath, []byte(configContent), 0o644); err != nil {
-		t.Fatalf("failed to write test config: %v", err)
-	}
-	return configPath
+	p := filepath.Join(tmpDir, "config.yaml")
+	content := fmt.Sprintf("config_version: 3\ndatabase:\n  dsn: %q\n  type: sqlite\nserver:\n  host: localhost\n  port: %d\nsystem:\n  temp_dir: %q\n", dsn, port, tmpDir)
+	require.NoError(t, os.WriteFile(p, []byte(content), 0o644))
+	return p
 }
 
-// TestServerInstance_BaseURL verifies that BaseURL returns a well-formed
-// http://127.0.0.1:<non-zero-port> URL after StartServer succeeds.
-func TestServerInstance_BaseURL(t *testing.T) {
-	if testing.Short() {
-		t.Skip("skipping integration test in short mode")
-	}
-
-	t.Setenv("JAVINIZER_DB", ":memory:")
-	configPath := writeTestConfig(t)
-
-	ctx, cancel := context.WithCancel(context.Background())
-	defer cancel()
-
-	inst, err := StartServer(ctx, configPath)
-	if err != nil {
-		t.Fatalf("StartServer() error: %v", err)
-	}
-	defer func() { _ = inst.Shutdown() }()
-
-	baseURL := inst.BaseURL()
-	if baseURL == "" {
-		t.Fatal("BaseURL() returned empty string")
-	}
-
-	u, err := url.Parse(baseURL)
-	if err != nil {
-		t.Fatalf("BaseURL() is not a valid URL: %v", err)
-	}
-	if u.Hostname() != "127.0.0.1" {
-		t.Errorf("BaseURL() host = %q, want 127.0.0.1", u.Hostname())
-	}
-	portStr := u.Port()
-	if portStr == "" {
-		t.Fatal("BaseURL() has no port")
-	}
-	if portStr == "0" {
-		t.Error("BaseURL() port = 0, want a kernel-assigned non-zero port")
-	}
+func writeTestConfig(t *testing.T, port int, dsn string) string {
+	t.Helper()
+	p := writeMinimalConfig(t, port, dsn)
+	cfg, err := config.Load(p)
+	require.NoError(t, err)
+	cfg.System.VersionCheckEnabled = false
+	require.NoError(t, config.Save(cfg, p))
+	return p
 }
 
-// TestServerInstance_Shutdown_Idempotent verifies that calling Shutdown
-// multiple times does not panic and the second call returns the same
-// result (nil or the first error) without re-closing resources.
-func TestServerInstance_Shutdown_Idempotent(t *testing.T) {
-	if testing.Short() {
-		t.Skip("skipping integration test in short mode")
-	}
-
-	t.Setenv("JAVINIZER_DB", ":memory:")
-	configPath := writeTestConfig(t)
-
-	ctx, cancel := context.WithCancel(context.Background())
-	defer cancel()
-
-	inst, err := StartServer(ctx, configPath)
-	if err != nil {
-		t.Fatalf("StartServer() error: %v", err)
-	}
-
-	firstErr := inst.Shutdown()
-	secondErr := inst.Shutdown()
-
-	if secondErr != nil {
-		t.Errorf("second Shutdown() returned error: %v; want nil (idempotent no-op)", secondErr)
-	}
-	_ = firstErr
-}
-
-// TestServerInstance_Shutdown_NilServer covers the s.srv == nil branch in
-// Shutdown: a ServerInstance that never started (or was constructed without
-// a server) must ShutDown without panicking and return nil.
-func TestServerInstance_Shutdown_NilServer(t *testing.T) {
-	inst := &ServerInstance{srv: nil}
-	if err := inst.Shutdown(); err != nil {
-		t.Errorf("Shutdown() with nil server returned error: %v; want nil", err)
-	}
-}
-
-// TestServerInstance_DoneClosesAfterShutdown verifies that Done() blocks
-// before Shutdown and is closed after Shutdown completes.
-func TestServerInstance_DoneClosesAfterShutdown(t *testing.T) {
-	if testing.Short() {
-		t.Skip("skipping integration test in short mode")
-	}
-
-	t.Setenv("JAVINIZER_DB", ":memory:")
-	configPath := writeTestConfig(t)
-
-	ctx, cancel := context.WithCancel(context.Background())
-	defer cancel()
-
-	inst, err := StartServer(ctx, configPath)
-	if err != nil {
-		t.Fatalf("StartServer() error: %v", err)
-	}
-
-	// Done() should block while the server is running.
+func waitDone(t *testing.T, ch <-chan struct{}) {
+	t.Helper()
 	select {
-	case <-inst.Done():
-		t.Fatal("Done() closed before Shutdown was called")
-	default:
-	}
-
-	_ = inst.Shutdown()
-
-	// Done() should be closed after Shutdown.
-	select {
-	case <-inst.Done():
+	case <-ch:
 	case <-time.After(5 * time.Second):
-		t.Fatal("Done() did not close within 5s after Shutdown")
+		t.Fatal("Done() did not close within 5s")
 	}
 }
 
-// TestServerInstance_StartServer_InvalidConfig verifies that StartServer
-// with a bogus config path still succeeds — LoadOrCreate creates defaults
-// when the file is missing, so this is the expected behavior.
-func TestServerInstance_StartServer_InvalidConfig(t *testing.T) {
+func TestServerInstance_UnitAndLifecycle(t *testing.T) {
+	inst := &ServerInstance{}
+	assert.NoError(t, inst.Shutdown())
+	assert.Nil(t, inst.Deps())
+	deps := &apicore.APIDeps{}
+	inst.deps = deps
+	assert.Same(t, deps, inst.Deps())
+
 	if testing.Short() {
-		t.Skip("skipping integration test in short mode")
+		t.Skip("skipping integration tests in short mode")
 	}
 
-	t.Setenv("JAVINIZER_DB", ":memory:")
-	tmpDir := t.TempDir()
-	bogusPath := tmpDir + "/nonexistent/config.yaml"
+	t.Run("BaseURL Done and idempotent Shutdown", func(t *testing.T) {
+		t.Setenv("JAVINIZER_DB", ":memory:")
+		inst, err := StartServer(context.Background(), writeMinimalConfig(t, 8080, ":memory:"))
+		require.NoError(t, err)
+		u, err := url.Parse(inst.BaseURL())
+		require.NoError(t, err)
+		assert.Equal(t, "127.0.0.1", u.Hostname())
+		assert.NotContains(t, []string{"", "0"}, u.Port())
+		select {
+		case <-inst.Done():
+			t.Fatal("Done() closed before Shutdown")
+		default:
+		}
+		require.NoError(t, inst.Shutdown())
+		require.NoError(t, inst.Shutdown())
+		assert.Nil(t, inst.Deps())
+		waitDone(t, inst.Done())
+	})
 
-	ctx, cancel := context.WithCancel(context.Background())
-	defer cancel()
+	t.Run("missing config creates defaults", func(t *testing.T) {
+		t.Setenv("JAVINIZER_DB", ":memory:")
+		inst, err := StartServer(context.Background(), filepath.Join(t.TempDir(), "nonexistent", "config.yaml"))
+		require.NoError(t, err)
+		defer func() { _ = inst.Shutdown() }()
+		assert.NotEmpty(t, inst.BaseURL())
+	})
 
-	inst, err := StartServer(ctx, bogusPath)
-	if err != nil {
-		t.Fatalf("StartServer() with missing config should succeed (LoadOrCreate creates defaults), got: %v", err)
-	}
-	defer func() { _ = inst.Shutdown() }()
+	t.Run("context cancel triggers shutdown", func(t *testing.T) {
+		t.Setenv("JAVINIZER_DB", ":memory:")
+		ctx, cancel := context.WithCancel(context.Background())
+		inst, err := StartServer(ctx, writeMinimalConfig(t, 8080, ":memory:"))
+		require.NoError(t, err)
+		cancel()
+		waitDone(t, inst.Done())
+	})
 
-	if inst.BaseURL() == "" {
-		t.Error("BaseURL() is empty even though StartServer succeeded")
-	}
+	t.Run("external listener close triggers Serve error", func(t *testing.T) {
+		t.Setenv("JAVINIZER_DB", ":memory:")
+		inst, err := StartServer(context.Background(), writeMinimalConfig(t, 8080, ":memory:"))
+		require.NoError(t, err)
+		defer func() { _ = inst.Shutdown() }()
+		_ = inst.listener.Close()
+		waitDone(t, inst.Done())
+	})
 }
 
-// TestStartServer_ListenFails covers the net.Listen error branch (server.go
-// ~L56-58): when the free-port listener cannot be created, StartServer must
-// surface the error. Listen on 127.0.0.1:0 essentially never fails, so the
-// listenFn seam is swapped to return a deterministic error.
-func TestStartServer_ListenFails(t *testing.T) {
-	origListen, origLoad := listenFn, loadConfigFn
-	t.Cleanup(func() { listenFn, loadConfigFn = origListen, origLoad })
+func TestStartServer_ErrorPaths(t *testing.T) {
+	t.Run("invalid YAML", func(t *testing.T) {
+		p := filepath.Join(t.TempDir(), "config.yaml")
+		require.NoError(t, os.WriteFile(p, []byte("::: bad yaml [[[\n  : x"), 0o644))
+		_, err := StartServer(context.Background(), p)
+		require.Error(t, err)
+	})
 
+	t.Run("listen and prepare failures", func(t *testing.T) {
+		origListen, origLoad := listenFn, loadConfigFn
+		t.Cleanup(func() { listenFn, loadConfigFn = origListen, origLoad })
+
+		listenFn = func(context.Context, int) (net.Listener, error) { return nil, errors.New("listen fail") }
+		loadConfigFn = func(string) (*config.Config, error) { return &config.Config{}, nil }
+		_, err := StartServer(context.Background(), filepath.Join(t.TempDir(), "unused.yaml"))
+		require.Error(t, err)
+
+		ln, err := net.Listen("tcp", "127.0.0.1:0")
+		require.NoError(t, err)
+		defer func() { _ = ln.Close() }()
+		listenFn = func(context.Context, int) (net.Listener, error) { return ln, nil }
+		loadConfigFn = func(string) (*config.Config, error) {
+			return &config.Config{ConfigVersion: config.CurrentConfigVersion + 1}, nil
+		}
+		_, err = StartServer(context.Background(), filepath.Join(t.TempDir(), "unused.yaml"))
+		require.Error(t, err)
+	})
+
+	if testing.Short() {
+		return
+	}
+
+	t.Run("corrupt credentials and invalid DB path", func(t *testing.T) {
+		t.Setenv("JAVINIZER_DB", ":memory:")
+		configPath := writeTestConfig(t, 8080, ":memory:")
+		require.NoError(t, os.WriteFile(filepath.Join(filepath.Dir(configPath), "auth.credentials.json"), []byte("::: bad json"), 0o600))
+		_, err := StartServer(context.Background(), configPath)
+		require.Error(t, err)
+
+		t.Setenv("JAVINIZER_DB", "")
+		blocker, err := os.CreateTemp(t.TempDir(), "blocker")
+		require.NoError(t, err)
+		defer func() { _ = blocker.Close() }()
+		_, err = StartServer(context.Background(), writeTestConfig(t, 8080, filepath.Join(blocker.Name(), "sub", "javinizer.db")))
+		require.Error(t, err)
+	})
+}
+
+func TestStartServer_PortSelectionAndTimeouts(t *testing.T) {
+	t.Run("reuses configured port when available", func(t *testing.T) {
+		origListen, origLoad := listenFn, loadConfigFn
+		t.Cleanup(func() { listenFn, loadConfigFn = origListen, origLoad })
+		ln, err := net.Listen("tcp", "127.0.0.1:0")
+		require.NoError(t, err)
+		defer func() { _ = ln.Close() }()
+		requestedPort := 0
+		listenFn = func(_ context.Context, port int) (net.Listener, error) { requestedPort = port; return ln, nil }
+		loadConfigFn = func(string) (*config.Config, error) { return newTestConfig(t.TempDir(), 9090, ":memory:"), nil }
+		inst, err := StartServer(context.Background(), filepath.Join(t.TempDir(), "config.yaml"))
+		require.NoError(t, err)
+		defer func() { _ = inst.Shutdown() }()
+		assert.Equal(t, 9090, requestedPort)
+	})
+
+	t.Run("fallback preserves disk config and sets timeouts", func(t *testing.T) {
+		origListen := listenFn
+		t.Cleanup(func() { listenFn = origListen })
+		tmpDir := t.TempDir()
+		diskDB := filepath.Join(tmpDir, "disk.db")
+		configPath := filepath.Join(tmpDir, "config.yaml")
+		cfg := newTestConfig(tmpDir, 19090, diskDB)
+		cfg.Logging.Level = "info"
+		require.NoError(t, config.Save(cfg, configPath))
+
+		t.Setenv("JAVINIZER_DB", ":memory:")
+		t.Setenv("LOG_LEVEL", "debug")
+
+		fallbackLn, err := net.Listen("tcp", "127.0.0.1:0")
+		require.NoError(t, err)
+		defer func() { _ = fallbackLn.Close() }()
+		calls := 0
+		listenFn = func(_ context.Context, port int) (net.Listener, error) {
+			calls++
+			if port == 19090 {
+				return nil, errors.New("port busy")
+			}
+			return fallbackLn, nil
+		}
+
+		inst, err := StartServer(context.Background(), configPath)
+		require.NoError(t, err)
+		defer func() { _ = inst.Shutdown() }()
+
+		assert.GreaterOrEqual(t, calls, 2)
+		assert.Zero(t, inst.srv.ReadTimeout)
+		assert.Zero(t, inst.srv.WriteTimeout)
+		assert.Equal(t, 10*time.Second, inst.srv.ReadHeaderTimeout)
+		assert.Equal(t, 120*time.Second, inst.srv.IdleTimeout)
+
+		persisted, err := config.Load(configPath)
+		require.NoError(t, err)
+		assert.Equal(t, fallbackLn.Addr().(*net.TCPAddr).Port, persisted.Server.Port)
+		assert.Equal(t, "localhost", persisted.Server.Host)
+		assert.Equal(t, diskDB, persisted.Database.DSN)
+		assert.Equal(t, "info", persisted.Logging.Level)
+	})
+}
+
+func TestStartServerContinuesAfterPortPersistenceFailure(t *testing.T) {
+	configPath := writeTestConfig(t, 0, ":memory:")
+	t.Setenv("JAVINIZER_DB", ":memory:")
+
+	logPath := filepath.Join(t.TempDir(), "server.log")
+	logFile, err := os.Create(logPath)
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = logFile.Close() })
+	t.Cleanup(logging.SetOutput(logFile))
+
+	origListen := listenFn
+	t.Cleanup(func() { listenFn = origListen })
+	savedPath, markerPath := configPath+".saved", filepath.Join(configPath, "keep.txt")
+	var original []byte
+	listenCalls := 0
 	listenFn = func(ctx context.Context, port int) (net.Listener, error) {
-		return nil, errors.New("simulated listen failure")
-	}
-	loadConfigFn = func(path string) (*config.Config, error) {
-		return &config.Config{}, nil
-	}
-
-	_, err := StartServer(context.Background(), filepath.Join(t.TempDir(), "unused.yaml"))
-	if err == nil {
-		t.Fatal("StartServer() with failing listener should error, got nil")
-	}
-}
-
-// TestStartServer_PrepareFails covers the second config.Prepare error branch
-// (server.go ~L63-66): after env overrides, an invalid config must abort
-// startup and close the already-bound listener. LoadOrCreate always returns a
-// valid (prepared) config, so the loadConfigFn seam is swapped to return a
-// config whose version is too new -> Prepare fails before reaching Validate.
-func TestStartServer_PrepareFails(t *testing.T) {
-	origListen, origLoad := listenFn, loadConfigFn
-	t.Cleanup(func() { listenFn, loadConfigFn = origListen, origLoad })
-
-	ln, err := net.Listen("tcp", "127.0.0.1:0")
-	if err != nil {
-		t.Fatalf("create listener: %v", err)
-	}
-	defer ln.Close() // idempotent; the error path also closes it
-
-	listenFn = func(ctx context.Context, port int) (net.Listener, error) { return ln, nil }
-	loadConfigFn = func(path string) (*config.Config, error) {
-		return &config.Config{ConfigVersion: config.CurrentConfigVersion + 1}, nil
-	}
-
-	_, err = StartServer(context.Background(), filepath.Join(t.TempDir(), "unused.yaml"))
-	if err == nil {
-		t.Fatal("StartServer() with invalid config should error, got nil")
-	}
-}
-
-// TestStartServer_ServeError covers the non-ErrServerClosed Serve error branch
-// (server.go ~L102-104): when the underlying listener is closed externally
-// (not via Shutdown), srv.Serve returns a non-ErrServerClosed error which must
-// be logged and inst.done closed.
-func TestStartServer_ServeError(t *testing.T) {
-	if testing.Short() {
-		t.Skip("skipping integration test in short mode")
-	}
-
-	t.Setenv("JAVINIZER_DB", ":memory:")
-	configPath := writeTestConfig(t)
-
-	inst, err := StartServer(context.Background(), configPath)
-	if err != nil {
-		t.Fatalf("StartServer() error: %v", err)
-	}
-	defer inst.Shutdown() // drains rt/deps/db even though Serve already errored
-
-	// Close the underlying listener directly (NOT Shutdown) so Serve returns a
-	// non-ErrServerClosed error, exercising the error-log branch.
-	_ = inst.listener.Close()
-
-	select {
-	case <-inst.Done():
-		// done closed after Serve returned its error
-	case <-time.After(5 * time.Second):
-		t.Fatal("Done() did not close after external listener close")
-	}
-}
-
-// TestStartServer_InvalidYAML covers the config.LoadOrCreate error branch:
-// a config file with invalid YAML syntax must surface as a StartServer error
-// before any listener or server is created.
-func TestStartServer_InvalidYAML(t *testing.T) {
-	tmpDir := t.TempDir()
-	configPath := tmpDir + "/config.yaml"
-	if err := os.WriteFile(configPath, []byte("::: not valid yaml ::: [[[\n  : bad"), 0o644); err != nil {
-		t.Fatalf("write config: %v", err)
-	}
-
-	_, err := StartServer(context.Background(), configPath)
-	if err == nil {
-		t.Fatal("StartServer() with invalid YAML should fail, got nil")
-	}
-}
-
-// TestStartServer_CorruptCredentials covers the apiauth.NewAuthManager error
-// branch: a valid config with a corrupt auth.credentials.json next to it must
-// surface as a StartServer error (the listener is closed on failure).
-func TestStartServer_CorruptCredentials(t *testing.T) {
-	if testing.Short() {
-		t.Skip("skipping integration test in short mode")
-	}
-
-	t.Setenv("JAVINIZER_DB", ":memory:")
-	configPath := writeTestConfig(t)
-	// Write a corrupt credentials file alongside the config (same dir).
-	if err := os.WriteFile(
-		filepath.Dir(configPath)+"/auth.credentials.json",
-		[]byte("::: not valid json :::"), 0o600,
-	); err != nil {
-		t.Fatalf("write corrupt credentials: %v", err)
-	}
-
-	_, err := StartServer(context.Background(), configPath)
-	if err == nil {
-		t.Fatal("StartServer() with corrupt credentials should fail, got nil")
-	}
-}
-
-// TestStartServer_InvalidDBPath covers the apicore.BootstrapAPI error branch:
-// a valid config whose database DSN points to an unwritable path (under a
-// regular file) must surface as a StartServer error. The listener is closed
-// on failure, so no resource leak.
-func TestStartServer_InvalidDBPath(t *testing.T) {
-	if testing.Short() {
-		t.Skip("skipping integration test in short mode")
-	}
-
-	tmpDir := t.TempDir()
-	// Create a regular file to use as a blocker — a DSN under it can't be created.
-	blocker, err := os.CreateTemp(tmpDir, "blocker")
-	if err != nil {
-		t.Fatalf("create blocker: %v", err)
-	}
-	defer blocker.Close()
-
-	configPath := tmpDir + "/config.yaml"
-	configContent := `config_version: 3
-database:
-  dsn: "` + blocker.Name() + `/sub/javinizer.db"
-  type: sqlite
-server:
-  host: localhost
-  port: 8080
-system:
-  temp_dir: ` + tmpDir + `
-`
-	if err := os.WriteFile(configPath, []byte(configContent), 0o644); err != nil {
-		t.Fatalf("write config: %v", err)
-	}
-
-	_, err = StartServer(context.Background(), configPath)
-	if err == nil {
-		t.Fatal("StartServer() with invalid DB path should fail, got nil")
-	}
-}
-
-// TestServerInstance_ContextCancelTriggersShutdown verifies that cancelling
-// the context passed to StartServer triggers a graceful shutdown.
-func TestServerInstance_ContextCancelTriggersShutdown(t *testing.T) {
-	if testing.Short() {
-		t.Skip("skipping integration test in short mode")
-	}
-
-	t.Setenv("JAVINIZER_DB", ":memory:")
-	configPath := writeTestConfig(t)
-
-	ctx, cancel := context.WithCancel(context.Background())
-
-	inst, err := StartServer(ctx, configPath)
-	if err != nil {
-		t.Fatalf("StartServer() error: %v", err)
-	}
-
-	// Done() should block while running.
-	select {
-	case <-inst.Done():
-		t.Fatal("Done() closed before context cancel")
-	default:
-	}
-
-	cancel()
-
-	// After context cancellation, Done() should close.
-	select {
-	case <-inst.Done():
-	case <-time.After(5 * time.Second):
-		t.Fatal("Done() did not close within 5s after context cancel")
-	}
-}
-
-// TestStartServer_PortReuse verifies that the configured port is reused
-// when available, and that a fallback to a free port is persisted to config.
-func TestStartServer_PortReuse(t *testing.T) {
-	origListen, origLoad := listenFn, loadConfigFn
-	t.Cleanup(func() { listenFn, loadConfigFn = origListen, origLoad })
-
-	ln, err := net.Listen("tcp", "127.0.0.1:0")
-	if err != nil {
-		t.Fatalf("create listener: %v", err)
-	}
-	defer ln.Close()
-
-	requestedPort := 0
-	listenFn = func(ctx context.Context, port int) (net.Listener, error) {
-		requestedPort = port
+		listenCalls++
+		require.Zero(t, port)
+		ln, err := origListen(ctx, port)
+		if err != nil {
+			return nil, err
+		}
+		t.Cleanup(func() { _ = ln.Close() })
+		original = readFile(t, configPath)
+		require.NoError(t, os.Rename(configPath, savedPath))
+		require.NoError(t, os.Mkdir(configPath, 0o700))
+		require.NoError(t, os.WriteFile(markerPath, []byte("preserve this directory"), 0o600))
 		return ln, nil
 	}
-	loadConfigFn = func(path string) (*config.Config, error) {
-		cfg := config.DefaultConfig([]string{"r18dev"}, nil)
-		cfg.Server.Port = 9090
-		cfg.Database.DSN = ":memory:"
-		cfg.Database.Type = "sqlite"
-		cfg.System.VersionCheckEnabled = false // Port selection does not need release checks.
-		return cfg, nil
-	}
-	configPath := filepath.Join(t.TempDir(), "config.yaml")
 
-	inst, err := StartServer(context.Background(), configPath)
-	if err != nil {
-		t.Fatalf("StartServer() error: %v", err)
-	}
-	defer inst.Shutdown()
+	inst, err := StartServer(t.Context(), configPath)
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = inst.Shutdown() })
+	require.Equal(t, 1, listenCalls)
+	port := inst.listener.Addr().(*net.TCPAddr).Port
+	require.Positive(t, port)
+	require.Equal(t, fmt.Sprintf("http://127.0.0.1:%d", port), inst.BaseURL())
+	require.Equal(t, port, inst.Deps().CoreDeps.GetConfig().Server.Port)
 
-	if requestedPort != 9090 {
-		t.Errorf("listenFn called with port %d, want 9090 (should reuse configured port)", requestedPort)
+	client := &http.Client{Timeout: 5 * time.Second}
+	t.Cleanup(client.CloseIdleConnections)
+	resp, err := client.Get(inst.BaseURL() + "/health")
+	require.NoError(t, err)
+	var health struct {
+		Status string `json:"status"`
 	}
+	require.NoError(t, json.NewDecoder(resp.Body).Decode(&health))
+	require.NoError(t, resp.Body.Close())
+	require.Equal(t, http.StatusOK, resp.StatusCode)
+	require.Equal(t, "ok", health.Status)
+	require.NoError(t, inst.Shutdown())
+	require.Nil(t, inst.Deps())
+	waitDone(t, inst.Done())
+
+	logged := string(readFile(t, logPath))
+	require.Contains(t, logged, fmt.Sprintf("desktop: failed to persist port %d to config", port))
+	require.Contains(t, logged, "failed to read config file")
+	require.Equal(t, original, readFile(t, savedPath))
+	require.Equal(t, "preserve this directory", string(readFile(t, markerPath)))
+	temps, err := filepath.Glob(filepath.Join(filepath.Dir(configPath), ".config.yaml.tmp-*"))
+	require.NoError(t, err)
+	require.Empty(t, temps)
+	_, err = os.Stat(configPath + ".lock")
+	require.ErrorIs(t, err, os.ErrNotExist)
+
+	require.NoError(t, os.Remove(markerPath))
+	require.NoError(t, os.Remove(configPath))
+	require.NoError(t, os.Rename(savedPath, configPath))
+	listenFn = origListen
+	recovered, err := StartServer(t.Context(), configPath)
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = recovered.Shutdown() })
+	persisted, err := config.Load(configPath)
+	require.NoError(t, err)
+	require.Equal(t, recovered.listener.Addr().(*net.TCPAddr).Port, persisted.Server.Port)
+	require.NoError(t, recovered.Shutdown())
 }
 
-// TestStartServer_PortFallback verifies that when the configured port is
-// unavailable, StartServer falls back to a free port.
-func TestStartServer_PortFallback(t *testing.T) {
-	origListen, origLoad := listenFn, loadConfigFn
-	t.Cleanup(func() { listenFn, loadConfigFn = origListen, origLoad })
+type shutdownErrorListener struct {
+	net.Listener
+	err error
+}
 
-	fallbackLn, err := net.Listen("tcp", "127.0.0.1:0")
-	if err != nil {
-		t.Fatalf("create fallback listener: %v", err)
-	}
-	defer fallbackLn.Close()
+func (l *shutdownErrorListener) Close() error { _ = l.Listener.Close(); return l.err }
 
-	callCount := 0
-	listenFn = func(ctx context.Context, port int) (net.Listener, error) {
-		callCount++
-		if port == 9090 {
-			return nil, errors.New("port in use")
+type shutdownCountingScraper struct {
+	models.Scraper
+	closes atomic.Int32
+}
+
+func (s *shutdownCountingScraper) Name() string { return "shutdown-contract" }
+func (s *shutdownCountingScraper) Close() error { s.closes.Add(1); return nil }
+
+func TestServerShutdownListenerFailureCancelsRuntimeButRetainsDependencies(t *testing.T) {
+	configPath := writeTestConfig(t, 8080, ":memory:")
+	t.Setenv("JAVINIZER_DB", ":memory:")
+
+	want := errors.New("listener cleanup failed")
+	origListen := listenFn
+	t.Cleanup(func() { listenFn = origListen })
+	listenFn = func(ctx context.Context, _ int) (net.Listener, error) {
+		ln, err := (&net.ListenConfig{}).Listen(ctx, "tcp", "127.0.0.1:0")
+		if err != nil {
+			return nil, err
 		}
-		return fallbackLn, nil
+		return &shutdownErrorListener{Listener: ln, err: want}, nil
 	}
-	loadConfigFn = func(path string) (*config.Config, error) {
-		cfg := config.DefaultConfig([]string{"r18dev"}, nil)
-		cfg.Server.Port = 9090
-		cfg.Database.DSN = ":memory:"
-		cfg.Database.Type = "sqlite"
-		cfg.System.VersionCheckEnabled = false // Port selection does not need release checks.
-		return cfg, nil
-	}
+	inst, err := StartServer(context.Background(), configPath)
+	require.NoError(t, err)
+	deps, rt := inst.Deps(), inst.rt
+	t.Cleanup(func() { _ = inst.Shutdown(); _ = deps.CoreDeps.Close() })
+	scraper := &shutdownCountingScraper{}
+	deps.CoreDeps.GetRegistry().RegisterInstance(scraper)
+	runtimeCtx := rt.ServerCtx()
 
-	inst, err := StartServer(context.Background(), filepath.Join(t.TempDir(), "config.yaml"))
-	if err != nil {
-		t.Fatalf("StartServer() error: %v", err)
-	}
-	defer inst.Shutdown()
+	resp, err := (&http.Client{Timeout: 5 * time.Second}).Get(inst.BaseURL() + "/api/v1/health")
+	require.NoError(t, err)
+	_, err = io.Copy(io.Discard, resp.Body)
+	require.NoError(t, err)
+	require.NoError(t, resp.Body.Close())
 
-	if callCount < 2 {
-		t.Errorf("expected at least 2 listen attempts (configured port + fallback), got %d", callCount)
-	}
-}
-
-// TestServerInstance_Deps verifies that Deps() returns the API dependencies
-// the desktop bootstrap wires into the ServerInstance (the bundle updater is
-// injected via CoreDeps.SetBundleUpdater off this accessor).
-func TestServerInstance_Deps(t *testing.T) {
-	deps := &apicore.APIDeps{}
-	inst := &ServerInstance{deps: deps}
-	if inst.Deps() != deps {
-		t.Fatal("Deps() should return the wired APIDeps pointer")
-	}
-}
-
-// TestServerInstance_Deps_Nil verifies Deps() returns nil after Shutdown has
-// released the dependencies (the zero value).
-func TestServerInstance_Deps_Nil(t *testing.T) {
-	inst := &ServerInstance{}
-	if inst.Deps() != nil {
-		t.Fatal("Deps() should be nil on a freshly constructed ServerInstance")
-	}
+	require.ErrorIs(t, inst.Shutdown(), want)
+	require.ErrorIs(t, runtimeCtx.Err(), context.Canceled)
+	require.Same(t, deps, inst.Deps())
+	require.Zero(t, scraper.closes.Load())
+	require.ErrorIs(t, inst.Shutdown(), want)
+	require.Zero(t, scraper.closes.Load())
+	waitDone(t, inst.Done())
+	require.NoError(t, deps.CoreDeps.Close())
+	require.EqualValues(t, 1, scraper.closes.Load())
 }

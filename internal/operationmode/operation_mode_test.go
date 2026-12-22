@@ -1,199 +1,66 @@
 package operationmode
 
 import (
+	"encoding/json"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 )
 
-func TestParseOperationMode(t *testing.T) {
-	testCases := []struct {
-		name    string
-		input   string
-		want    OperationMode
-		wantErr bool
-		errMsg  string
+func TestParseAndProperties(t *testing.T) {
+	for _, tc := range []struct {
+		in   string
+		want OperationMode
 	}{
-		{
-			name:    "organize mode",
-			input:   "organize",
-			want:    OperationModeOrganize,
-			wantErr: false,
-		},
-		{
-			name:    "in-place mode",
-			input:   "in-place",
-			want:    OperationModeInPlace,
-			wantErr: false,
-		},
-		{
-			name:    "in-place-norenamefolder mode",
-			input:   "in-place-norenamefolder",
-			want:    OperationModeInPlaceNoRenameFolder,
-			wantErr: false,
-		},
-		{
-			name:    "metadata-artwork mode",
-			input:   "metadata-artwork",
-			want:    OperationModeMetadataArtwork,
-			wantErr: false,
-		},
-		{
-			name:    "preview mode",
-			input:   "preview",
-			want:    OperationModePreview,
-			wantErr: false,
-		},
-		{
-			name:    "invalid mode",
-			input:   "invalid",
-			want:    OperationMode(""),
-			wantErr: true,
-			errMsg:  "invalid operation mode",
-		},
-		{
-			name:    "empty string defaults to organize",
-			input:   "",
-			want:    OperationModeOrganize,
-			wantErr: false,
-		},
-		{
-			name:    "ORGANIZE uppercase is normalized",
-			input:   "ORGANIZE",
-			want:    OperationModeOrganize,
-			wantErr: false,
-		},
-		{
-			name:    "organize with whitespace",
-			input:   "  organize  ",
-			want:    OperationModeOrganize,
-			wantErr: false,
-		},
+		{"organize", OperationModeOrganize}, {"in-place", OperationModeInPlace},
+		{"in-place-norenamefolder", OperationModeInPlaceNoRenameFolder}, {"metadata-artwork", OperationModeMetadataArtwork},
+		{"preview", OperationModePreview}, {"", OperationModeOrganize}, {"ORGANIZE", OperationModeOrganize},
+		{"  organize  ", OperationModeOrganize}, {"IN-PLACE", OperationModeInPlace}, {"  preview  ", OperationModePreview},
+	} {
+		got, err := ParseOperationMode(tc.in)
+		require.NoError(t, err)
+		assert.Equal(t, tc.want, got)
 	}
+	_, err := ParseOperationMode("invalid")
+	assert.ErrorContains(t, err, "invalid operation mode")
 
-	for _, tc := range testCases {
-		t.Run(tc.name, func(t *testing.T) {
-			got, err := ParseOperationMode(tc.input)
-			if tc.wantErr {
-				assert.Error(t, err)
-				assert.Contains(t, err.Error(), tc.errMsg)
-			} else {
-				assert.NoError(t, err)
-				assert.Equal(t, tc.want, got)
-			}
-		})
+	for _, tc := range []struct {
+		mode     OperationMode
+		str      string
+		valid    bool
+		organize bool
+	}{
+		{OperationModeOrganize, "organize", true, true},
+		{OperationModeInPlace, "in-place", true, true},
+		{OperationModeInPlaceNoRenameFolder, "in-place-norenamefolder", true, true},
+		{OperationModeMetadataArtwork, "metadata-artwork", true, false},
+		{OperationModePreview, "preview", true, false},
+		{OperationMode("unknown"), "unknown", false, false},
+		{OperationMode(""), "", false, false},
+	} {
+		assert.Equal(t, tc.str, tc.mode.String())
+		assert.Equal(t, tc.valid, tc.mode.IsValid())
+		assert.Equal(t, tc.organize, tc.mode.RequiresOrganize())
 	}
 }
 
-func TestOperationMode_IsValid(t *testing.T) {
-	testCases := []struct {
-		name  string
-		mode  OperationMode
-		valid bool
-	}{
-		{
-			name:  "organize is valid",
-			mode:  OperationModeOrganize,
-			valid: true,
-		},
-		{
-			name:  "in-place is valid",
-			mode:  OperationModeInPlace,
-			valid: true,
-		},
-		{
-			name:  "in-place-norenamefolder is valid",
-			mode:  OperationModeInPlaceNoRenameFolder,
-			valid: true,
-		},
-		{
-			name:  "metadata-artwork is valid",
-			mode:  OperationModeMetadataArtwork,
-			valid: true,
-		},
-		{
-			name:  "preview is valid",
-			mode:  OperationModePreview,
-			valid: true,
-		},
-		{
-			name:  "unknown is invalid",
-			mode:  OperationMode("unknown"),
-			valid: false,
-		},
-		{
-			name:  "empty is invalid",
-			mode:  OperationMode(""),
-			valid: false,
-		},
-	}
+func TestOperationMode_JSONAndSQL(t *testing.T) {
+	data, err := json.Marshal(OperationModeInPlace)
+	require.NoError(t, err)
+	assert.Equal(t, `"in-place"`, string(data))
 
-	for _, tc := range testCases {
-		t.Run(tc.name, func(t *testing.T) {
-			got := tc.mode.IsValid()
-			assert.Equal(t, tc.valid, got)
-		})
-	}
-}
+	var m OperationMode
+	require.NoError(t, json.Unmarshal([]byte(`"metadata-artwork"`), &m))
+	assert.Equal(t, OperationModeMetadataArtwork, m)
+	assert.Error(t, json.Unmarshal([]byte(`123`), &m))
 
-func TestOperationMode_Constants(t *testing.T) {
-	testCases := []struct {
-		name     string
-		constant OperationMode
-		want     string
-	}{
-		{
-			name:     "organize constant value",
-			constant: OperationModeOrganize,
-			want:     "organize",
-		},
-		{
-			name:     "in-place constant value",
-			constant: OperationModeInPlace,
-			want:     "in-place",
-		},
-		{
-			name:     "in-place-norenamefolder constant value",
-			constant: OperationModeInPlaceNoRenameFolder,
-			want:     "in-place-norenamefolder",
-		},
-		{
-			name:     "metadata-artwork constant value",
-			constant: OperationModeMetadataArtwork,
-			want:     "metadata-artwork",
-		},
-		{
-			name:     "preview constant value",
-			constant: OperationModePreview,
-			want:     "preview",
-		},
-	}
+	require.NoError(t, m.Scan(nil))
+	assert.Equal(t, OperationMode(""), m)
+	require.NoError(t, m.Scan([]byte("preview")))
+	assert.Equal(t, OperationModePreview, m)
 
-	for _, tc := range testCases {
-		t.Run(tc.name, func(t *testing.T) {
-			assert.Equal(t, tc.want, string(tc.constant))
-		})
-	}
-}
-
-func TestOperationMode_RequiresOrganize(t *testing.T) {
-	testCases := []struct {
-		name string
-		mode OperationMode
-		want bool
-	}{
-		{name: "organize", mode: OperationModeOrganize, want: true},
-		{name: "in-place", mode: OperationModeInPlace, want: true},
-		{name: "in-place-norenamefolder", mode: OperationModeInPlaceNoRenameFolder, want: true},
-		{name: "metadata-artwork", mode: OperationModeMetadataArtwork, want: false},
-		{name: "preview", mode: OperationModePreview, want: false},
-		{name: "empty (default)", mode: "", want: false},
-		{name: "unknown", mode: OperationMode("bogus"), want: false},
-	}
-
-	for _, tc := range testCases {
-		t.Run(tc.name, func(t *testing.T) {
-			assert.Equal(t, tc.want, tc.mode.RequiresOrganize())
-		})
-	}
+	val, err := OperationModeOrganize.Value()
+	require.NoError(t, err)
+	assert.Equal(t, "organize", val)
 }

@@ -2,269 +2,139 @@ package desktop
 
 import (
 	"fmt"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"testing"
+
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 )
 
-// isolateUserConfigDir keeps portable-path tests out of the real user profile.
-func isolateUserConfigDir(t *testing.T) {
+func readFile(t *testing.T, path string) []byte {
 	t.Helper()
-	dir := t.TempDir()
-	t.Setenv("HOME", dir)
-	t.Setenv("XDG_CONFIG_HOME", dir)
-	t.Setenv("AppData", dir)
-	t.Setenv("USERPROFILE", dir)
+	b, err := os.ReadFile(path)
+	require.NoError(t, err)
+	return b
 }
 
-func TestUserDataDir_CreatesDir(t *testing.T) {
-	isolateUserConfigDir(t)
-	dir, err := UserDataDir()
-	if err != nil {
-		t.Fatalf("UserDataDir() error: %v", err)
-	}
-	if dir == "" {
-		t.Fatal("UserDataDir() returned empty path")
-	}
-	info, err := os.Stat(dir)
-	if err != nil {
-		t.Fatalf("user data dir not created: %v", err)
-	}
-	if !info.IsDir() {
-		t.Fatalf("%s is not a directory", dir)
+func setEnvKeys(t *testing.T, keys []string, val string) {
+	t.Helper()
+	for _, k := range keys {
+		t.Setenv(k, val)
 	}
 }
 
-func TestDefaultConfigPath_UnderUserDataDir(t *testing.T) {
-	isolateUserConfigDir(t)
-	dir, _ := UserDataDir()
-	cfg := DefaultConfigPath()
-	want := filepath.Join(dir, "config.yaml")
-	if cfg != want {
-		t.Errorf("DefaultConfigPath() = %q, want %q", cfg, want)
-	}
-}
+var (
+	configDirEnvKeys = []string{"HOME", "XDG_CONFIG_HOME", "AppData", "LOCALAPPDATA", "USERPROFILE"}
+	portableEnvKeys  = []string{"JAVINIZER_DB", "JAVINIZER_LOG_DIR", "JAVINIZER_DATA_DIR", "JAVINIZER_TEMP_DIR", "JAVINIZER_R18DEV_DUMP_PATH"}
+)
 
-func TestSetupPortableEnv_SetsEnvWhenAbsent(t *testing.T) {
-	isolateUserConfigDir(t)
-	t.Setenv("JAVINIZER_DB", "")
-	t.Setenv("JAVINIZER_LOG_DIR", "")
-	t.Setenv("JAVINIZER_DATA_DIR", "")
-	t.Setenv("JAVINIZER_TEMP_DIR", "")
-	t.Setenv("JAVINIZER_R18DEV_DUMP_PATH", "")
-
-	if err := SetupPortableEnv(); err != nil {
-		t.Fatalf("SetupPortableEnv() error: %v", err)
-	}
-
-	dir, _ := UserDataDir()
-	wantDB := filepath.Join(dir, "data", "javinizer.db")
-	wantLogDir := filepath.Join(dir, "data", "logs")
-	wantDataDir := filepath.Join(dir, "data")
-	wantTempDir := filepath.Join(dir, "data", "temp")
-
-	if got := os.Getenv("JAVINIZER_DB"); got != wantDB {
-		t.Errorf("JAVINIZER_DB = %q, want %q", got, wantDB)
-	}
-	if got := os.Getenv("JAVINIZER_LOG_DIR"); got != wantLogDir {
-		t.Errorf("JAVINIZER_LOG_DIR = %q, want %q", got, wantLogDir)
-	}
-	if got := os.Getenv("JAVINIZER_DATA_DIR"); got != wantDataDir {
-		t.Errorf("JAVINIZER_DATA_DIR = %q, want %q (update cache must be portable, not CWD-relative)", got, wantDataDir)
-	}
-	if got := os.Getenv("JAVINIZER_TEMP_DIR"); got != wantTempDir {
-		t.Errorf("JAVINIZER_TEMP_DIR = %q, want %q (temp posters must be portable, not CWD-relative)", got, wantTempDir)
-	}
-	if got, want := os.Getenv("JAVINIZER_R18DEV_DUMP_PATH"), filepath.Join(dir, "data", "r18dev", "r18dev_dump.db"); got != want {
-		t.Errorf("JAVINIZER_R18DEV_DUMP_PATH = %q, want %q", got, want)
-	}
-}
-
-func TestSetupPortableEnv_PreservesExistingEnv(t *testing.T) {
-	isolateUserConfigDir(t)
-	t.Setenv("JAVINIZER_DB", "/custom/db.sqlite")
-	t.Setenv("JAVINIZER_LOG_DIR", "/custom/logs")
-	t.Setenv("JAVINIZER_DATA_DIR", "/custom/data")
-	t.Setenv("JAVINIZER_TEMP_DIR", "/custom/temp")
-	t.Setenv("JAVINIZER_R18DEV_DUMP_PATH", "/custom/r18dev_dump.db")
-
-	if err := SetupPortableEnv(); err != nil {
-		t.Fatalf("SetupPortableEnv() error: %v", err)
-	}
-
-	if got := os.Getenv("JAVINIZER_DB"); got != "/custom/db.sqlite" {
-		t.Errorf("JAVINIZER_DB = %q, want /custom/db.sqlite (existing value must be preserved)", got)
-	}
-	if got := os.Getenv("JAVINIZER_LOG_DIR"); got != "/custom/logs" {
-		t.Errorf("JAVINIZER_LOG_DIR = %q, want /custom/logs (existing value must be preserved)", got)
-	}
-	if got := os.Getenv("JAVINIZER_DATA_DIR"); got != "/custom/data" {
-		t.Errorf("JAVINIZER_DATA_DIR = %q, want /custom/data (existing value must be preserved)", got)
-	}
-	if got := os.Getenv("JAVINIZER_TEMP_DIR"); got != "/custom/temp" {
-		t.Errorf("JAVINIZER_TEMP_DIR = %q, want /custom/temp (existing value must be preserved)", got)
-	}
-	if got := os.Getenv("JAVINIZER_R18DEV_DUMP_PATH"); got != "/custom/r18dev_dump.db" {
-		t.Errorf("JAVINIZER_R18DEV_DUMP_PATH = %q, want /custom/r18dev_dump.db (existing value must be preserved)", got)
-	}
-}
-
-// TestSetupPortableEnv_DataDirMkdirAllFailure covers the os.MkdirAll error
-// branch inside SetupPortableEnv (paths.go:60-62): UserDataDir succeeds, but
-// the `data` subdir cannot be created because a regular file already exists at
-// that path. Cross-platform: all home/config env vars are pointed at a temp
-// dir so UserDataDir resolves deterministically under it on every OS.
-func TestSetupPortableEnv_DataDirMkdirAllFailure(t *testing.T) {
-	tmp := t.TempDir()
-	t.Setenv("HOME", tmp)
-	t.Setenv("XDG_CONFIG_HOME", "")
-	t.Setenv("AppData", tmp)
-	t.Setenv("LOCALAPPDATA", tmp)
-	t.Setenv("USERPROFILE", tmp)
-	t.Setenv("JAVINIZER_DB", "")
-	t.Setenv("JAVINIZER_LOG_DIR", "")
-
-	// Let UserDataDir create its dir, then plant a regular file at the `data`
-	// subdir path so the subsequent MkdirAll(dataDir) inside SetupPortableEnv
-	// fails with "not a directory".
-	dir, err := UserDataDir()
-	if err != nil {
-		t.Fatalf("UserDataDir() setup error: %v", err)
-	}
-	dataPath := filepath.Join(dir, "data")
-	if err := os.WriteFile(dataPath, []byte("blocker"), 0o644); err != nil {
-		t.Fatalf("seed blocker file: %v", err)
-	}
-
-	if err := SetupPortableEnv(); err == nil {
-		t.Fatal("SetupPortableEnv() should fail when dataDir MkdirAll fails, got nil")
-	}
-}
-
-func TestIsDesktopBuild_DefaultFalse(t *testing.T) {
-	if IsDesktopBuild() {
-		t.Fatal("IsDesktopBuild() = true in a normal (non -X injected) build; want false")
-	}
-}
-
-// TestUserDataDir_HomeFallback covers the branch where os.UserConfigDir fails
-// but os.UserHomeDir succeeds (e.g. Windows with %AppData% unset but
-// %USERPROFILE% set). On Linux/macOS these two functions both consult $HOME
-// and so cannot diverge, so the seam (userConfigDirFn/userHomeDirFn) is swapped
-// to exercise the `base = filepath.Join(home, ".javinizer")` fallback.
-func TestUserDataDir_HomeFallback(t *testing.T) {
-	origCfg, origHome := userConfigDirFn, userHomeDirFn
-	t.Cleanup(func() {
-		userConfigDirFn, userHomeDirFn = origCfg, origHome
+func TestUserDataDirAndDefaultConfigPath(t *testing.T) {
+	t.Run("creates dir and resolves config path", func(t *testing.T) {
+		setEnvKeys(t, configDirEnvKeys, t.TempDir())
+		dir, err := UserDataDir()
+		require.NoError(t, err)
+		info, err := os.Stat(dir)
+		require.NoError(t, err)
+		require.True(t, info.IsDir())
+		assert.Equal(t, filepath.Join(dir, "config.yaml"), DefaultConfigPath())
 	})
-	tmp := t.TempDir()
-	userConfigDirFn = func() (string, error) { return "", fmt.Errorf("no config dir") }
-	userHomeDirFn = func() (string, error) { return tmp, nil }
 
-	dir, err := UserDataDir()
-	if err != nil {
-		t.Fatalf("UserDataDir() error: %v", err)
-	}
-	want := filepath.Join(tmp, ".javinizer", appDataDirName)
-	if dir != want {
-		t.Errorf("UserDataDir() = %q, want %q", dir, want)
-	}
+	t.Run("home fallback when config dir fails", func(t *testing.T) {
+		origCfg, origHome := userConfigDirFn, userHomeDirFn
+		t.Cleanup(func() { userConfigDirFn, userHomeDirFn = origCfg, origHome })
+		tmp := t.TempDir()
+		userConfigDirFn = func() (string, error) { return "", fmt.Errorf("no config dir") }
+		userHomeDirFn = func() (string, error) { return tmp, nil }
+		dir, err := UserDataDir()
+		require.NoError(t, err)
+		assert.Equal(t, filepath.Join(tmp, ".javinizer", appDataDirName), dir)
+	})
+
+	t.Run("unset env vars fallback gracefully", func(t *testing.T) {
+		setEnvKeys(t, configDirEnvKeys, "")
+		setEnvKeys(t, portableEnvKeys, "")
+		if dir, err := UserDataDir(); err == nil {
+			assert.NotEmpty(t, dir)
+		}
+		assert.NotEmpty(t, DefaultConfigPath())
+		_ = SetupPortableEnv()
+	})
+
+	t.Run("mkdir failure under regular file blocker", func(t *testing.T) {
+		blocker, err := os.CreateTemp(t.TempDir(), "blocker")
+		require.NoError(t, err)
+		defer func() { _ = blocker.Close() }()
+		setEnvKeys(t, configDirEnvKeys, blocker.Name())
+		t.Setenv("XDG_CONFIG_HOME", filepath.Join(blocker.Name(), "sub"))
+		setEnvKeys(t, portableEnvKeys, "")
+		_, err = UserDataDir()
+		require.Error(t, err)
+		require.Error(t, SetupPortableEnv())
+	})
 }
 
-// TestUserDataDir_FallsBackToHomeDir covers the branch where os.UserConfigDir
-// fails (no XDG_CONFIG_HOME / HOME on the runner). In that case UserDataDir
-// must fall back to ~/.javinizer rather than erroring.
-func TestUserDataDir_FallsBackToHomeDir(t *testing.T) {
-	// Force os.UserConfigDir() to fail by clearing the env vars it reads.
-	t.Setenv("XDG_CONFIG_HOME", "")
-	t.Setenv("HOME", "")
-	t.Setenv("AppData", "")     // Windows
-	t.Setenv("USERPROFILE", "") // Windows
+func TestSetupPortableEnv(t *testing.T) {
+	t.Run("sets defaults when absent", func(t *testing.T) {
+		setEnvKeys(t, configDirEnvKeys, t.TempDir())
+		setEnvKeys(t, portableEnvKeys, "")
+		require.NoError(t, SetupPortableEnv())
+		dir, err := UserDataDir()
+		require.NoError(t, err)
+		assert.Equal(t, filepath.Join(dir, "data", "javinizer.db"), os.Getenv("JAVINIZER_DB"))
+		assert.Equal(t, filepath.Join(dir, "data", "logs"), os.Getenv("JAVINIZER_LOG_DIR"))
+		assert.Equal(t, filepath.Join(dir, "data"), os.Getenv("JAVINIZER_DATA_DIR"))
+		assert.Equal(t, filepath.Join(dir, "data", "temp"), os.Getenv("JAVINIZER_TEMP_DIR"))
+		assert.Equal(t, filepath.Join(dir, "data", "r18dev", "r18dev_dump.db"), os.Getenv("JAVINIZER_R18DEV_DUMP_PATH"))
+	})
 
-	dir, err := UserDataDir()
-	// On systems where even os.UserHomeDir() fails (HOME unset), UserDataDir
-	// returns an error — that path is covered by the assertion below. When
-	// UserHomeDir succeeds, dir should be under ~/.javinizer.
-	if err == nil && dir == "" {
-		t.Fatal("UserDataDir() returned empty path without error")
-	}
+	t.Run("preserves existing env", func(t *testing.T) {
+		setEnvKeys(t, configDirEnvKeys, t.TempDir())
+		want := map[string]string{
+			"JAVINIZER_DB": "/custom/db.sqlite", "JAVINIZER_LOG_DIR": "/custom/logs",
+			"JAVINIZER_DATA_DIR": "/custom/data", "JAVINIZER_TEMP_DIR": "/custom/temp",
+			"JAVINIZER_R18DEV_DUMP_PATH": "/custom/r18dev_dump.db",
+		}
+		for k, v := range want {
+			t.Setenv(k, v)
+		}
+		require.NoError(t, SetupPortableEnv())
+		for k, v := range want {
+			assert.Equal(t, v, os.Getenv(k))
+		}
+	})
+
+	t.Run("fails when data dir blocked by file", func(t *testing.T) {
+		setEnvKeys(t, configDirEnvKeys, t.TempDir())
+		t.Setenv("XDG_CONFIG_HOME", "")
+		setEnvKeys(t, portableEnvKeys, "")
+		dir, err := UserDataDir()
+		require.NoError(t, err)
+		require.NoError(t, os.WriteFile(filepath.Join(dir, "data"), []byte("blocker"), 0o644))
+		require.Error(t, SetupPortableEnv())
+	})
 }
 
-// TestDefaultConfigPath_FallsBackOnUserDataDirError covers the error branch:
-// when UserDataDir fails, DefaultConfigPath must return the CLI default so
-// the app still attempts to boot.
-func TestDefaultConfigPath_FallsBackOnUserDataDirError(t *testing.T) {
-	t.Setenv("XDG_CONFIG_HOME", "")
-	t.Setenv("HOME", "")
-	t.Setenv("AppData", "")
-	t.Setenv("USERPROFILE", "")
-
-	cfg := DefaultConfigPath()
-	// Either the fallback path (if UserHomeDir succeeded) or the CLI default
-	// (if it failed). Both are valid; the key is no panic + non-empty.
-	if cfg == "" {
-		t.Fatal("DefaultConfigPath() returned empty string")
+func TestDesktopModeAndWSOrigin(t *testing.T) {
+	assert.False(t, IsDesktopBuild())
+	cases := []struct {
+		origin string
+		want   bool
+	}{
+		{"", true}, {"wails://wails.localhost", true}, {"http://wails.localhost", true},
+		{"https://wails.localhost", true}, {"http://localhost:5173", true}, {"http://127.0.0.1:8080", true},
+		{"http://[::1]:8080", true}, {"https://evil.example.com", false}, {"://not-a-url", false},
 	}
-}
-
-// TestSetupPortableEnv_HomeDirFallback ensures SetupPortableEnv still works
-// (or fails gracefully) when the user-config dir is unavailable, exercising
-// the UserDataDir error path inside SetupPortableEnv.
-func TestSetupPortableEnv_HomeDirFallback(t *testing.T) {
-	t.Setenv("XDG_CONFIG_HOME", "")
-	t.Setenv("HOME", "")
-	t.Setenv("AppData", "")
-	t.Setenv("USERPROFILE", "")
-	t.Setenv("JAVINIZER_DB", "")
-	t.Setenv("JAVINIZER_LOG_DIR", "")
-
-	_ = SetupPortableEnv()
-	// No assertion on error: both success (HOME fallback) and failure (no
-	// HOME) are acceptable. This covers the error-handling branch either way.
-}
-
-// TestUserDataDir_MkdirAllFailure covers the os.MkdirAll error branch in
-// UserDataDir: when the resolved config dir cannot be created (e.g. a parent
-// path component is a regular file), UserDataDir must return an error.
-func TestUserDataDir_MkdirAllFailure(t *testing.T) {
-	// os.UserConfigDir() resolves to ~/Library/Application Support on macOS
-	// and $XDG_CONFIG_HOME on Linux. Setting HOME to a regular-file path
-	// makes MkdirAll fail with "not a directory" on both platforms.
-	blocker, err := os.CreateTemp(t.TempDir(), "blocker")
-	if err != nil {
-		t.Fatalf("create blocker file: %v", err)
+	for _, tc := range cases {
+		req := httptest.NewRequest(http.MethodGet, "/", nil)
+		if tc.origin != "" {
+			req.Header.Set("Origin", tc.origin)
+		}
+		assert.Equal(t, tc.want, checkDesktopWSOrigin(req), "origin=%q", tc.origin)
 	}
-	defer blocker.Close()
-	t.Setenv("HOME", blocker.Name())
-	t.Setenv("XDG_CONFIG_HOME", filepath.Join(blocker.Name(), "sub"))
-	t.Setenv("AppData", blocker.Name())
-	t.Setenv("LOCALAPPDATA", blocker.Name())
-	t.Setenv("USERPROFILE", blocker.Name())
-
-	_, err = UserDataDir()
-	if err == nil {
-		t.Fatal("UserDataDir() should fail when MkdirAll cannot create the dir")
-	}
-}
-
-// TestSetupPortableEnv_MkdirAllFailure covers the os.MkdirAll error branch in
-// SetupPortableEnv: when the data/logs dirs cannot be created under the
-// user-data dir, SetupPortableEnv must return an error.
-func TestSetupPortableEnv_MkdirAllFailure(t *testing.T) {
-	blocker, err := os.CreateTemp(t.TempDir(), "blocker")
-	if err != nil {
-		t.Fatalf("create blocker file: %v", err)
-	}
-	defer blocker.Close()
-	t.Setenv("HOME", blocker.Name())
-	t.Setenv("XDG_CONFIG_HOME", filepath.Join(blocker.Name(), "sub"))
-	t.Setenv("AppData", blocker.Name())
-	t.Setenv("LOCALAPPDATA", blocker.Name())
-	t.Setenv("USERPROFILE", blocker.Name())
-	t.Setenv("JAVINIZER_DB", "")
-	t.Setenv("JAVINIZER_LOG_DIR", "")
-
-	if err := SetupPortableEnv(); err == nil {
-		t.Fatal("SetupPortableEnv() should fail when MkdirAll cannot create the data dirs")
-	}
+	req := httptest.NewRequest(http.MethodGet, "/", nil)
+	req.Header.Set("Origin", "wails://wails.localhost")
+	assert.True(t, desktopWSUpgrader().CheckOrigin(req))
 }
