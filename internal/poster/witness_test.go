@@ -74,33 +74,34 @@ func TestPosterWitnessHelpersAndPairOps(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, "full-bytes", string(got))
 	require.NoError(t, StagePairForCrop(mem, "/tmp", "JOB-OPS", "MISSING", "ST-2"))
-	require.ErrorContains(t, StagePairForCrop(&brokenFS{Fs: mem, failOpen: func(n string) bool { return strings.HasSuffix(n, "PID-1-full.jpg") }}, "/tmp", "JOB-OPS", "PID-1", "ST-3"), "staging source")
-	require.ErrorContains(t, StagePairForCrop(&brokenFS{Fs: mem, failOpenFile: func(n string) bool { return strings.HasSuffix(n, "ST-4-full.jpg") }}, "/tmp", "JOB-OPS", "PID-1", "ST-4"), "poster crop staging")
+	require.ErrorContains(t, StagePairForCrop(openFailFS(mem, func(n string) bool { return strings.HasSuffix(n, "PID-1-full.jpg") }), "/tmp", "JOB-OPS", "PID-1", "ST-3"), "staging source")
+	require.ErrorContains(t, StagePairForCrop(openFileFailFS(mem, func(n string) bool { return strings.HasSuffix(n, "ST-4-full.jpg") }), "/tmp", "JOB-OPS", "PID-1", "ST-4"), "poster crop staging")
 
 	mem2 := afero.NewMemMapFs()
 	rbDir := TempPosterDir("/tmp", "JOB-RB")
 	seedPosterPair(t, mem2, rbDir, "PID-R")
 	seedPosterPair(t, mem2, rbDir, "ST-R")
-	_, err = PromoteStagedPair(&brokenFS{Fs: mem2, failRenameAt: map[int]bool{2: true, 3: true}}, "/tmp", "JOB-RB", "ST-R", "PID-R")
+	rbFS, _ := renameAtFailFS(mem2, map[int]bool{2: true, 3: true})
+	_, err = PromoteStagedPair(rbFS, "/tmp", "JOB-RB", "ST-R", "PID-R")
 	require.Error(t, err)
 }
 
 func TestPairBackupPromoteAndCleanup(t *testing.T) {
 	mem := afero.NewMemMapFs()
 	seedPosterPair(t, mem, "posters/JOB-U", "PID-U")
-	b := BackupPair(&brokenFS{Fs: mem, failOpen: func(string) bool { return true }}, "", "JOB-U", "PID-U")
+	b := BackupPair(openFailFS(mem, func(string) bool { return true }), "", "JOB-U", "PID-U")
 	assert.True(t, b.fullUnreadable && b.croppedUnreadable)
-	b2 := BackupPair(&brokenFS{Fs: mem, failOpen: func(n string) bool { return filepath.Base(n) == "PID-U-full.jpg" }}, "", "JOB-U", "PID-U")
+	b2 := BackupPair(openFailFS(mem, func(n string) bool { return filepath.Base(n) == "PID-U-full.jpg" }), "", "JOB-U", "PID-U")
 	assert.True(t, b2.fullUnreadable)
 	assert.False(t, b2.croppedUnreadable)
 	b2.Restore()
 	_, err := mem.Stat("posters/JOB-U/PID-U-full.jpg")
 	assert.NoError(t, err)
 
-	BackupPair(&brokenFS{Fs: afero.NewMemMapFs(), failRemove: func(string) bool { return true }}, "", "JOB-R", "PID-R").Restore()
+	BackupPair(removeFailFS(afero.NewMemMapFs(), func(string) bool { return true }), "", "JOB-R", "PID-R").Restore()
 	seedPosterPair(t, mem, "posters/JOB-W", "PID-W")
 	healthy := BackupPair(mem, "", "JOB-W", "PID-W")
-	healthy.fs = &brokenFS{Fs: mem, failOpenFile: func(string) bool { return true }}
+	healthy.fs = openFileFailFS(mem, func(string) bool { return true })
 	healthy.Restore()
 
 	assert.False(t, (&PairBackup{fs: afero.NewMemMapFs(), fullPath: "/no/full.jpg", fullUnreadable: true}).Restore())
@@ -111,24 +112,24 @@ func TestPairBackupPromoteAndCleanup(t *testing.T) {
 	require.NoError(t, err)
 	finalize()
 
-	setupPair := func() (*brokenFS, string) {
+	setupPair := func() (*hookFS, string) {
 		m := afero.NewMemMapFs()
 		d := "posters/JOB-P"
 		seedPosterPair(t, m, d, "PID-P")
 		seedPosterPair(t, m, d, "ST-1")
-		return &brokenFS{Fs: m}, d
+		return &hookFS{Fs: m}, d
 	}
 	for _, tc := range []struct {
 		name string
-		cfg  func(*brokenFS)
+		cfg  func(*hookFS)
 		want string
 	}{
-		{"stat error", func(fs *brokenFS) { fs.failStat = func(n string) bool { return strings.Contains(n, "ST-1-full") } }, "stat wedged"},
-		{"park rename fail", func(fs *brokenFS) { fs.failRenameAt = map[int]bool{1: true} }, "park previous poster"},
-		{"promote rename fail", func(fs *brokenFS) { fs.failRenameAt = map[int]bool{2: true} }, "promote staged poster"},
-		{"rollback warn", func(fs *brokenFS) {
-			fs.failRenameAt = map[int]bool{3: true}
-			fs.failRemove = func(n string) bool { return strings.HasSuffix(n, "PID-P-full.jpg") }
+		{"stat error", func(fs *hookFS) { fs.onStat = statFailFS(fs.Fs, "posters/JOB-P/ST-1-full.jpg").Stat }, "permission denied"},
+		{"park rename fail", func(fs *hookFS) { fs.onRename = func(string, string) error { return errors.New("rename wedged") } }, "park previous poster"},
+		{"promote rename fail", func(fs *hookFS) { r, _ := renameAtFailFS(fs.Fs, map[int]bool{2: true}); fs.onRename = r.onRename }, "promote staged poster"},
+		{"rollback warn", func(fs *hookFS) {
+			r, _ := renameAtFailFS(fs.Fs, map[int]bool{3: true})
+			fs.onRename, fs.onRemove = r.onRename, removeFailFS(fs.Fs, func(n string) bool { return strings.HasSuffix(n, "PID-P-full.jpg") }).Remove
 		}, "park previous poster"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -145,7 +146,12 @@ func TestPairBackupPromoteAndCleanup(t *testing.T) {
 	fsFin, _ := setupPair()
 	fin, err := PromoteStagedPair(fsFin, "", "JOB-P", "ST-1", "PID-P")
 	require.NoError(t, err)
-	fsFin.failRemove = func(n string) bool { return strings.HasSuffix(n, ".bak") }
+	fsFin.onRemove = func(n string) error {
+		if strings.HasSuffix(n, ".bak") {
+			return errors.New("remove wedged")
+		}
+		return fsFin.Fs.Remove(n)
+	}
 	fin()
 
 	baseStat := afero.NewMemMapFs()
@@ -157,7 +163,7 @@ func TestPairBackupPromoteAndCleanup(t *testing.T) {
 
 	CleanupStagedPair(nil, t.TempDir(), "JOB-C", "ST-9")
 	seedPosterPair(t, mem, "posters/JOB-C", "ST-9")
-	CleanupStagedPair(&brokenFS{Fs: mem, failRemove: func(n string) bool { return filepath.Base(n) == "ST-9-full.jpg" }}, "", "JOB-C", "ST-9")
+	CleanupStagedPair(removeFailFS(mem, func(n string) bool { return filepath.Base(n) == "ST-9-full.jpg" }), "", "JOB-C", "ST-9")
 	_, eFull := mem.Stat("posters/JOB-C/ST-9-full.jpg")
 	_, eCrop := mem.Stat("posters/JOB-C/ST-9.jpg")
 	assert.NoError(t, eFull)
@@ -180,9 +186,9 @@ func TestPromoteCroppedLegAndWitnessIO(t *testing.T) {
 				mem := afero.NewMemMapFs()
 				dir := "/tmp/posters/JOB-T"
 				seedFiles(t, mem, dir, map[string]string{"stage-1.jpg": "fresh"})
-				fs := &brokenFS{Fs: mem, failRenameAt: tc.failAt}
+				fs, calls := renameAtFailFS(mem, tc.failAt)
 				err := PromoteCroppedLegWithRetry(fs, "/tmp", "JOB-T", "stage-1", "PI-1")
-				assert.Equal(t, tc.wantCalls, fs.renameCalls)
+				assert.Equal(t, tc.wantCalls, *calls)
 				if tc.wantErr != "" {
 					require.ErrorContains(t, err, tc.wantErr)
 					_, serr := mem.Stat(dir + "/stage-1.jpg")
@@ -331,20 +337,20 @@ func TestWitnessGuards_Matrix(t *testing.T) {
 			t.Run(tc.name, func(t *testing.T) {
 				mem := afero.NewMemMapFs()
 				seedFiles(t, mem, tc.dir, tc.files)
-				_, err := WriteCropWitnessGuarded(&brokenFS{Fs: mem, failOpen: tc.failFn()}, "/tmp", filepath.Base(tc.dir), CropWitness{PosterID: "PI-2", ResultID: "r1", StageID: "PI-2.crop-1"})
+				_, err := WriteCropWitnessGuarded(openFailFS(mem, tc.failFn()), "/tmp", filepath.Base(tc.dir), CropWitness{PosterID: "PI-2", ResultID: "r1", StageID: "PI-2.crop-1"})
 				require.ErrorContains(t, err, tc.wantSub)
 			})
 		}
 		c := 0
 		mem := afero.NewMemMapFs()
 		require.NoError(t, mem.MkdirAll("/tmp/posters/JG-CP", 0o755))
-		_, err = WriteCropWitnessGuarded(&brokenFS{Fs: mem, failOpen: func(n string) bool {
+		_, err = WriteCropWitnessGuarded(openFailFS(mem, func(n string) bool {
 			if filepath.ToSlash(n) != "/tmp/posters/JG-CP" {
 				return false
 			}
 			c++
 			return c > 4
-		}}, "/tmp", "JG-CP", CropWitness{PosterID: "PI-1", ResultID: "r1", StageID: "PI-1.crop-1"})
+		}), "/tmp", "JG-CP", CropWitness{PosterID: "PI-1", ResultID: "r1", StageID: "PI-1.crop-1"})
 		require.ErrorContains(t, err, "rescrape backup scan")
 	})
 
@@ -419,12 +425,12 @@ func TestWitnessGuards_Matrix(t *testing.T) {
 			t.Run(tc.name, func(t *testing.T) {
 				mem := afero.NewMemMapFs()
 				seedFiles(t, mem, tc.dir, tc.files)
-				_, err := WritePromoteWitnessGuarded(&brokenFS{Fs: mem, failOpen: tc.failFn()}, "/tmp", filepath.Base(tc.dir), "PI-1", "https://x", "res-1", 0, nil)
+				_, err := WritePromoteWitnessGuarded(openFailFS(mem, tc.failFn()), "/tmp", filepath.Base(tc.dir), "PI-1", "https://x", "res-1", 0, nil)
 				require.ErrorContains(t, err, tc.wantSub)
 			})
 		}
 
-		fsRekey := &brokenFS{Fs: afero.NewMemMapFs(), failOpen: func(n string) bool { return filepath.ToSlash(n) == "/tmp/posters/JG-KD" }}
+		fsRekey := openFailFS(afero.NewMemMapFs(), func(n string) bool { return filepath.ToSlash(n) == "/tmp/posters/JG-KD" })
 		require.NoError(t, fsRekey.MkdirAll("/tmp/posters/JG-KD", 0o755))
 		_, err := HasPendingRekeyWitness(fsRekey, "/tmp/posters/JG-KD", "PI-1")
 		require.ErrorContains(t, err, "rekey witness scan")

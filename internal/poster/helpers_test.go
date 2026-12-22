@@ -105,53 +105,33 @@ func (f *hookFile) Close() error {
 	return f.File.Close()
 }
 
-type brokenFS struct {
-	afero.Fs
-	failOpen     func(string) bool
-	failStat     func(string) bool
-	failRemove   func(string) bool
-	failOpenFile func(string) bool
-	failMkdirAll func(string) bool
-	failRenameAt map[int]bool
-	renameCalls  int
+func renameAtFailFS(base afero.Fs, failAt map[int]bool) (*hookFS, *int) {
+	calls := 0
+	return &hookFS{Fs: base, onRename: func(o, n string) error {
+		calls++
+		if failAt[calls] {
+			return errors.New("rename wedged")
+		}
+		return base.Rename(o, n)
+	}}, &calls
 }
 
-func (b *brokenFS) MkdirAll(n string, perm os.FileMode) error {
-	if b.failMkdirAll != nil && b.failMkdirAll(n) {
-		return errors.New("mkdir wedged")
-	}
-	return b.Fs.MkdirAll(n, perm)
+func openFailFS(base afero.Fs, fail func(string) bool) afero.Fs {
+	return &hookFS{Fs: base, onOpen: func(n string) (afero.File, error) {
+		if fail(n) {
+			return nil, errors.New("open wedged")
+		}
+		return base.Open(n)
+	}}
 }
-func (b *brokenFS) Open(n string) (afero.File, error) {
-	if b.failOpen != nil && b.failOpen(n) {
-		return nil, errors.New("open wedged")
-	}
-	return b.Fs.Open(n)
-}
-func (b *brokenFS) OpenFile(n string, flag int, perm os.FileMode) (afero.File, error) {
-	if b.failOpenFile != nil && b.failOpenFile(n) {
-		return nil, errors.New("openfile wedged")
-	}
-	return b.Fs.OpenFile(n, flag, perm)
-}
-func (b *brokenFS) Stat(n string) (os.FileInfo, error) {
-	if b.failStat != nil && b.failStat(n) {
-		return nil, errors.New("stat wedged")
-	}
-	return b.Fs.Stat(n)
-}
-func (b *brokenFS) Remove(n string) error {
-	if b.failRemove != nil && b.failRemove(n) {
-		return errors.New("remove wedged")
-	}
-	return b.Fs.Remove(n)
-}
-func (b *brokenFS) Rename(o, n string) error {
-	b.renameCalls++
-	if b.failRenameAt[b.renameCalls] {
-		return errors.New("rename wedged")
-	}
-	return b.Fs.Rename(o, n)
+
+func openFileFailFS(base afero.Fs, fail func(string) bool) afero.Fs {
+	return &hookFS{Fs: base, onOpenFile: func(n string, flag int, perm os.FileMode) (afero.File, error) {
+		if fail(n) {
+			return nil, errors.New("openfile wedged")
+		}
+		return base.OpenFile(n, flag, perm)
+	}}
 }
 
 func renameFailFS(base afero.Fs, fail func(old, new string) bool) afero.Fs {

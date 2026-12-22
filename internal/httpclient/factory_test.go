@@ -26,6 +26,19 @@ type recoveryRoundTripper func(*http.Request) (*http.Response, error)
 
 func (f recoveryRoundTripper) RoundTrip(req *http.Request) (*http.Response, error) { return f(req) }
 
+func stubLookupIP(t *testing.T, fallback string, overrides map[string]string) {
+	t.Helper()
+	t.Cleanup(ssrf.SetLookupIPForTest(func(host string) ([]net.IP, error) {
+		if ip := net.ParseIP(host); ip != nil {
+			return []net.IP{ip}, nil
+		}
+		if v, ok := overrides[host]; ok {
+			return []net.IP{net.ParseIP(v)}, nil
+		}
+		return []net.IP{net.ParseIP(fallback)}, nil
+	}))
+}
+
 func malformedRecoveryProxy() *models.ProxyConfig {
 	return &models.ProxyConfig{
 		Enabled:        true,
@@ -138,12 +151,7 @@ func TestNewSSRFSafeTransport(t *testing.T) {
 				_ = conn.Close()
 			}
 		}()
-		t.Cleanup(ssrf.SetLookupIPForTest(func(host string) ([]net.IP, error) {
-			if ip := net.ParseIP(host); ip != nil {
-				return []net.IP{ip}, nil
-			}
-			return []net.IP{net.ParseIP("93.184.216.34")}, nil
-		}))
+		stubLookupIP(t, "93.184.216.34", nil)
 
 		profile := &models.ProxyProfile{URL: "socks5://" + ln.Addr().String()}
 		blockedTr, err := NewSSRFSafeTransport(profile, nil, 5*time.Second)

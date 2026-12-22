@@ -114,12 +114,7 @@ func startMockSOCKS5DomainProxy(t *testing.T, body string) (string, *sync.Mutex,
 }
 
 func TestNewProxyHostSSRFSafeTransport(t *testing.T) {
-	t.Cleanup(ssrf.SetLookupIPForTest(func(host string) ([]net.IP, error) {
-		if ip := net.ParseIP(host); ip != nil {
-			return []net.IP{ip}, nil
-		}
-		return []net.IP{net.ParseIP("10.0.4.41")}, nil
-	}))
+	stubLookupIP(t, "10.0.4.41", nil)
 	_, loopbackNet, err := net.ParseCIDR("127.0.0.1/32")
 	require.NoError(t, err)
 	trusted := []*net.IPNet{loopbackNet}
@@ -179,18 +174,7 @@ func TestNewProxyHostSSRFSafeTransport(t *testing.T) {
 }
 
 func TestMediaProxyHelpersAndTrustedCIDRs(t *testing.T) {
-	t.Cleanup(ssrf.SetLookupIPForTest(func(host string) ([]net.IP, error) {
-		if ip := net.ParseIP(host); ip != nil {
-			return []net.IP{ip}, nil
-		}
-		if host == "public.example" {
-			return []net.IP{net.ParseIP("93.184.216.34")}, nil
-		}
-		if host == "img.example.test" || host == "other.example.test" {
-			return []net.IP{net.ParseIP("127.0.0.1")}, nil
-		}
-		return []net.IP{net.ParseIP("10.0.4.41")}, nil
-	}))
+	stubLookupIP(t, "10.0.4.41", map[string]string{"public.example": "93.184.216.34", "img.example.test": "127.0.0.1", "other.example.test": "127.0.0.1"})
 
 	globalProxy := models.ProxyConfig{
 		Enabled: true, DefaultProfile: "default",
@@ -320,15 +304,7 @@ func TestAdaptiveMediaProxyHTTPClient(t *testing.T) {
 	}))
 	defer proxySrv.Close()
 
-	t.Cleanup(ssrf.SetLookupIPForTest(func(host string) ([]net.IP, error) {
-		if ip := net.ParseIP(host); ip != nil {
-			return []net.IP{ip}, nil
-		}
-		if host == "localhost" {
-			return []net.IP{net.ParseIP("93.184.216.34")}, nil
-		}
-		return []net.IP{net.ParseIP("10.0.4.41")}, nil
-	}))
+	stubLookupIP(t, "10.0.4.41", map[string]string{"localhost": "93.184.216.34"})
 
 	_, err := NewAdaptiveMediaProxyHTTPClient(models.ProxyConfig{}, models.ProxyConfig{}, nil, 5*time.Second, 0).Get("http://127.0.0.1/blocked")
 	require.ErrorContains(t, err, "SSRF blocked")

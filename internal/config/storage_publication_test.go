@@ -16,60 +16,54 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-type publicationFaultFs struct {
-	afero.Fs
-	stage   string
-	failure error
-	renamed [][2]string
-	removed []string
-}
-
-func (fs *publicationFaultFs) OpenFile(name string, flag int, perm os.FileMode) (afero.File, error) {
-	if fs.stage == "create" {
-		return nil, fs.failure
-	}
-	f, err := fs.Fs.OpenFile(name, flag, perm)
-	if err != nil {
-		return nil, err
-	}
-	return &publicationFaultFile{File: f, stage: fs.stage, failure: fs.failure}, nil
-}
-func (fs *publicationFaultFs) Rename(old, new string) error {
-	fs.renamed = append(fs.renamed, [2]string{old, new})
-	if fs.stage == "rename" {
-		return &os.LinkError{Op: "rename", Old: old, New: new, Err: fs.failure}
-	}
-	return fs.Fs.Rename(old, new)
-}
-func (fs *publicationFaultFs) Remove(name string) error {
-	fs.removed = append(fs.removed, name)
-	return fs.Fs.Remove(name)
-}
-
-type publicationFaultFile struct {
-	afero.File
-	stage   string
-	failure error
-}
-
-func (f *publicationFaultFile) Write(data []byte) (int, error) {
-	if f.stage == "write" {
-		return 0, f.failure
-	}
-	return f.File.Write(data)
-}
-func (f *publicationFaultFile) Sync() error {
-	if f.stage == "sync" {
-		return f.failure
-	}
-	return f.File.Sync()
-}
-func (f *publicationFaultFile) Close() error {
-	err := f.File.Close()
-	if f.stage == "close" {
-		return f.failure
-	}
-	return err
+func newPublicationFaultFS(base afero.Fs, stage string, failure error) (*hookFS, *[][2]string, *[]string) {
+	var renamed [][2]string
+	var removed []string
+	return &hookFS{
+		Fs: base,
+		onOpenFile: func(name string, flag int, perm os.FileMode) (afero.File, error) {
+			if stage == "create" {
+				return nil, failure
+			}
+			f, err := base.OpenFile(name, flag, perm)
+			if err != nil {
+				return nil, err
+			}
+			return &hookFile{
+				File: f,
+				onWrite: func(p []byte) (int, error) {
+					if stage == "write" {
+						return 0, failure
+					}
+					return f.Write(p)
+				},
+				onSync: func() error {
+					if stage == "sync" {
+						return failure
+					}
+					return f.Sync()
+				},
+				onClose: func() error {
+					err := f.Close()
+					if stage == "close" {
+						return failure
+					}
+					return err
+				},
+			}, nil
+		},
+		onRename: func(old, new string) error {
+			renamed = append(renamed, [2]string{old, new})
+			if stage == "rename" {
+				return &os.LinkError{Op: "rename", Old: old, New: new, Err: failure}
+			}
+			return base.Rename(old, new)
+		},
+		onRemove: func(name string) error {
+			removed = append(removed, name)
+			return base.Remove(name)
+		},
+	}, &renamed, &removed
 }
 
 func TestAtomicReplace_FailuresPreserveCommittedConfig(t *testing.T) {
@@ -82,7 +76,7 @@ func TestAtomicReplace_FailuresPreserveCommittedConfig(t *testing.T) {
 			before, err := publicationFileInfo(path)
 			require.NoError(t, err)
 			failure := errors.New("injected " + stage + " failure")
-			fs := &publicationFaultFs{Fs: afero.NewOsFs(), stage: stage, failure: failure}
+			fs, renamed, removed := newPublicationFaultFS(afero.NewOsFs(), stage, failure)
 			err = NewConfigStorage(fs, nil).atomicReplace(path, []byte("uncommitted"))
 			require.ErrorIs(t, err, failure)
 			got, readErr := os.ReadFile(path)
@@ -91,11 +85,11 @@ func TestAtomicReplace_FailuresPreserveCommittedConfig(t *testing.T) {
 			after, statErr := publicationFileInfo(path)
 			require.NoError(t, statErr)
 			assert.True(t, os.SameFile(before, after))
-			for _, r := range fs.renamed {
+			for _, r := range *renamed {
 				assert.NotEqual(t, path, r[0])
 				assert.Equal(t, path, r[1])
 			}
-			for _, rm := range fs.removed {
+			for _, rm := range *removed {
 				assert.NotEqual(t, path, rm)
 			}
 			entries, readDirErr := os.ReadDir(dir)
@@ -304,7 +298,8 @@ func TestCreateFromEmbedded_EdgeCases(t *testing.T) {
 		t.Run("stage_"+stage, func(t *testing.T) {
 			base := afero.NewMemMapFs()
 			failure := errors.New("injected staging " + stage + " failure")
-			_, err := NewConfigStorage(&publicationFaultFs{Fs: base, stage: stage, failure: failure}, noopLockFactory).LoadOrCreate("/config.yaml")
+			fs, _, _ := newPublicationFaultFS(base, stage, failure)
+			_, err := NewConfigStorage(fs, noopLockFactory).LoadOrCreate("/config.yaml")
 			require.ErrorIs(t, err, failure)
 			assert.Contains(t, err.Error(), "failed to save default config")
 			entries, _ := afero.ReadDir(base, "/")

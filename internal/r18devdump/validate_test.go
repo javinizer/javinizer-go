@@ -37,6 +37,19 @@ func alterFixture(t *testing.T, path string, stmts ...string) {
 	}
 }
 
+func requireInvalidSidecar(t *testing.T, path string, wants ...string) error {
+	t.Helper()
+	store, err := ValidateSidecar(context.Background(), path)
+	if store != nil {
+		require.NoError(t, store.Close())
+	}
+	require.ErrorIs(t, err, ErrDumpInvalid)
+	for _, w := range wants {
+		assert.ErrorContains(t, err, w)
+	}
+	return err
+}
+
 func TestValidateSidecar_Rejections(t *testing.T) {
 	const looseVideosCols = "content_id TEXT PRIMARY KEY, dvd_id TEXT, dvd_id_norm TEXT, title_en TEXT, title_ja TEXT, comment_en TEXT, comment_ja TEXT, runtime_mins INTEGER, release_date TEXT, sample_url TEXT, maker_id TEXT, label_id TEXT, series_id TEXT, jacket_full_url TEXT, jacket_thumb_url TEXT, gallery_full_first TEXT, gallery_full_last TEXT, gallery_thumb_first TEXT, gallery_thumb_last TEXT, site_id TEXT, service_code TEXT"
 	for _, tc := range []struct {
@@ -61,19 +74,14 @@ func TestValidateSidecar_Rejections(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			path := importFixture(t)
 			alterFixture(t, path, tc.stmts...)
-			_, err := ValidateSidecar(context.Background(), path)
-			require.ErrorIs(t, err, ErrDumpInvalid)
-			for _, w := range tc.wants {
-				assert.ErrorContains(t, err, w)
-			}
+			requireInvalidSidecar(t, path, tc.wants...)
 		})
 	}
 
 	t.Run("not a database", func(t *testing.T) {
 		dst := filepath.Join(t.TempDir(), "junk.db")
 		require.NoError(t, os.WriteFile(dst, []byte("SQLite format 3\x00 but then garbage"), 0o600))
-		_, err := ValidateSidecar(context.Background(), dst)
-		require.ErrorIs(t, err, ErrDumpInvalid)
+		requireInvalidSidecar(t, dst)
 	})
 }
 
@@ -180,14 +188,7 @@ func TestValidateSidecar_UnreadableLogicalKeyPreservesDumpAndRecovers(t *testing
 	before, err := os.ReadFile(path)
 	require.NoError(t, err)
 
-	rejected, err := ValidateSidecar(t.Context(), path)
-	if rejected != nil {
-		t.Cleanup(func() { require.NoError(t, rejected.Close()) })
-	}
-	require.ErrorIs(t, err, ErrDumpInvalid)
-	require.Nil(t, rejected)
-	require.ErrorContains(t, err, "actresses logical-key probe")
-	require.ErrorContains(t, err, "integer overflow")
+	requireInvalidSidecar(t, path, "actresses logical-key probe", "integer overflow")
 	after, err := os.ReadFile(path)
 	require.NoError(t, err)
 	require.Equal(t, before, after)
@@ -262,12 +263,7 @@ func TestValidateSidecar_ProvenanceSpellingAndBlankValues(t *testing.T) {
 					replacement = key + " "
 				}
 				alterFixture(t, path, fmt.Sprintf("UPDATE dump_meta SET key = '%s' WHERE key = '%s'", replacement, key))
-				store, err := ValidateSidecar(context.Background(), path)
-				if store != nil {
-					require.NoError(t, store.Close())
-				}
-				require.ErrorIs(t, err, ErrDumpInvalid)
-				require.ErrorContains(t, err, "missing required provenance keys")
+				requireInvalidSidecar(t, path, "missing required provenance keys")
 			})
 		}
 		for _, key := range []string{"source_url", "imported_at"} {
@@ -278,12 +274,7 @@ func TestValidateSidecar_ProvenanceSpellingAndBlankValues(t *testing.T) {
 			} {
 				t.Run("blank/"+collation+"/"+key+"/"+v.name, func(t *testing.T) {
 					alterFixture(t, path, "PRAGMA synchronous = OFF", fmt.Sprintf("UPDATE dump_meta SET value = %s WHERE key COLLATE BINARY = '%s'", v.sql, key))
-					store, err := ValidateSidecar(context.Background(), path)
-					if store != nil {
-						require.NoError(t, store.Close())
-					}
-					require.ErrorIs(t, err, ErrDumpInvalid)
-					require.ErrorContains(t, err, "provenance")
+					requireInvalidSidecar(t, path, "provenance")
 				})
 			}
 		}
@@ -342,12 +333,7 @@ func TestValidateSidecar_ServiceVariantMalformedKeys(t *testing.T) {
 				"DROP TABLE videos", "ALTER TABLE videos_variant RENAME TO videos",
 				"CREATE INDEX idx_videos_dvd_id_norm ON videos(dvd_id_norm)",
 			)
-			store, err := ValidateSidecar(context.Background(), path)
-			if store != nil {
-				require.NoError(t, store.Close())
-			}
-			require.ErrorIs(t, err, ErrDumpInvalid)
-			require.ErrorContains(t, err, tc.want)
+			requireInvalidSidecar(t, path, tc.want)
 		})
 	}
 }

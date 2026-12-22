@@ -304,13 +304,10 @@ func TestSearchAndGetURLFlows(t *testing.T) {
 		repo := newDMMTestRepo(t)
 		require.NoError(t, repo.Create(context.Background(), &models.ContentIDMapping{SearchID: "IPX-777", ContentID: "ipx00777", Source: "dmm"}))
 		sc := newScraper(&models.ScraperSettings{Enabled: true}, &models.ProxyConfig{}, models.FlareSolverrConfig{}, dmmOptions{ContentIDRepo: repo})
-		sc.client.SetTransport(&dmmSearchSuccessRoundTripper{responses: map[string]struct {
-			status int
-			body   string
-		}{
+		sc.client.SetTransport(newDMMSearchRT(map[string]dmmMockResp{
 			searchURLFor("ipx777"):    {200, `<a href="/digital/videoa/-/detail/=/cid=ipx00777/">IPX-777</a>`},
 			digitalURLFor("ipx00777"): {502, "bad gateway"},
-		}})
+		}))
 		res, err := sc.Search(context.Background(), "IPX-777")
 		require.Error(t, err)
 		assert.Nil(t, res)
@@ -324,14 +321,11 @@ func TestSearchAndGetURLFlows(t *testing.T) {
 		sc := newScraper(&models.ScraperSettings{Enabled: true}, &models.ProxyConfig{}, models.FlareSolverrConfig{}, dmmOptions{ContentIDRepo: repo})
 		searchPage := `<a href="/monthly/standard/-/detail/=/cid=61mdb087/">Monthly</a>`
 		monthlyPage := `<html><body><h1 id="title" class="item">MDB-087 Monthly Result</h1><div class="mg-b20 lh4"><p class="mg-b20">Found through search.</p></div><table><tr><td>Release: 2024/04/05</td></tr><tr><td>Runtime: 140 minutes</td></tr></table><a href="?maker=456">Monthly Maker</a></body></html>`
-		sc.client.SetTransport(&dmmSearchSuccessRoundTripper{responses: map[string]struct {
-			status int
-			body   string
-		}{
+		sc.client.SetTransport(newDMMSearchRT(map[string]dmmMockResp{
 			searchURLFor("mdb087"):   {200, searchPage},
 			searchURLFor("61mdb087"): {200, searchPage},
 			"https://www.dmm.co.jp/monthly/standard/-/detail/=/cid=61mdb087/": {200, monthlyPage},
-		}})
+		}))
 		u, err := sc.GetURL(context.Background(), "MDB-087")
 		require.NoError(t, err)
 		assert.Equal(t, "https://www.dmm.co.jp/monthly/standard/-/detail/=/cid=61mdb087/", u)
@@ -353,14 +347,11 @@ func TestSearchAndGetURLFlows(t *testing.T) {
 		ctx, cancel := context.WithCancel(context.Background())
 		cancel()
 		require.NoError(t, repo.Create(context.Background(), &models.ContentIDMapping{SearchID: "RLNF-001", ContentID: "rlnf00001", Source: "dmm"}))
-		sc.client.SetTransport(&dmmSearchSuccessRoundTripper{responses: map[string]struct {
-			status int
-			body   string
-		}{
+		sc.client.SetTransport(newDMMSearchRT(map[string]dmmMockResp{
 			searchURLFor("rlnf00001"): {200, `<a href="/digital/videoa/-/detail/=/cid=rlnf00001/">RLNF-001</a>`},
 			searchURLFor("rlnf-001"):  {200, `<a href="/digital/videoa/-/detail/=/cid=rlnf00001/">RLNF-001</a>`},
 			searchURLFor("rlnf001"):   {200, `<a href="/digital/videoa/-/detail/=/cid=rlnf00001/">RLNF-001</a>`},
-		}})
+		}))
 		_, err = sc.Search(ctx, "RLNF-001")
 		require.Error(t, err)
 
@@ -370,15 +361,12 @@ func TestSearchAndGetURLFlows(t *testing.T) {
 		require.ErrorContains(t, err, context.Canceled.Error())
 
 		require.NoError(t, repo.Create(context.Background(), &models.ContentIDMapping{SearchID: "SSIS-100", ContentID: "ssis00100", Source: "dmm"}))
-		sc.client.SetTransport(&dmmSearchSuccessRoundTripper{responses: map[string]struct {
-			status int
-			body   string
-		}{
+		sc.client.SetTransport(newDMMSearchRT(map[string]dmmMockResp{
 			searchURLFor("ssis100"):    {500, "error"},
 			searchURLFor("ssis-100"):   {500, "error"},
 			searchURLFor("ssis00100"):  {500, "error"},
 			digitalURLFor("ssis00100"): {200, "<html><body>ok</body></html>"},
-		}})
+		}))
 		_, err = sc.GetURL(context.Background(), "SSIS-100")
 		se, ok := models.AsScraperError(err)
 		require.True(t, ok && se.StatusCode == http.StatusInternalServerError)
@@ -1030,39 +1018,27 @@ func TestRemasterResolutionAndVerification(t *testing.T) {
 			assert.Equal(t, displayUnverifiable, st)
 		}
 
-		for _, tc := range []struct {
-			cid, display string
-			want         displayStatus
-		}{
-			{"1ipx00535zh", "IPX-535Z-HD", displayVerified},
-			{"1ipx00535h", "IPX-535-HD", displayRejected},
-		} {
+		verifyPage := func(query, cid, row string, want displayStatus) {
+			t.Helper()
 			s2, _ := newRemasterTestScraper(t)
-			s2.client.SetTransport(&remasterRoundTripper{serve: func(string) (int, string) {
-				return 200, `<table><tr><td>品番：</td><td>` + tc.display + `</td></tr></table>`
-			}})
-			st, err = s2.verifyCandidateDisplayID(context.Background(), "ipx535zh", []string{"https://www.dmm.co.jp/mono/dvd/-/detail/=/cid=" + tc.cid + "/"})
+			s2.client.SetTransport(&remasterRoundTripper{serve: func(string) (int, string) { return 200, `<table><tr>` + row + `</tr></table>` }})
+			got, err := s2.verifyCandidateDisplayID(context.Background(), query, []string{"https://www.dmm.co.jp/mono/dvd/-/detail/=/cid=" + cid + "/"})
 			require.NoError(t, err)
-			assert.Equal(t, tc.want, st)
+			assert.Equal(t, want, got)
 		}
-
 		for _, tc := range []struct {
-			query, display, cid string
-			want                displayStatus
+			query, cid, row string
+			want            displayStatus
 		}{
-			{"T28-123-HD", "T-28123-HD", "1t28123h", displayRejected},
-			{"T-28123-HD", "T28-123-HD", "t28123h", displayRejected},
-			{"T28-123-HD", "T28-123-HD", "1t28123h", displayVerified},
-			{"T-28123-HD", "T-28123-HD", "t28123h", displayVerified},
-			{"T28.123.HD", "t28-123-HD", "1t28123h", displayVerified},
+			{"ipx535zh", "1ipx00535zh", `<td>品番：</td><td>IPX-535Z-HD</td>`, displayVerified},
+			{"ipx535zh", "1ipx00535h", `<td>品番：</td><td>IPX-535-HD</td>`, displayRejected},
+			{"T28-123-HD", "1t28123h", `<th>品番</th><td>T-28123-HD</td>`, displayRejected},
+			{"T-28123-HD", "t28123h", `<th>品番</th><td>T28-123-HD</td>`, displayRejected},
+			{"T28-123-HD", "1t28123h", `<th>品番</th><td>T28-123-HD</td>`, displayVerified},
+			{"T-28123-HD", "t28123h", `<th>品番</th><td>T-28123-HD</td>`, displayVerified},
+			{"T28.123.HD", "1t28123h", `<th>品番</th><td>t28-123-HD</td>`, displayVerified},
 		} {
-			s2, _ := newRemasterTestScraper(t)
-			s2.client.SetTransport(&remasterRoundTripper{serve: func(string) (int, string) {
-				return 200, `<table><tr><th>品番</th><td>` + tc.display + `</td></tr></table>`
-			}})
-			st, err = s2.verifyCandidateDisplayID(context.Background(), tc.query, []string{"https://www.dmm.co.jp/mono/dvd/-/detail/=/cid=" + tc.cid + "/"})
-			require.NoError(t, err)
-			assert.Equal(t, tc.want, st)
+			verifyPage(tc.query, tc.cid, tc.row, tc.want)
 		}
 
 		for _, tc := range []struct {

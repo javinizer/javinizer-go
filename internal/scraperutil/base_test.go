@@ -371,4 +371,6 @@ func TestScraperRegistryCatalog(t *testing.T) {
 	fresh := NewScraperRegistry()
 	_, exists = fresh.GetScraperConstructor("beta")
 	assert.False(t, exists)
+	_, ok = newregistrationCatalog().GetOptions("does-not-exist")
+	assert.False(t, ok)
 }

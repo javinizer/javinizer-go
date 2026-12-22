@@ -112,15 +112,7 @@ func (bt *byURLTransport) RoundTrip(req *http.Request) (*http.Response, error) {
 	return &http.Response{StatusCode: 404, Header: http.Header{}, Body: io.NopCloser(strings.NewReader("")), Request: req}, nil
 }
 
-const candidateCombinedJSON = `{
-  "content_id": "lulu00441",
-  "dvd_id": null,
-  "title_en": "I Ended Up Living With My Big-assed Female Friend",
-  "title_ja": "同居することになった上京デカ尻女友達",
-  "release_date": "2026-07-03",
-  "runtime_mins": 160,
-  "maker_name_en": "LUNATICS"
-}`
+const candidateCombinedJSON = `{"content_id":"lulu00441","dvd_id":null,"title_en":"I Ended Up Living With My Big-assed Female Friend","title_ja":"同居することになった上京デカ尻女友達","release_date":"2026-07-03","runtime_mins":160,"maker_name_en":"LUNATICS"}`
 
 func newCandidateScraper(dump *stubDumpLookup, transport http.RoundTripper) *scraper {
 	cfg := createTestSettings(true)

@@ -27,6 +27,18 @@ func newTestFS(t *testing.T, endpoint string) *FlareSolverr {
 	return fs
 }
 
+func newFSServer(t *testing.T, handle func(w http.ResponseWriter, req flareSolverrRequest)) *httptest.Server {
+	t.Helper()
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var req flareSolverrRequest
+		require.NoError(t, json.NewDecoder(r.Body).Decode(&req))
+		w.Header().Set("Content-Type", "application/json")
+		handle(w, req)
+	}))
+	t.Cleanup(srv.Close)
+	return srv
+}
+
 func TestFlareSolverr_SessionReuseCookiesAndReset(t *testing.T) {
 	t.Run("reuses persistent session, derives TTL, and caches cookies", func(t *testing.T) {
 		var (
@@ -36,30 +48,26 @@ func TestFlareSolverr_SessionReuseCookiesAndReset(t *testing.T) {
 			sessions   []string
 			ttlMinutes []int
 		)
-		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-			var req flareSolverrRequest
-			require.NoError(t, json.NewDecoder(r.Body).Decode(&req))
-			w.Header().Set("Content-Type", "application/json")
+		srv := newFSServer(t, func(w http.ResponseWriter, req flareSolverrRequest) {
 			mu.Lock()
 			defer mu.Unlock()
 			switch req.Cmd {
 			case "sessions.create":
 				creates++
-				_, _ = w.Write([]byte(`{"status":"ok","session":"persist-1"}`))
+				_, _ = io.WriteString(w, `{"status":"ok","session":"persist-1"}`)
 			case "request.get":
 				reqs++
 				sessions = append(sessions, req.Session)
 				ttlMinutes = append(ttlMinutes, req.SessionTTLMinutes)
 				if reqs == 1 {
-					_, _ = w.Write([]byte(`{"status":"ok","solution":{"response":"<html>p1</html>","cookies":[{"name":"cf_clearance","value":"tok"},{"name":"__cf_bm","value":"abc"}],"userAgent":"ua"}}`))
+					_, _ = io.WriteString(w, `{"status":"ok","solution":{"response":"<html>p1</html>","cookies":[{"name":"cf_clearance","value":"tok"},{"name":"__cf_bm","value":"abc"}],"userAgent":"ua"}}`)
 				} else {
-					_, _ = w.Write([]byte(`{"status":"ok","solution":{"response":"<html>p2</html>","cookies":[],"userAgent":"ua"}}`))
+					_, _ = io.WriteString(w, `{"status":"ok","solution":{"response":"<html>p2</html>","cookies":[],"userAgent":"ua"}}`)
 				}
 			default:
 				w.WriteHeader(http.StatusBadRequest)
 			}
-		}))
-		defer srv.Close()
+		})
 
 		fs := newTestFS(t, srv.URL)
 		_, c1, err := fs.ResolveURLCtx(context.Background(), "https://example.com/page1")
@@ -82,24 +90,19 @@ func TestFlareSolverr_SessionReuseCookiesAndReset(t *testing.T) {
 
 	t.Run("resets session on error response", func(t *testing.T) {
 		var destroys atomic.Int32
-		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-			var req flareSolverrRequest
-			require.NoError(t, json.NewDecoder(r.Body).Decode(&req))
-			w.Header().Set("Content-Type", "application/json")
+		srv := newFSServer(t, func(w http.ResponseWriter, req flareSolverrRequest) {
 			switch req.Cmd {
 			case "sessions.create":
-				_, _ = w.Write([]byte(`{"status":"ok","session":"persist-1"}`))
+				_, _ = io.WriteString(w, `{"status":"ok","session":"persist-1"}`)
 			case "sessions.destroy":
 				destroys.Add(1)
-				_, _ = w.Write([]byte(`{"status":"ok"}`))
+				_, _ = io.WriteString(w, `{"status":"ok"}`)
 			case "request.get":
-				_, _ = w.Write([]byte(`{"status":"error","message":"session invalid"}`))
+				_, _ = io.WriteString(w, `{"status":"error","message":"session invalid"}`)
 			}
-		}))
-		defer srv.Close()
+		})
 
-		fs := newTestFS(t, srv.URL)
-		_, _, err := fs.ResolveURLCtx(context.Background(), "https://example.com/page1")
+		_, _, err := newTestFS(t, srv.URL).ResolveURLCtx(context.Background(), "https://example.com/page1")
 		assert.Error(t, err)
 		assert.Greater(t, destroys.Load(), int32(0))
 	})
@@ -108,14 +111,11 @@ func TestFlareSolverr_SessionReuseCookiesAndReset(t *testing.T) {
 		var mu sync.Mutex
 		commands := map[string]int{}
 		failSolve := true
-		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-			var req flareSolverrRequest
-			require.NoError(t, json.NewDecoder(r.Body).Decode(&req))
+		srv := newFSServer(t, func(w http.ResponseWriter, req flareSolverrRequest) {
 			mu.Lock()
 			commands[req.Cmd]++
 			fail := failSolve
 			mu.Unlock()
-			w.Header().Set("Content-Type", "application/json")
 			switch req.Cmd {
 			case "sessions.create":
 				_, _ = io.WriteString(w, `{"status":"ok","session":"s1"}`)
@@ -129,8 +129,7 @@ func TestFlareSolverr_SessionReuseCookiesAndReset(t *testing.T) {
 			default:
 				_, _ = io.WriteString(w, `{"status":"ok"}`)
 			}
-		}))
-		t.Cleanup(srv.Close)
+		})
 
 		fs := newTestFS(t, srv.URL)
 		t.Cleanup(func() { _ = fs.Close() })
@@ -155,24 +154,20 @@ func TestFlareSolverr_CloseSemantics(t *testing.T) {
 	t.Run("destroys owned persistent session idempotently", func(t *testing.T) {
 		var mu sync.Mutex
 		var commands []string
-		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-			var req flareSolverrRequest
-			require.NoError(t, json.NewDecoder(r.Body).Decode(&req))
+		srv := newFSServer(t, func(w http.ResponseWriter, req flareSolverrRequest) {
 			mu.Lock()
 			commands = append(commands, req.Cmd)
 			mu.Unlock()
-			w.Header().Set("Content-Type", "application/json")
 			switch req.Cmd {
 			case "sessions.create":
-				_, _ = w.Write([]byte(`{"status":"ok","session":"owned"}`))
+				_, _ = io.WriteString(w, `{"status":"ok","session":"owned"}`)
 			case "request.get":
-				_, _ = w.Write([]byte(`{"status":"ok","solution":{"response":"ok"}}`))
+				_, _ = io.WriteString(w, `{"status":"ok","solution":{"response":"ok"}}`)
 			case "sessions.destroy":
 				require.Equal(t, "owned", req.Session)
-				_, _ = w.Write([]byte(`{"status":"ok"}`))
+				_, _ = io.WriteString(w, `{"status":"ok"}`)
 			}
-		}))
-		defer srv.Close()
+		})
 
 		fs := newTestFS(t, srv.URL)
 		_, _, err := fs.ResolveURLCtx(context.Background(), "https://example.com")
@@ -188,18 +183,15 @@ func TestFlareSolverr_CloseSemantics(t *testing.T) {
 		var mu sync.Mutex
 		var destroyed []string
 		creates, failDestroy := 0, true
-		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-			var req flareSolverrRequest
-			require.NoError(t, json.NewDecoder(r.Body).Decode(&req))
+		srv := newFSServer(t, func(w http.ResponseWriter, req flareSolverrRequest) {
 			mu.Lock()
 			defer mu.Unlock()
-			w.Header().Set("Content-Type", "application/json")
 			switch req.Cmd {
 			case "sessions.create":
 				creates++
 				_, _ = fmt.Fprintf(w, `{"status":"ok","session":"owned-%d"}`, creates)
 			case "request.get":
-				_, _ = w.Write([]byte(`{"status":"ok","solution":{"response":"ok"}}`))
+				_, _ = io.WriteString(w, `{"status":"ok","solution":{"response":"ok"}}`)
 			case "sessions.destroy":
 				destroyed = append(destroyed, req.Session)
 				if failDestroy {
@@ -207,10 +199,9 @@ func TestFlareSolverr_CloseSemantics(t *testing.T) {
 					w.WriteHeader(http.StatusInternalServerError)
 					return
 				}
-				_, _ = w.Write([]byte(`{"status":"ok"}`))
+				_, _ = io.WriteString(w, `{"status":"ok"}`)
 			}
-		}))
-		defer srv.Close()
+		})
 
 		fs := newTestFS(t, srv.URL)
 		first, err := fs.createSession(context.Background())
@@ -233,25 +224,21 @@ func TestFlareSolverr_CloseSemantics(t *testing.T) {
 		entered, release := make(chan struct{}), make(chan struct{})
 		var mu sync.Mutex
 		var commands []string
-		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-			var req flareSolverrRequest
-			require.NoError(t, json.NewDecoder(r.Body).Decode(&req))
+		srv := newFSServer(t, func(w http.ResponseWriter, req flareSolverrRequest) {
 			mu.Lock()
 			commands = append(commands, req.Cmd)
 			mu.Unlock()
-			w.Header().Set("Content-Type", "application/json")
 			switch req.Cmd {
 			case "sessions.create":
-				_, _ = w.Write([]byte(`{"status":"ok","session":"owned"}`))
+				_, _ = io.WriteString(w, `{"status":"ok","session":"owned"}`)
 			case "request.get":
 				close(entered)
 				<-release
-				_, _ = w.Write([]byte(`{"status":"ok","solution":{"response":"ok"}}`))
+				_, _ = io.WriteString(w, `{"status":"ok","solution":{"response":"ok"}}`)
 			case "sessions.destroy":
-				_, _ = w.Write([]byte(`{"status":"ok"}`))
+				_, _ = io.WriteString(w, `{"status":"ok"}`)
 			}
-		}))
-		defer srv.Close()
+		})
 
 		fs := newTestFS(t, srv.URL)
 		requested, closed := make(chan error, 1), make(chan error, 1)
@@ -299,12 +286,9 @@ func TestFlareSolverr_CloseSemantics(t *testing.T) {
 		var mu sync.Mutex
 		creates := 0
 		var destroyed []string
-		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-			var req flareSolverrRequest
-			require.NoError(t, json.NewDecoder(r.Body).Decode(&req))
+		srv := newFSServer(t, func(w http.ResponseWriter, req flareSolverrRequest) {
 			mu.Lock()
 			defer mu.Unlock()
-			w.Header().Set("Content-Type", "application/json")
 			switch req.Cmd {
 			case "sessions.create":
 				creates++
@@ -314,17 +298,16 @@ func TestFlareSolverr_CloseSemantics(t *testing.T) {
 					w.WriteHeader(http.StatusInternalServerError)
 					return
 				}
-				_, _ = w.Write([]byte(`{"status":"ok","solution":{"response":"ok"}}`))
+				_, _ = io.WriteString(w, `{"status":"ok","solution":{"response":"ok"}}`)
 			case "sessions.destroy":
 				destroyed = append(destroyed, req.Session)
 				if len(destroyed) == 1 {
 					w.WriteHeader(http.StatusInternalServerError)
 					return
 				}
-				_, _ = w.Write([]byte(`{"status":"ok"}`))
+				_, _ = io.WriteString(w, `{"status":"ok"}`)
 			}
-		}))
-		defer srv.Close()
+		})
 
 		fs := newTestFS(t, srv.URL)
 		_, _, err := fs.ResolveURLCtx(context.Background(), "https://example.com")
@@ -476,19 +459,15 @@ func TestFlareSolverr_CompatErrorsCancellationAndConcurrency(t *testing.T) {
 
 		ctx3, cancel3 := context.WithCancel(context.Background())
 		calls3 := 0
-		srv3 := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		srv3 := newFSServer(t, func(w http.ResponseWriter, req flareSolverrRequest) {
 			calls3++
-			var req flareSolverrRequest
-			_ = json.NewDecoder(r.Body).Decode(&req)
-			w.Header().Set("Content-Type", "application/json")
 			if req.Cmd == "sessions.create" {
-				_, _ = w.Write([]byte(`{"status":"ok","session":"sess-1"}`))
+				_, _ = io.WriteString(w, `{"status":"ok","session":"sess-1"}`)
 				return
 			}
 			cancel3()
 			w.WriteHeader(http.StatusInternalServerError)
-		}))
-		defer srv3.Close()
+		})
 		_, _, err = newTestFS(t, srv3.URL).ResolveURLCtx(ctx3, "https://example.com")
 		assert.ErrorIs(t, err, context.Canceled)
 		assert.Equal(t, 2, calls3)
@@ -502,15 +481,12 @@ func TestFlareSolverr_CompatErrorsCancellationAndConcurrency(t *testing.T) {
 		var createCalls, inHandler atomic.Int32
 		bothEntered := make(chan struct{})
 		var once sync.Once
-		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-			var req flareSolverrRequest
-			require.NoError(t, json.NewDecoder(r.Body).Decode(&req))
-			w.Header().Set("Content-Type", "application/json")
+		srv := newFSServer(t, func(w http.ResponseWriter, req flareSolverrRequest) {
 			switch req.Cmd {
 			case "sessions.create":
 				createCalls.Add(1)
 				time.Sleep(20 * time.Millisecond)
-				_, _ = w.Write([]byte(`{"status":"ok","session":"shared-sess"}`))
+				_, _ = io.WriteString(w, `{"status":"ok","session":"shared-sess"}`)
 			case "request.get":
 				if inHandler.Add(1) == 2 {
 					once.Do(func() { close(bothEntered) })
@@ -521,12 +497,11 @@ func TestFlareSolverr_CompatErrorsCancellationAndConcurrency(t *testing.T) {
 					w.WriteHeader(http.StatusGatewayTimeout)
 					return
 				}
-				_, _ = w.Write([]byte(`{"status":"ok","solution":{"response":"<html>ok</html>","cookies":[{"name":"c","value":"v"}]}}`))
+				_, _ = io.WriteString(w, `{"status":"ok","solution":{"response":"<html>ok</html>","cookies":[{"name":"c","value":"v"}]}}`)
 			case "sessions.destroy":
-				_, _ = w.Write([]byte(`{"status":"ok"}`))
+				_, _ = io.WriteString(w, `{"status":"ok"}`)
 			}
-		}))
-		defer srv.Close()
+		})
 
 		fs := newTestFS(t, srv.URL)
 		defer func() { _ = fs.Close() }()

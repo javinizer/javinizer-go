@@ -75,59 +75,56 @@ func TestImport_CancellationWaitsForRollback(t *testing.T) {
 	require.False(t, d.committed)
 }
 
-func TestImport_CanceledBeforeCommitRollsBack(t *testing.T) {
-	ctx, cancel := context.WithCancel(context.Background())
-	defer cancel()
-	d := newImportLifecycleDriver()
-	close(d.releaseRollback)
-	writes := 0
-	d.exec = func(query string) {
-		if strings.HasPrefix(query, "INSERT OR REPLACE INTO dump_meta") {
-			writes++
-			if writes == 3 {
-				cancel()
+func TestImport_CanceledPhases(t *testing.T) {
+	for _, tc := range []struct {
+		name         string
+		setup        func(d *importLifecycleDriver, cancel context.CancelFunc)
+		body         io.Reader
+		wantNoBegin  bool
+		wantRollback bool
+	}{
+		{"before commit rolls back", func(d *importLifecycleDriver, cancel context.CancelFunc) {
+			close(d.releaseRollback)
+			writes := 0
+			d.exec = func(q string) {
+				if strings.HasPrefix(q, "INSERT OR REPLACE INTO dump_meta") {
+					if writes++; writes == 3 {
+						cancel()
+					}
+				}
 			}
-		}
+		}, strings.NewReader("COPY public.derived_video (content_id, dvd_id) FROM stdin;\nsynthetic001\tTEST-001\n\\.\n"), false, true},
+		{"after schema does not begin", func(d *importLifecycleDriver, cancel context.CancelFunc) {
+			d.exec = func(string) { cancel() }
+		}, strings.NewReader(""), true, false},
+		{"during begin does not read", func(d *importLifecycleDriver, cancel context.CancelFunc) {
+			close(d.releaseRollback)
+			d.begin = cancel
+		}, lifecycleReader(func([]byte) (int, error) {
+			t.Error("canceled import must not start reading its stream")
+			return 0, context.Canceled
+		}), false, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			ctx, cancel := context.WithCancel(context.Background())
+			defer cancel()
+			d := newImportLifecycleDriver()
+			tc.setup(d, cancel)
+			path := filepath.Join(t.TempDir(), "dump.db")
+			_, err := importWithOpenDB(ctx, tc.body, path, ImportOptions{}, d.open)
+			require.ErrorIs(t, err, context.Canceled)
+			require.False(t, d.committed)
+			if tc.wantNoBegin {
+				require.Nil(t, d.beginCtx)
+			}
+			if tc.wantRollback {
+				waitLifecycle(t, d.rollbackStarted)
+			}
+			waitLifecycle(t, d.closed)
+			require.NoFileExists(t, path+".tmp")
+			require.NoFileExists(t, path)
+		})
 	}
-	path := filepath.Join(t.TempDir(), "dump.db")
-	_, err := importWithOpenDB(ctx, strings.NewReader("COPY public.derived_video (content_id, dvd_id) FROM stdin;\nsynthetic001\tTEST-001\n\\.\n"), path, ImportOptions{}, d.open)
-	require.ErrorIs(t, err, context.Canceled)
-	require.False(t, d.committed)
-	waitLifecycle(t, d.rollbackStarted)
-	waitLifecycle(t, d.closed)
-	require.NoFileExists(t, path+".tmp")
-	require.NoFileExists(t, path)
-}
-
-func TestImport_CanceledAfterSchemaDoesNotBegin(t *testing.T) {
-	ctx, cancel := context.WithCancel(context.Background())
-	defer cancel()
-	d := newImportLifecycleDriver()
-	d.exec = func(string) { cancel() }
-	path := filepath.Join(t.TempDir(), "dump.db")
-	_, err := importWithOpenDB(ctx, strings.NewReader(""), path, ImportOptions{}, d.open)
-	require.ErrorIs(t, err, context.Canceled)
-	require.Nil(t, d.beginCtx)
-	waitLifecycle(t, d.closed)
-	require.NoFileExists(t, path+".tmp")
-}
-
-func TestImport_CanceledDuringBeginDoesNotRead(t *testing.T) {
-	ctx, cancel := context.WithCancel(context.Background())
-	defer cancel()
-	d := newImportLifecycleDriver()
-	close(d.releaseRollback)
-	d.begin = cancel
-	path := filepath.Join(t.TempDir(), "dump.db")
-	_, err := importWithOpenDB(ctx, lifecycleReader(func([]byte) (int, error) {
-		t.Error("canceled import must not start reading its stream")
-		return 0, context.Canceled
-	}), path, ImportOptions{}, d.open)
-	require.ErrorIs(t, err, context.Canceled)
-	require.False(t, d.committed)
-	waitLifecycle(t, d.rollbackStarted)
-	waitLifecycle(t, d.closed)
-	require.NoFileExists(t, path+".tmp")
 }
 
 func TestImport_CanceledStreamCleansUpAndRetries(t *testing.T) {
