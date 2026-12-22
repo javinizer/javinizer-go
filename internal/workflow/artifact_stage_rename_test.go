@@ -11,93 +11,55 @@ import (
 	"testing"
 
 	"github.com/spf13/afero"
-	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
 
-// renameUnstableFS models a filesystem that derives a directory's inode number
-// from its path, so a rename mints a new inode for the same object. mergerfs
-// does this with the default inodecalc=hybrid-hash whenever the tree is
-// reached through a container bind mount.
-type renameUnstableFS struct {
-	afero.Fs
-	mu       sync.Mutex
-	saved    map[string]uint64
-	known    map[string]bool
-	sequence uint64
-}
-
-func newRenameUnstableFS(base afero.Fs) *renameUnstableFS {
-	return &renameUnstableFS{Fs: base, saved: map[string]uint64{}, known: map[string]bool{}}
-}
-
-func (f *renameUnstableFS) identity(name string) (os.FileInfo, error) {
-	info, err := f.Fs.Stat(name)
-	if err != nil {
-		return nil, err
-	}
-	stat, ok := info.Sys().(*syscall.Stat_t)
-	if !ok {
+func TestArtifactStageCleanupRetainsTreeAndProofWhenRenameChangesIdentity(t *testing.T) {
+	parent, base := t.TempDir(), afero.NewOsFs()
+	var mu sync.Mutex
+	saved, known, seq := map[string]uint64{}, map[string]bool{}, uint64(0)
+	ident := func(name string) (os.FileInfo, error) {
+		info, err := base.Stat(name)
+		if err != nil {
+			return nil, err
+		}
+		if stat, ok := info.Sys().(*syscall.Stat_t); ok {
+			key, clone := filepath.Clean(name), *stat
+			mu.Lock()
+			known[key] = true
+			if ino, ok := saved[key]; ok {
+				clone.Ino = ino
+			}
+			mu.Unlock()
+			return sysStatInfo{info, &clone}, nil
+		}
 		return info, nil
 	}
-	key := filepath.Clean(name)
-	clone := *stat
-	f.mu.Lock()
-	f.known[key] = true
-	if ino, minted := f.saved[key]; minted {
-		clone.Ino = ino
+	fs := &hookLstaterFS{
+		hookFS: hookFS{Fs: base, onStat: ident, onRename: func(o, n string) error {
+			if err := base.Rename(o, n); err != nil {
+				return err
+			}
+			key := filepath.Clean(n)
+			mu.Lock()
+			defer mu.Unlock()
+			if !known[key] {
+				seq++
+				saved[key], known[key] = 1_000_000_000+seq, true
+			}
+			return nil
+		}},
+		onLstat: func(n string) (os.FileInfo, bool, error) { i, e := ident(n); return i, true, e },
 	}
-	f.mu.Unlock()
-	return sysStatInfo{info, &clone}, nil
-}
-
-func (f *renameUnstableFS) Stat(name string) (os.FileInfo, error) { return f.identity(name) }
-
-func (f *renameUnstableFS) LstatIfPossible(name string) (os.FileInfo, bool, error) {
-	info, err := f.identity(name)
-	return info, true, err
-}
-
-func (f *renameUnstableFS) Rename(oldname, newname string) error {
-	if err := f.Fs.Rename(oldname, newname); err != nil {
-		return err
-	}
-	key := filepath.Clean(newname)
-	f.mu.Lock()
-	defer f.mu.Unlock()
-	if f.known[key] {
-		return nil
-	}
-	f.sequence++
-	f.saved[key] = 1_000_000_000 + f.sequence
-	f.known[key] = true
-	return nil
-}
-
-func TestArtifactStageCleanupRetainsTreeAndProofWhenRenameChangesIdentity(t *testing.T) {
-	parent := t.TempDir()
-	fs := newRenameUnstableFS(afero.NewOsFs())
 	root := seedStagingRoot(t, fs, parent, nil)
-	stage := &artifactStage{fs: fs, root: root, finalRoot: filepath.Join(parent, "MIDV-516")}
-
-	stage.cleanup()
-
-	entries, err := afero.ReadDir(fs, parent)
-	require.NoError(t, err)
+	(&artifactStage{fs: fs, root: root, finalRoot: filepath.Join(parent, "MIDV-516")}).cleanup()
+	entries, _ := afero.ReadDir(fs, parent)
 	retained := ""
-	for _, entry := range entries {
-		if entry.IsDir() && strings.Contains(entry.Name(), artifactStageQuarantineMark) {
-			retained = filepath.Join(parent, entry.Name())
+	for _, e := range entries {
+		if e.IsDir() && strings.Contains(e.Name(), artifactStageQuarantineMark) {
+			retained = filepath.Join(parent, e.Name())
 		}
 	}
-	require.NotEmpty(t, retained, "a drifted tree must stay under a quarantine name, never be deleted")
-
-	exists, err := afero.DirExists(fs, retained)
-	require.NoError(t, err)
-	assert.True(t, exists, "a tree whose identity cannot be re-proven must be retained")
-
-	proof, err := afero.Exists(fs, root+artifactStageProofSuffix)
-	require.NoError(t, err)
-	assert.True(t, proof,
-		"the completed proof written before the rename must survive so the evidence is not destroyed")
+	require.True(t, retained != "" && g3DirExists(t, fs, retained))
+	wfExist(t, fs, root+artifactStageProofSuffix)
 }

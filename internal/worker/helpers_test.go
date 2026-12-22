@@ -6,9 +6,13 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"testing"
+	"time"
 
 	"github.com/spf13/afero"
+	"github.com/stretchr/testify/require"
 
+	"github.com/javinizer/javinizer-go/internal/database"
 	"github.com/javinizer/javinizer-go/internal/models"
 	"github.com/javinizer/javinizer-go/internal/scrape"
 	"github.com/javinizer/javinizer-go/internal/worker/resultstore"
@@ -218,19 +222,10 @@ func newCreateWedgeFS(base afero.Fs, contains string) *hookFS {
 	}
 }
 
-// resultTestSnapshot exposes result-state snapshots for test assertions without
-// reaching into resultstore internals. Per the result-store extraction, tests
-// must not access resultTrackerState fields directly; these helpers mediate all
-// reads through the Store interface.
-//
-// snap returns a deep-cloned ResultSnapshot (Results/Files/Excluded/FileMatchInfo/
-// Provenance/ResultIDIndex) via SnapshotData().
 func (job *BatchJob) snap() resultstore.ResultSnapshot {
 	return job.results.SnapshotData()
 }
 
-// prog returns the current ProgressSnapshot (TotalFiles/Completed/Failed/Progress)
-// via SnapshotForStatus().
 func (job *BatchJob) prog() resultstore.ProgressSnapshot {
 	_, p := job.results.SnapshotForStatus()
 	return p
@@ -238,6 +233,108 @@ func (job *BatchJob) prog() resultstore.ProgressSnapshot {
 
 func excludeFile(job *BatchJob, filePath string) {
 	job.ExcludeFile(filePath)
+}
+
+func mustWriteFile(t *testing.T, fs afero.Fs, path, data string) {
+	t.Helper()
+	require.NoError(t, fs.MkdirAll(filepath.Dir(path), 0o755))
+	require.NoError(t, afero.WriteFile(fs, path, []byte(data), 0o644))
+}
+
+func mkMemFS(t *testing.T, files map[string]string) afero.Fs {
+	t.Helper()
+	fs := afero.NewMemMapFs()
+	for p, data := range files {
+		mustWriteFile(t, fs, p, data)
+	}
+	return fs
+}
+
+func mkPosterDir(t *testing.T, fs afero.Fs, tempDir, jobID string, files map[string]string) string {
+	t.Helper()
+	dir := filepath.Join(tempDir, "posters", jobID)
+	require.NoError(t, fs.MkdirAll(dir, 0o755))
+	for name, data := range files {
+		require.NoError(t, afero.WriteFile(fs, filepath.Join(dir, name), []byte(data), 0o644))
+	}
+	return dir
+}
+
+func mustStatOK(t *testing.T, fs afero.Fs, path string) {
+	t.Helper()
+	_, err := fs.Stat(path)
+	require.NoError(t, err)
+}
+
+func mustNotExist(t *testing.T, fs afero.Fs, path string) {
+	t.Helper()
+	_, err := fs.Stat(path)
+	require.True(t, os.IsNotExist(err))
+}
+
+type hookJobRepo struct {
+	createFn                   func(context.Context, *models.Job) error
+	updateFn                   func(context.Context, *models.Job) error
+	upsertFn                   func(context.Context, *models.Job) error
+	findByIDFn                 func(context.Context, string) (*models.Job, error)
+	listFn                     func(context.Context) ([]models.Job, error)
+	deleteFn                   func(context.Context, string) error
+	deleteOrganizedOlderThanFn func(context.Context, time.Time) error
+	commitEnvelopeFn           func(context.Context, *models.Job, uint64) (uint64, error)
+}
+
+func (r *hookJobRepo) Create(ctx context.Context, j *models.Job) error {
+	if r.createFn != nil {
+		return r.createFn(ctx, j)
+	}
+	return nil
+}
+func (r *hookJobRepo) Update(ctx context.Context, j *models.Job) error {
+	if r.updateFn != nil {
+		return r.updateFn(ctx, j)
+	}
+	return nil
+}
+func (r *hookJobRepo) Upsert(ctx context.Context, j *models.Job) error {
+	if r.upsertFn != nil {
+		return r.upsertFn(ctx, j)
+	}
+	return nil
+}
+func (r *hookJobRepo) FindByID(ctx context.Context, id string) (*models.Job, error) {
+	if r.findByIDFn != nil {
+		return r.findByIDFn(ctx, id)
+	}
+	return nil, database.ErrNotFound
+}
+func (r *hookJobRepo) List(ctx context.Context) ([]models.Job, error) {
+	if r.listFn != nil {
+		return r.listFn(ctx)
+	}
+	return nil, nil
+}
+func (r *hookJobRepo) Delete(ctx context.Context, id string) error {
+	if r.deleteFn != nil {
+		return r.deleteFn(ctx, id)
+	}
+	return nil
+}
+func (r *hookJobRepo) DeleteOrganizedOlderThan(ctx context.Context, d time.Time) error {
+	if r.deleteOrganizedOlderThanFn != nil {
+		return r.deleteOrganizedOlderThanFn(ctx, d)
+	}
+	return nil
+}
+
+type hookEnvelopeJobRepo struct {
+	hookJobRepo
+}
+
+func (r *hookEnvelopeJobRepo) CommitEnvelope(ctx context.Context, j *models.Job, gen uint64) (uint64, error) {
+	if r.commitEnvelopeFn != nil {
+		return r.commitEnvelopeFn(ctx, j, gen)
+	}
+	return gen + 1, nil
 }
 
 type noopWorkflow struct{}

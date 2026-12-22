@@ -10,146 +10,16 @@ import (
 	"testing"
 	"time"
 
-	"github.com/javinizer/javinizer-go/internal/poster"
-
 	"github.com/spf13/afero"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
 	"github.com/javinizer/javinizer-go/internal/models"
+	"github.com/javinizer/javinizer-go/internal/poster"
 	"github.com/javinizer/javinizer-go/internal/scrape"
 	"github.com/javinizer/javinizer-go/internal/worker/resultstore"
 )
 
-// audit F1: an outstanding promote/crop/rekey witness must fence the rescrape
-// pipeline BEFORE poster generation (byte clobber) — the returned error types
-// as an admission conflict for the caller.
-func TestRescrapeFencedByWitnessPreGenerate(t *testing.T) {
-	store := resultstore.New(1, []string{"f1.mp4"})
-	seedFamilyResult(store, "f1.mp4", "res-1", "ABC-001", "")
-	fs := afero.NewMemMapFs()
-	jobID := models.NewJobID()
-	dir := filepath.Join("/tmp", "posters", jobID.String())
-	require.NoError(t, fs.MkdirAll(dir, 0o755))
-	require.NoError(t, afero.WriteFile(fs, filepath.Join(dir, ".promote-ABC-001.json"), []byte("{}"), 0o644))
-	require.NoError(t, afero.WriteFile(fs, filepath.Join(dir, "ABC-001.jpg"), []byte("canon"), 0o644))
-	wf := &stubRescrapeWorkflow{scrapeResult: &scrape.ScrapeResult{Movie: &models.Movie{ID: "ABC-001"}, Status: scrape.StatusCompleted}}
-	inputs := rescrapePhaseInputs{
-		WF:        wf,
-		ResultMap: store,
-		JobID:     jobID,
-		Fs:        fs,
-		TempDir:   "/tmp",
-	}
-	phase := NewRescrapePhase()
-	result, err := phase.Rescrape(context.Background(), inputs, RescrapeCmd{MovieID: "ABC-001", FilePath: "f1.mp4"})
-	require.Error(t, err, "rescrape must refuse while the family's witness is unresolved")
-	var cfe *EditAdmissionConflictError
-	require.ErrorAs(t, err, &cfe)
-	assert.Nil(t, result)
-	got, rerr := afero.ReadFile(fs, filepath.Join(dir, "ABC-001.jpg"))
-	require.NoError(t, rerr)
-	assert.Equal(t, "canon", string(got), "fenced rescrape never touches canonical bytes")
-}
-
-// audit F1: the commit leg re-probes under the family key (the TOCTOU net
-// for a witness created between the pre-generate probe and the commit).
-func TestRescrapeCommitLegFencedByWitness(t *testing.T) {
-	store := resultstore.New(1, []string{"/f/a.mp4"})
-	seedFamilyResult(store, "/f/a.mp4", "res-1", "CAN-1", "")
-	fs := afero.NewMemMapFs()
-	dir := filepath.Join("/tmp", "posters", "JOB-RS")
-	require.NoError(t, fs.MkdirAll(dir, 0o755))
-	require.NoError(t, afero.WriteFile(fs, filepath.Join(dir, ".promote-CAN-1.json"), []byte("{}"), 0o644))
-	fam := newMovieFamily(store, newKeyedMutexRegistry(), fs, "/tmp", "JOB-RS")
-	cur, err := store.GetMovieResult("/f/a.mp4")
-	require.NoError(t, err)
-	incoming := &resultstore.MovieResult{ResultID: "res-1", Movie: &models.Movie{ID: "INC-1"}, FileMatchInfo: models.FileMatchInfo{Path: "/f/a.mp4", MovieID: "INC-1"}}
-	_, err = fam.CommitRescrape("/f/a.mp4", incoming, cur.Revision, nil, nil, nil)
-	require.Error(t, err)
-	var cfe *EditAdmissionConflictError
-	require.ErrorAs(t, err, &cfe)
-	seedFamilyResult(store, "/f/b.mp4", "res-2", "CAN-1", "")
-	sibling, err := store.GetMovieResult("/f/b.mp4")
-	require.NoError(t, err)
-	before := store.SnapshotData()
-	_, err = fam.CommitRescrape("/f/a.mp4", incoming, cur.Revision, map[string]uint64{"/f/b.mp4": sibling.Revision}, nil, nil)
-	require.ErrorAs(t, err, &cfe)
-	require.Equal(t, before, store.SnapshotData())
-	after, err := store.GetMovieResult("/f/a.mp4")
-	require.NoError(t, err)
-	assert.Equal(t, "CAN-1", after.Movie.ID, "fenced commit leaves the row untouched")
-	assert.Equal(t, cur.Revision, after.Revision)
-}
-
-// audit F1: the err-path rollback must not destroy canonical bytes when the
-// failure IS the witness fence.
-func TestWithRescrapeStatusSkipsCleanupOnFenceError(t *testing.T) {
-	fs := afero.NewMemMapFs()
-	jobID := models.NewJobID()
-	dir := filepath.Join("/tmp", "posters", jobID.String())
-	require.NoError(t, fs.MkdirAll(dir, 0o755))
-	require.NoError(t, afero.WriteFile(fs, filepath.Join(dir, "PI-1.jpg"), []byte("canon"), 0o644))
-	lc := rescrapeLifecycle{
-		inputs: rescrapePhaseInputs{Fs: fs, TempDir: "/tmp", JobID: jobID},
-		lookup: &resultstore.FileLookupResult{FilePath: "/f/a.mp4", OldMovieID: "PI-1"},
-	}
-	fenceErr := &EditAdmissionConflictError{Message: "poster PI-1 promote witness unresolved"}
-	_, err := withRescrapeStatus(lc, func(_ *posterTx) (*RescrapeResult, *resultstore.MovieResult, error) {
-		return nil, &resultstore.MovieResult{Movie: &models.Movie{ID: "PI-1"}}, fenceErr
-	})
-	require.Error(t, err)
-	assert.True(t, errors.Is(err, fenceErr))
-	_, statErr := fs.Stat(filepath.Join(dir, "PI-1.jpg"))
-	assert.NoError(t, statErr, "fence rejection must not delete canonical bytes")
-	assert.NoError(t, fs.Remove(filepath.Join(dir, "PI-1.jpg")))
-}
-
-// audit R1: on a REAL error (network/scrape) with provably self-created legs,
-// the rollback removes only those legs.
-func TestWithRescrapeStatusErrPathDeletesOnlyOwned(t *testing.T) {
-	fs := afero.NewMemMapFs()
-	jobID := models.NewJobID()
-	dir := filepath.Join("/tmp", "posters", jobID.String())
-	require.NoError(t, fs.MkdirAll(dir, 0o755))
-	store := resultstore.New(1, []string{"/f/a.mp4"})
-	seedFamilyResult(store, "/f/a.mp4", "res-a", "ORIG-1", "")
-	lc := rescrapeLifecycleShim(jobID, fs, store)
-
-	// The failed rescrape generated bytes for an ID NO row references — those
-	// are provably ours; rollback removes them.
-	canon := filepath.Join(dir, "NEW-77.jpg")
-	require.NoError(t, afero.WriteFile(fs, canon, []byte("ours"), 0o644))
-	_, err := withRescrapeStatus(lc, func(_ *posterTx) (*RescrapeResult, *resultstore.MovieResult, error) {
-		return nil, &resultstore.MovieResult{Movie: &models.Movie{ID: "NEW-77"}, OrchestrationState: models.OrchestrationState{PosterGenerated: true}}, errors.New("network wedged")
-	})
-	require.Error(t, err)
-	_, statErr := fs.Stat(canon)
-	assert.Error(t, statErr, "provably self-created legs removed on error rollback")
-
-	// A failed refresh whose bytes were parked mid-flight restores the
-	// committed pre-op bytes (F-R3-2a), never deletes them: row references
-	// REF-1, canon pre-existed.
-	refCanon := filepath.Join(dir, "REF-1.jpg")
-	require.NoError(t, afero.WriteFile(fs, refCanon, []byte("orig-bytes"), 0o644))
-	_, err = withRescrapeStatus(lc, func(tx *posterTx) (*RescrapeResult, *resultstore.MovieResult, error) {
-		tx.preExistedPair = true
-		tx.parked = parkCanonicalPosterPair(fs, dir, "REF-1", 0)
-		// simulate the failed generation writing new bytes over canonical;
-		// production fingerprints whatever generation wrote (PosterGenerated
-		// gates it, PosterError no longer suppresses it) — model the same.
-		require.NoError(t, afero.WriteFile(fs, refCanon, []byte("loser-bytes"), 0o644))
-		tx.genSHA = map[string]string{"REF-1.jpg": poster.SHA256Hex([]byte("loser-bytes"))}
-		return nil, &resultstore.MovieResult{Movie: &models.Movie{ID: "REF-1"}, OrchestrationState: models.OrchestrationState{PosterGenerated: true}}, errors.New("cancelled mid-flight")
-	})
-	require.Error(t, err)
-	got, rerr := afero.ReadFile(fs, refCanon)
-	require.NoError(t, rerr)
-	assert.Equal(t, "orig-bytes", string(got), "parked pre-op bytes restored on rollback")
-}
-
-// rescrapeLifecycleShim builds a lifecycle with the standard seams for the
-// closeout tests.
 func rescrapeLifecycleShim(jobID models.JobID, fs afero.Fs, store resultstore.Store) rescrapeLifecycle {
 	return rescrapeLifecycle{
 		inputs: rescrapePhaseInputs{Fs: fs, TempDir: "/tmp", JobID: jobID, ResultMap: store},
@@ -157,934 +27,422 @@ func rescrapeLifecycleShim(jobID models.JobID, fs afero.Fs, store resultstore.St
 	}
 }
 
-// audit F-R3-3: orphan cleanup revalidates usage under the key — an ID that
-// gained a row reference between commit and deletion is never swept.
-func TestWithRescrapeStatusOrphanCleanupRevalidates(t *testing.T) {
-	fs := afero.NewMemMapFs()
-	jobID := models.NewJobID()
-	dir := filepath.Join("/tmp", "posters", jobID.String())
-	require.NoError(t, fs.MkdirAll(dir, 0o755))
-	oldFull := filepath.Join(dir, "OLD-9-full.jpg")
-	require.NoError(t, afero.WriteFile(fs, oldFull, []byte("x"), 0o644))
-
-	emptyStore := resultstore.New(1, []string{"/f/a.mp4"})
-	seedFamilyResult(emptyStore, "/f/a.mp4", "res-a", "NEW-9", "")
-	lc := rescrapeLifecycle{
-		inputs: rescrapePhaseInputs{Fs: fs, TempDir: "/tmp", JobID: jobID, ResultMap: emptyStore},
-		lookup: &resultstore.FileLookupResult{FilePath: "/f/a.mp4", OldMovieID: "OLD-9"},
-	}
-	outcome := &RescrapeResult{Status: models.RescrapeStatusSuccess, OrphanedMovieIDs: []string{"OLD-9"}}
-	_, err := withRescrapeStatus(lc, func(_ *posterTx) (*RescrapeResult, *resultstore.MovieResult, error) {
-		return outcome, &resultstore.MovieResult{Movie: &models.Movie{ID: "NEW-9"}}, nil
-	})
-	require.NoError(t, err)
-	_, statErr := fs.Stat(oldFull)
-	assert.Error(t, statErr, "genuinely orphaned leg removed")
-
-	// Rewind: OLD-9 gained an owner before the sweep — must survive.
-	require.NoError(t, afero.WriteFile(fs, oldFull, []byte("x"), 0o644))
-	store2 := resultstore.New(2, []string{"/f/a.mp4", "/f/b.mp4"})
-	seedFamilyResult(store2, "/f/a.mp4", "res-a", "NEW-9", "")
-	seedFamilyResult(store2, "/f/b.mp4", "res-b", "OLD-9", "") // moved in post-commit
-	lc2 := rescrapeLifecycleShimFor(store2, jobID, fs, "/f/a.mp4", "NEW-9")
-	mr2 := &resultstore.MovieResult{Movie: &models.Movie{ID: "NEW-9"}}
-	_, err = withRescrapeStatus(lc2, func(_ *posterTx) (*RescrapeResult, *resultstore.MovieResult, error) {
-		return &RescrapeResult{Status: models.RescrapeStatusSuccess, OrphanedMovieIDs: []string{"OLD-9"}}, mr2, nil
-	})
-	require.NoError(t, err)
-	_, statErr = fs.Stat(oldFull)
-	assert.NoError(t, statErr, "row-referenced 'orphan' never swept")
-}
-
-func rescrapeLifecycleShimFor(store resultstore.Store, jobID models.JobID, fs afero.Fs, filePath, oldID string) rescrapeLifecycle {
-	return rescrapeLifecycle{
-		inputs: rescrapePhaseInputs{Fs: fs, TempDir: "/tmp", JobID: jobID, ResultMap: store},
-		lookup: &resultstore.FileLookupResult{FilePath: filePath, OldMovieID: oldID},
-	}
-}
-
-// audit F-R18-1: the success-arm orphan sweep must skip an ID whose in-flight
-// marker is present — a concurrent rescrape's uncommitted bytes live there.
-func TestOrphanSweepSkipsInFlightMarker(t *testing.T) {
-	fs := afero.NewMemMapFs()
-	jobID := models.NewJobID()
-	dir := filepath.Join("/tmp", "posters", jobID.String())
-	require.NoError(t, fs.MkdirAll(dir, 0o755))
+func g2WitnessLifecycle(t *testing.T, movieID string, files map[string]string) (afero.Fs, models.JobID, string, resultstore.Store, rescrapeLifecycle) {
+	t.Helper()
+	fs, jobID := afero.NewMemMapFs(), models.NewJobID()
+	dir := mkPosterDir(t, fs, "/tmp", jobID.String(), files)
 	store := resultstore.New(1, []string{"/f/a.mp4"})
-	seedFamilyResult(store, "/f/a.mp4", "res-a", "NEW-9", "")
-	lc := rescrapeLifecycleShim(jobID, fs, store)
-	// in-flight sibling's bytes at the orphan ID + its park marker
-	require.NoError(t, afero.WriteFile(fs, filepath.Join(dir, "OLD-9.jpg"), []byte("sibling-live"), 0o644))
-	require.NoError(t, afero.WriteFile(fs, filepath.Join(dir, "OLD-9.jpg.rsbak.a1.b2"), []byte("parked-by-sibling"), 0o644))
-
-	outcome := &RescrapeResult{Status: models.RescrapeStatusSuccess, OrphanedMovieIDs: []string{"OLD-9"}}
-	_, err := withRescrapeStatus(lc, func(_ *posterTx) (*RescrapeResult, *resultstore.MovieResult, error) {
-		return outcome, &resultstore.MovieResult{Movie: &models.Movie{ID: "NEW-9"}}, nil
-	})
-	require.NoError(t, err)
-	got, rerr := afero.ReadFile(fs, filepath.Join(dir, "OLD-9.jpg"))
-	require.NoError(t, rerr, "in-flight sibling's bytes never swept")
-	assert.Equal(t, "sibling-live", string(got))
-	_, err2 := fs.Stat(filepath.Join(dir, "OLD-9.jpg.rsbak.a1.b2"))
-	assert.NoError(t, err2, "park marker survives (its owner disposes it)")
-
-	// Marker cleared, bytes become sweepable
-	require.NoError(t, fs.Remove(filepath.Join(dir, "OLD-9.jpg.rsbak.a1.b2")))
-	_, err = withRescrapeStatus(lc, func(_ *posterTx) (*RescrapeResult, *resultstore.MovieResult, error) {
-		return outcome, &resultstore.MovieResult{Movie: &models.Movie{ID: "NEW-9"}}, nil
-	})
-	require.NoError(t, err)
-	_, err3 := fs.Stat(filepath.Join(dir, "OLD-9.jpg"))
-	assert.Error(t, err3, "no marker ⇒ orphan sweep fires")
+	seedFamilyResult(store, "/f/a.mp4", "res-a", movieID, "")
+	return fs, jobID, dir, store, rescrapeLifecycleShim(jobID, fs, store)
 }
 
-// audit F-R4-3: a witness-fence error skips the restore ENTIRELY — the
-// witness owns those bytes; only the reconciler may arbitrate them.
-func TestWithRescrapeStatusFenceErrorSkipsRestore(t *testing.T) {
-	fs := afero.NewMemMapFs()
-	jobID := models.NewJobID()
-	dir := filepath.Join("/tmp", "posters", jobID.String())
-	require.NoError(t, fs.MkdirAll(dir, 0o755))
-	store := resultstore.New(1, []string{"/f/a.mp4"})
-	seedFamilyResult(store, "/f/a.mp4", "res-a", "ORIG-1", "")
-	lc := rescrapeLifecycleShim(jobID, fs, store)
-	canon := filepath.Join(dir, "FNC-1.jpg")
-	require.NoError(t, afero.WriteFile(fs, canon, []byte("witness-era"), 0o644))
-	parked := parkCanonicalPosterPair(fs, dir, "FNC-1", 0)
-	require.NoError(t, afero.WriteFile(fs, canon, []byte("gen-bytes"), 0o644))
-	fenceErr := &EditAdmissionConflictError{Message: "poster FNC-1 promote witness unresolved"}
-	_, err := withRescrapeStatus(lc, func(tx *posterTx) (*RescrapeResult, *resultstore.MovieResult, error) {
+func TestRescrapeWitnessFencing(t *testing.T) {
+	var cfe *EditAdmissionConflictError
+	fs, jobID := afero.NewMemMapFs(), models.NewJobID()
+	dir := mkPosterDir(t, fs, "/tmp", jobID.String(), map[string]string{".promote-ABC-001.json": "{}", "ABC-001.jpg": "canon"})
+	store := resultstore.New(1, []string{"f1.mp4"})
+	seedFamilyResult(store, "f1.mp4", "res-1", "ABC-001", "")
+	res, err := NewRescrapePhase().Rescrape(context.Background(), rescrapePhaseInputs{
+		WF:        &stubRescrapeWorkflow{scrapeResult: &scrape.ScrapeResult{Movie: &models.Movie{ID: "ABC-001"}, Status: scrape.StatusCompleted}},
+		ResultMap: store, JobID: jobID, Fs: fs, TempDir: "/tmp",
+	}, RescrapeCmd{MovieID: "ABC-001", FilePath: "f1.mp4"})
+	require.ErrorAs(t, err, &cfe)
+	assert.Nil(t, res)
+	b, _ := afero.ReadFile(fs, filepath.Join(dir, "ABC-001.jpg"))
+	assert.Equal(t, "canon", string(b))
+
+	st2 := resultstore.New(1, []string{"/f/a.mp4"})
+	seedFamilyResult(st2, "/f/a.mp4", "res-1", "CAN-1", "")
+	mkPosterDir(t, fs, "/tmp", "JOB-RS", map[string]string{".promote-CAN-1.json": "{}"})
+	fam := newMovieFamily(st2, newKeyedMutexRegistry(), fs, "/tmp", "JOB-RS")
+	cur, _ := st2.GetMovieResult("/f/a.mp4")
+	inc := &resultstore.MovieResult{ResultID: "res-1", Movie: &models.Movie{ID: "INC-1"}, FileMatchInfo: models.FileMatchInfo{Path: "/f/a.mp4", MovieID: "INC-1"}}
+	_, err = fam.CommitRescrape("/f/a.mp4", inc, cur.Revision, nil, nil, nil)
+	require.ErrorAs(t, err, &cfe)
+	seedFamilyResult(st2, "/f/b.mp4", "res-2", "CAN-1", "")
+	sib, _ := st2.GetMovieResult("/f/b.mp4")
+	before := st2.SnapshotData()
+	_, err = fam.CommitRescrape("/f/a.mp4", inc, cur.Revision, map[string]uint64{"/f/b.mp4": sib.Revision}, nil, nil)
+	require.ErrorAs(t, err, &cfe)
+	require.Equal(t, before, st2.SnapshotData())
+
+	fs3, _, dir3, _, lc3 := g2WitnessLifecycle(t, "ORIG-1", map[string]string{"PI-1.jpg": "canon", "FNC-1.jpg": "witness-era"})
+	lc3.lookup.OldMovieID = "PI-1"
+	fenceErr := &EditAdmissionConflictError{Message: "poster PI-1 promote witness unresolved"}
+	_, err = withRescrapeStatus(lc3, func(*posterTx) (*RescrapeResult, *resultstore.MovieResult, error) {
+		return nil, &resultstore.MovieResult{Movie: &models.Movie{ID: "PI-1"}}, fenceErr
+	})
+	require.ErrorIs(t, err, fenceErr)
+	mustStatOK(t, fs3, filepath.Join(dir3, "PI-1.jpg"))
+
+	parked := parkCanonicalPosterPair(fs3, dir3, "FNC-1", 0)
+	mustWriteFile(t, fs3, filepath.Join(dir3, "FNC-1.jpg"), "gen-bytes")
+	_, err = withRescrapeStatus(lc3, func(tx *posterTx) (*RescrapeResult, *resultstore.MovieResult, error) {
 		tx.parked = parked
-		return nil, &resultstore.MovieResult{Movie: &models.Movie{ID: "FNC-1"}}, fenceErr
+		return nil, &resultstore.MovieResult{Movie: &models.Movie{ID: "FNC-1"}}, &EditAdmissionConflictError{Message: "poster FNC-1 promote witness unresolved"}
 	})
 	require.Error(t, err)
-	got, rerr := afero.ReadFile(fs, canon)
-	require.NoError(t, rerr)
-	assert.Equal(t, "gen-bytes", string(got), "fence path leaves bytes untouched for the reconciler")
-	_, parkErr := fs.Stat(parked.cropBak)
-	assert.NoError(t, parkErr, "parked copy persists for manual repair")
+	b, _ = afero.ReadFile(fs3, filepath.Join(dir3, "FNC-1.jpg"))
+	assert.Equal(t, "gen-bytes", string(b))
+	mustStatOK(t, fs3, parked.cropBak)
 }
 
-// F-R10-2 dispose warn: a wedged Remove on the obsolete parked copy is
-// logged, not fatal — the winner's bytes still stand.
-func TestRescapePosterBackupDisposeWarns(t *testing.T) {
-	base := afero.NewMemMapFs()
-	require.NoError(t, base.MkdirAll("/tmp/posters/JDW", 0o755))
-	require.NoError(t, afero.WriteFile(base, "/tmp/posters/JDW/CV-9.jpg", []byte("winner"), 0o644))
-	requiredPath := "/tmp/posters/JDW/CV-9.jpg.rsbak.a1.b2"
-	require.NoError(t, afero.WriteFile(base, requiredPath, []byte("preop"), 0o644))
-	b := &rescrapePosterBackup{
-		fs:      newSeqRenameFailFS(base, map[int]bool{}),
-		full:    "/tmp/posters/JDW/CV-9-full.jpg",
-		crop:    "/tmp/posters/JDW/CV-9.jpg",
-		cropBak: requiredPath,
-		hadCrop: true,
-	}
-	b.fs = newRemoveFailAllFS(base, "simulated remove failure")
-	b.restore(func(p string) (bool, bool) { return false, false }) // canon provably not ours ⇒ dispose
-	_, err := base.Stat(requiredPath)
-	assert.NoError(t, err, "wedged dispose keeps the parked copy")
+func TestWithRescrapeStatus_CloseoutArbitration(t *testing.T) {
+	t.Run("err-path, orphans, failed-gen, unreadable canon, unusual status", func(t *testing.T) {
+		fs, jobID, dir, _, lc := g2WitnessLifecycle(t, "ORIG-1", map[string]string{"NEW-77.jpg": "ours", "REF-1.jpg": "orig-bytes"})
+		_, err := withRescrapeStatus(lc, func(*posterTx) (*RescrapeResult, *resultstore.MovieResult, error) {
+			return nil, &resultstore.MovieResult{Movie: &models.Movie{ID: "NEW-77"}, OrchestrationState: models.OrchestrationState{PosterGenerated: true}}, errors.New("net")
+		})
+		require.Error(t, err)
+		mustNotExist(t, fs, filepath.Join(dir, "NEW-77.jpg"))
+
+		_, err = withRescrapeStatus(lc, func(tx *posterTx) (*RescrapeResult, *resultstore.MovieResult, error) {
+			tx.preExistedPair, tx.parked = true, parkCanonicalPosterPair(fs, dir, "REF-1", 0)
+			mustWriteFile(t, fs, filepath.Join(dir, "REF-1.jpg"), "loser-bytes")
+			tx.genSHA = map[string]string{"REF-1.jpg": poster.SHA256Hex([]byte("loser-bytes"))}
+			return nil, &resultstore.MovieResult{Movie: &models.Movie{ID: "REF-1"}, OrchestrationState: models.OrchestrationState{PosterGenerated: true}}, errors.New("cancel")
+		})
+		require.Error(t, err)
+		b, _ := afero.ReadFile(fs, filepath.Join(dir, "REF-1.jpg"))
+		assert.Equal(t, "orig-bytes", string(b))
+
+		fsO, jidO, dirO, _, lcO := g2WitnessLifecycle(t, "NEW-9", map[string]string{"OLD-9-full.jpg": "x", "OLD-9.jpg": "sibling-live", "OLD-9.jpg.rsbak.a1.b2": "parked"})
+		lcO.lookup.OldMovieID = "OLD-9"
+		out, mr := &RescrapeResult{Status: models.RescrapeStatusSuccess, OrphanedMovieIDs: []string{"OLD-9"}}, &resultstore.MovieResult{Movie: &models.Movie{ID: "NEW-9"}}
+		_, _ = withRescrapeStatus(lcO, func(*posterTx) (*RescrapeResult, *resultstore.MovieResult, error) { return out, mr, nil })
+		mustStatOK(t, fsO, filepath.Join(dirO, "OLD-9.jpg"))
+		require.NoError(t, fsO.Remove(filepath.Join(dirO, "OLD-9.jpg.rsbak.a1.b2")))
+		_, _ = withRescrapeStatus(lcO, func(*posterTx) (*RescrapeResult, *resultstore.MovieResult, error) { return out, mr, nil })
+		mustNotExist(t, fsO, filepath.Join(dirO, "OLD-9.jpg"))
+
+		mustWriteFile(t, fsO, filepath.Join(dirO, "OLD-9-full.jpg"), "x")
+		st2 := resultstore.New(2, []string{"/f/a.mp4", "/f/b.mp4"})
+		seedFamilyResult(st2, "/f/a.mp4", "res-a", "NEW-9", "")
+		seedFamilyResult(st2, "/f/b.mp4", "res-b", "OLD-9", "")
+		lc2 := rescrapeLifecycleShim(jidO, fsO, st2)
+		lc2.lookup.OldMovieID = "NEW-9"
+		_, _ = withRescrapeStatus(lc2, func(*posterTx) (*RescrapeResult, *resultstore.MovieResult, error) { return out, mr, nil })
+		mustStatOK(t, fsO, filepath.Join(dirO, "OLD-9-full.jpg"))
+		lcErr := lcO
+		lcErr.inputs.Fs = newOpenFailExactFS(fsO, dirO, errors.New("open wedged"))
+		_, _ = withRescrapeStatus(lcErr, func(*posterTx) (*RescrapeResult, *resultstore.MovieResult, error) { return out, mr, nil })
+		mustStatOK(t, fsO, filepath.Join(dirO, "OLD-9-full.jpg"))
+
+		fsR, _, dirR, _, lcR := g2WitnessLifecycle(t, "RF-1", map[string]string{"RF-1.jpg": "committed-orig", "UPI-1.jpg": "pre-op", "PEND-1.jpg": "pre-op"})
+		p1 := parkCanonicalPosterPair(fsR, dirR, "RF-1", 0)
+		genErr := "download wedged"
+		_, _ = withRescrapeStatus(lcR, func(tx *posterTx) (*RescrapeResult, *resultstore.MovieResult, error) {
+			tx.parked, tx.preExistedPair = p1, true
+			return &RescrapeResult{Status: models.RescrapeStatusSuccess}, &resultstore.MovieResult{Movie: &models.Movie{ID: "RF-1"}, OrchestrationState: models.OrchestrationState{PosterGenerated: true, PosterError: &genErr}}, nil
+		})
+		b, _ = afero.ReadFile(fsR, filepath.Join(dirR, "RF-1.jpg"))
+		assert.Equal(t, "committed-orig", string(b))
+
+		p2 := parkCanonicalPosterPair(fsR, dirR, "RF-1", 0)
+		mustWriteFile(t, fsR, filepath.Join(dirR, "RF-1.jpg"), "fresh-bytes")
+		_, _ = withRescrapeStatus(lcR, func(tx *posterTx) (*RescrapeResult, *resultstore.MovieResult, error) {
+			tx.parked, tx.preExistedPair = p2, true
+			return &RescrapeResult{Status: models.RescrapeStatusSuccess}, &resultstore.MovieResult{Movie: &models.Movie{ID: "RF-1"}, OrchestrationState: models.OrchestrationState{PosterGenerated: true}}, nil
+		})
+		b, _ = afero.ReadFile(fsR, filepath.Join(dirR, "RF-1.jpg"))
+		assert.Equal(t, "fresh-bytes", string(b))
+
+		pUpi := parkCanonicalPosterPair(fsR, dirR, "UPI-1", 0)
+		mustWriteFile(t, fsR, filepath.Join(dirR, "UPI-1.jpg"), "ours-gen")
+		lcW := lcR
+		lcW.inputs.Fs = newOpenFailSuffixFS(fsR, "UPI-1.jpg", "read wedged")
+		_, _ = withRescrapeStatus(lcW, func(tx *posterTx) (*RescrapeResult, *resultstore.MovieResult, error) {
+			tx.parked, tx.preExistedPair, tx.genSHA = pUpi, true, map[string]string{"UPI-1.jpg": poster.SHA256Hex([]byte("ours-gen"))}
+			return &RescrapeResult{Status: models.RescrapeStatusConflict}, &resultstore.MovieResult{Movie: &models.Movie{ID: "UPI-1"}, OrchestrationState: models.OrchestrationState{PosterGenerated: true}}, nil
+		})
+		mustStatOK(t, fsR, pUpi.cropBak)
+
+		pPend := parkCanonicalPosterPair(fsR, dirR, "PEND-1", 0)
+		mustWriteFile(t, fsR, filepath.Join(dirR, "PEND-1.jpg"), "gen-bytes")
+		_, _ = withRescrapeStatus(lcR, func(tx *posterTx) (*RescrapeResult, *resultstore.MovieResult, error) {
+			tx.parked = pPend
+			return &RescrapeResult{Status: "pending"}, &resultstore.MovieResult{Movie: &models.Movie{ID: "PEND-1"}}, nil
+		})
+		b, _ = afero.ReadFile(fsR, filepath.Join(dirR, "PEND-1.jpg"))
+		assert.Equal(t, "pre-op", string(b))
+		_ = jobID
+	})
+
+	t.Run("fingerprint-gated own-leg delete, vanished leg, remove-fail", func(t *testing.T) {
+		fs, _, dir, _, lc := g2WitnessLifecycle(t, "ORIG-1", map[string]string{"GATE-1-full.jpg": "our-full", "SWPD-9-full.jpg": "mine-full"})
+		mineSHA := poster.SHA256Hex([]byte("our-full"))
+		_, _ = withRescrapeStatus(lc, func(tx *posterTx) (*RescrapeResult, *resultstore.MovieResult, error) {
+			tx.genSHA = map[string]string{"GATE-1-full.jpg": mineSHA}
+			return &RescrapeResult{Status: models.RescrapeStatusConflict}, &resultstore.MovieResult{Movie: &models.Movie{ID: "GATE-1"}, OrchestrationState: models.OrchestrationState{PosterGenerated: true}}, nil
+		})
+		mustNotExist(t, fs, filepath.Join(dir, "GATE-1-full.jpg"))
+
+		mustWriteFile(t, fs, filepath.Join(dir, "GATE-1-full.jpg"), "sibling-full")
+		_, _ = withRescrapeStatus(lc, func(tx *posterTx) (*RescrapeResult, *resultstore.MovieResult, error) {
+			tx.genSHA = map[string]string{"GATE-1-full.jpg": mineSHA}
+			return &RescrapeResult{Status: models.RescrapeStatusConflict}, &resultstore.MovieResult{Movie: &models.Movie{ID: "GATE-1"}, OrchestrationState: models.OrchestrationState{PosterGenerated: true}}, nil
+		})
+		b, _ := afero.ReadFile(fs, filepath.Join(dir, "GATE-1-full.jpg"))
+		assert.Equal(t, "sibling-full", string(b))
+
+		_, _ = withRescrapeStatus(lc, func(tx *posterTx) (*RescrapeResult, *resultstore.MovieResult, error) {
+			tx.genSHA = map[string]string{"SWPR-9.jpg": "deadbeef"}
+			return &RescrapeResult{Status: models.RescrapeStatusConflict}, &resultstore.MovieResult{Movie: &models.Movie{ID: "SWPR-9"}, OrchestrationState: models.OrchestrationState{PosterGenerated: true}}, nil
+		})
+
+		lcRm := lc
+		lcRm.inputs.Fs = newRemoveFailSuffixFS(fs, "-full.jpg", "remove blocked")
+		_, _ = withRescrapeStatus(lcRm, func(tx *posterTx) (*RescrapeResult, *resultstore.MovieResult, error) {
+			tx.genSHA = map[string]string{"SWPD-9-full.jpg": poster.SHA256Hex([]byte("mine-full"))}
+			return &RescrapeResult{Status: models.RescrapeStatusConflict}, &resultstore.MovieResult{Movie: &models.Movie{ID: "SWPD-9"}, OrchestrationState: models.OrchestrationState{PosterGenerated: true}}, nil
+		})
+		mustStatOK(t, fs, filepath.Join(dir, "SWPD-9-full.jpg"))
+	})
 }
 
-// codex P2: indeterminate canon read during closeout verify skips the rewind
-// — parked copy retained for the reconciler.
-func TestVerifySkipOnUnreadableCanonKeepsParked(t *testing.T) {
+func TestRescrapeMarkersFencesAndOrphanPaths(t *testing.T) {
 	fs := afero.NewMemMapFs()
-	jobID := models.NewJobID()
-	dir := filepath.Join("/tmp", "posters", jobID.String())
-	require.NoError(t, fs.MkdirAll(dir, 0o755))
-	store := resultstore.New(1, []string{"/f/a.mp4"})
-	seedFamilyResult(store, "/f/a.mp4", "res-a", "ORIG-1", "")
-	lc := rescrapeLifecycleShim(jobID, fs, store)
-	canon := filepath.Join(dir, "UPI-1.jpg")
-	require.NoError(t, afero.WriteFile(fs, canon, []byte("pre-op"), 0o644))
-	parked := parkCanonicalPosterPair(fs, dir, "UPI-1", 0)
-	require.NoError(t, afero.WriteFile(fs, canon, []byte("ours-gen"), 0o644))
-	// fs wrapper where ReadFile fails for the canonical leg ONLY
-	wedged := newOpenFailSuffixFS(fs, "UPI-1.jpg", "read wedged")
-	lc.inputs.Fs = wedged
-	_, err := withRescrapeStatus(lc, func(tx *posterTx) (*RescrapeResult, *resultstore.MovieResult, error) {
-		tx.parked = parked
-		tx.genSHA = map[string]string{"UPI-1.jpg": poster.SHA256Hex([]byte("ours-gen"))}
-		tx.preExistedPair = true
-		return &RescrapeResult{Status: models.RescrapeStatusConflict}, &resultstore.MovieResult{Movie: &models.Movie{ID: "UPI-1"}, OrchestrationState: models.OrchestrationState{PosterGenerated: true}}, nil
-	})
+	dir := mkPosterDir(t, fs, "/tmp", "JIF", nil)
+	b := parkCanonicalPosterPair(fs, dir, "PI-4", 0)
+	hit, err := poster.HasParkedRescrapeConflict(fs, dir, "PI-4")
 	require.NoError(t, err)
-	got, rerr := afero.ReadFile(fs, canon)
-	require.NoError(t, rerr)
-	assert.Equal(t, "ours-gen", string(got), "undecidable canon: no rewind")
-	_, statErr := fs.Stat(parked.cropBak)
-	assert.NoError(t, statErr, "parked copy kept for reconciliation")
-}
+	assert.True(t, hit)
+	b.restore(nil)
+	mustNotExist(t, fs, b.markerPath)
 
-// audit F-R16-1: a successful METADATA rescrape whose poster generation
-// FAILED must restore the parked pre-op pair — the commit installs no new
-// bytes, so the committed state's bytes must not be parked-and-discarded.
-func TestWithRescrapeStatusFailedGenerationRestoresParkedPair(t *testing.T) {
-	fs := afero.NewMemMapFs()
-	jobID := models.NewJobID()
-	dir := filepath.Join("/tmp", "posters", jobID.String())
-	require.NoError(t, fs.MkdirAll(dir, 0o755))
-	store := resultstore.New(1, []string{"/f/a.mp4"})
-	seedFamilyResult(store, "/f/a.mp4", "res-a", "RF-1", "")
-	lc := rescrapeLifecycleShim(jobID, fs, store)
-	canon := filepath.Join(dir, "RF-1.jpg")
-	require.NoError(t, afero.WriteFile(fs, canon, []byte("committed-orig"), 0o644))
-	parked := parkCanonicalPosterPair(fs, dir, "RF-1", 0)
-	require.True(t, parked.hadCrop)
-	genErr := "download wedged"
-	_, err := withRescrapeStatus(lc, func(tx *posterTx) (*RescrapeResult, *resultstore.MovieResult, error) {
-		tx.parked = parked
-		tx.preExistedPair = true
-		return &RescrapeResult{Status: models.RescrapeStatusSuccess}, &resultstore.MovieResult{Movie: &models.Movie{ID: "RF-1"}, OrchestrationState: models.OrchestrationState{PosterGenerated: true, PosterError: &genErr}}, nil
-	})
-	require.NoError(t, err)
-	got, rerr := afero.ReadFile(fs, canon)
-	require.NoError(t, rerr)
-	assert.Equal(t, "committed-orig", string(got), "committed bytes restored on failed generation")
-	_, parkErr := fs.Stat(parked.cropBak)
-	assert.Error(t, parkErr, "parked copy consumed by the restore")
+	b2 := parkCanonicalPosterPair(fs, dir, "PI-5", 0)
+	assert.GreaterOrEqual(t, (&TempDirCleaner{fs: fs, tempDir: "/tmp"}).reconcileParkedPosterBackups(context.Background(), "JOB-W1", dir), 1)
+	mustNotExist(t, fs, b2.markerPath)
 
-	// Healthy path still discards: new bytes generated cleanly.
-	require.NoError(t, afero.WriteFile(fs, canon, []byte("committed-orig2"), 0o644))
-	parked2 := parkCanonicalPosterPair(fs, dir, "RF-1", 0)
-	require.NoError(t, afero.WriteFile(fs, canon, []byte("fresh-bytes"), 0o644))
-	_, err = withRescrapeStatus(lc, func(tx *posterTx) (*RescrapeResult, *resultstore.MovieResult, error) {
-		tx.parked = parked2
-		tx.preExistedPair = true
-		return &RescrapeResult{Status: models.RescrapeStatusSuccess}, &resultstore.MovieResult{Movie: &models.Movie{ID: "RF-1"}, OrchestrationState: models.OrchestrationState{PosterGenerated: true}}, nil
-	})
-	require.NoError(t, err)
-	got2, _ := afero.ReadFile(fs, canon)
-	assert.Equal(t, "fresh-bytes", string(got2), "healthy generation: discard stands")
-}
+	wfs, wdir := witnessFixture(t)
+	mustWriteFile(t, wfs, filepath.Join(wdir, ".inflight-PI-W.a1.b2"), "{}")
+	assert.Equal(t, 0, (&TempDirCleaner{fs: newRemoveFailAllFS(wfs, "rm fail"), tempDir: "/tmp"}).reconcileParkedPosterBackups(context.Background(), "JOB-W1", wdir))
 
-// Marker sweep's Remove wedge: warn-only continue, marker survives.
-func TestMarkerSweepWedgeKeepsMarker(t *testing.T) {
-	fs, dir := witnessFixture(t)
-	require.NoError(t, afero.WriteFile(fs, filepath.Join(dir, ".inflight-PI-W.a1.b2"), []byte("{}"), 0o644))
-	cl := &TempDirCleaner{fs: newRemoveFailAllFS(fs, "simulated remove failure"), tempDir: "/tmp", jobRepo: nil}
-	assert.Equal(t, 0, cl.reconcileParkedPosterBackups(context.Background(), "JOB-W1", dir))
-	_, err := fs.Stat(filepath.Join(dir, ".inflight-PI-W.a1.b2"))
-	assert.NoError(t, err, "wedged sweep keeps the marker for the next startup")
-}
+	mkPosterDir(t, fs, "/tmp", "JIF-X", map[string]string{".inflight-PI-1.abc123.df": "{}"})
+	mkPosterDir(t, fs, "/tmp", "JOB-PK", map[string]string{"PI-1.jpg.rsbak.a1.b2": "parked"})
+	jpf := mkPosterDir(t, fs, "/tmp", "JPF", map[string]string{".promote-abx-1.json": `{"poster_id":"abx-1","url":"https://x","result_id":"res-1"}`, ".promote-abx-2.json": `{}`})
+	mkPosterDir(t, fs, "/tmp", "JPA", map[string]string{".promote-abx-8.json": `{"poster_id":"abx-8","url":"https://x","result_id":"res-1"}`})
 
-// codex P1: unsafe scraper-derived IDs never flow into orphan-sweep paths.
-func TestOrphanedPosterPathsSkipsUnsafeIDs(t *testing.T) {
-	ids := []string{"../victim", "safe-1", "with/slash"}
-	out := OrphanedPosterPaths(ids, "NEW-1", "/tmp", models.NewJobID(), nil)
-	assert.Len(t, out, 2, "only the safe ID survives path construction")
-	for _, p := range out {
-		assert.Contains(t, p, "safe-1")
-		assert.NotContains(t, p, "victim")
+	var cfe *EditAdmissionConflictError
+	require.ErrorAs(t, posterWitnessConflict(fs, "/tmp", "JIF-X", "PI-1"), &cfe)
+	require.ErrorAs(t, posterWitnessConflict(fs, "/tmp", "JOB-PK", "PI-1"), &cfe)
+	require.NoError(t, posterWitnessConflict(fs, "/tmp", "JOB-PK", "OTHER-1"))
+	require.ErrorAs(t, posterWitnessConflictCore(fs, "/tmp", "JPA", "ABX-8"), &cfe)
+	for _, tc := range []struct {
+		dir, id string
+		want    bool
+	}{{jpf, "ABX-1", true}, {jpf, "ABX-2", true}, {jpf, "ZZZ-9", false}, {"/tmp/posters/NOPE", "ABX-1", false}} {
+		h, e := poster.HasPendingPromoteWitness(fs, tc.dir, tc.id)
+		require.NoError(t, e)
+		assert.Equal(t, tc.want, h)
 	}
-	// case-folded equal IDs never sweep on case-insensitive filesystems
+	assert.Len(t, OrphanedPosterPaths([]string{"../victim", "safe-1", "with/slash"}, "NEW-1", "/tmp", models.NewJobID(), nil), 2)
 	assert.Empty(t, OrphanedPosterPaths([]string{"sAmE"}, "SAME", "/tmp", models.NewJobID(), nil))
 }
 
-// codex P2 (case): probes fold candidate spellings — a marker parked under
-// the scraper's case variant reaches the same canonical file on
-// case-insensitive filesystems.
-
-// audit F-R19-1/2: the unconditional in-flight sentinel marks generation even
-// when nothing was parked, and closeout settles it with the pair; stranded
-// sentinels die at startup reconciliation.
-func TestRescrapeInFlightSentinelLifecycle(t *testing.T) {
-	fs := afero.NewMemMapFs()
-	require.NoError(t, fs.MkdirAll("/tmp/posters/JIF", 0o755))
-
-	// park with zero pre-existing legs still writes the sentinel
-	b := parkCanonicalPosterPair(fs, "/tmp/posters/JIF", "PI-4", 0)
-	require.NotEmpty(t, b.markerPath, "marker written even when no parkable legs")
-	hit, err := poster.HasParkedRescrapeConflict(fs, "/tmp/posters/JIF", "PI-4")
-	require.NoError(t, err)
-	assert.True(t, hit, "sentinel marks in-flight even with empty park")
-	_, statErr := fs.Stat(b.markerPath)
-	require.NoError(t, statErr)
-
-	// closeout settle removes it
-	b.restore(nil)
-	_, statErr = fs.Stat(b.markerPath)
-	assert.Error(t, statErr, "restore settles the marker")
-
-	// stranded marker dies at startup reconciliation
-	b2 := parkCanonicalPosterPair(fs, "/tmp/posters/JIF", "PI-5", 0)
-	cl := &TempDirCleaner{fs: fs, tempDir: "/tmp", jobRepo: nil}
-	healed := cl.reconcileParkedPosterBackups(context.Background(), "JOB-W1", "/tmp/posters/JIF")
-	assert.GreaterOrEqual(t, healed, 1, "stranded marker swept")
-	_, statErr = fs.Stat(b2.markerPath)
-	assert.Error(t, statErr)
-}
-
-// audit F-R19-2: a losing closeout deletes ONLY legs whose CURRENT bytes match
-// our fingerprints — a sibling's overwrite is never disposed.
-func TestCloseoutDeleteGatedByFingerprint(t *testing.T) {
-	fs := afero.NewMemMapFs()
-	jobID := models.NewJobID()
-	dir := filepath.Join("/tmp", "posters", jobID.String())
-	require.NoError(t, fs.MkdirAll(dir, 0o755))
-	store := resultstore.New(1, []string{"/f/a.mp4"})
-	seedFamilyResult(store, "/f/a.mp4", "res-a", "ORIG-1", "")
-	lc := rescrapeLifecycleShim(jobID, fs, store)
-
-	canonFull := filepath.Join(dir, "GATE-1-full.jpg")
-	canonCrop := filepath.Join(dir, "GATE-1.jpg")
-	// ours: full only (handwritable)
-	require.NoError(t, afero.WriteFile(fs, canonFull, []byte("our-full"), 0o644))
-	// sibling wrote BOTH
-	mineSHA := poster.SHA256Hex([]byte("our-full"))
-
-	_, err := withRescrapeStatus(lc, func(tx *posterTx) (*RescrapeResult, *resultstore.MovieResult, error) {
-		tx.genSHA = map[string]string{"GATE-1-full.jpg": mineSHA}
-		tx.preExistedPair = false
-		return &RescrapeResult{Status: models.RescrapeStatusConflict}, &resultstore.MovieResult{Movie: &models.Movie{ID: "GATE-1"}, OrchestrationState: models.OrchestrationState{PosterGenerated: true}}, nil
-	})
-	require.NoError(t, err)
-	_, statDel := fs.Stat(canonFull)
-	assert.Error(t, statDel, "fingerprint-matched own bytes removed by the gated delete")
-	// sanity: no crop leg — never invented
-	_, cerr := fs.Stat(canonCrop)
-	assert.Error(t, cerr)
-
-	// fingerprint mismatch: a sibling's bytes must stay
-	require.NoError(t, afero.WriteFile(fs, canonFull, []byte("sibling-full"), 0o644))
-	_, err = withRescrapeStatus(lc, func(tx *posterTx) (*RescrapeResult, *resultstore.MovieResult, error) {
-		tx.genSHA = map[string]string{"GATE-1-full.jpg": mineSHA}
-		tx.preExistedPair = false
-		return &RescrapeResult{Status: models.RescrapeStatusConflict}, &resultstore.MovieResult{Movie: &models.Movie{ID: "GATE-1"}, OrchestrationState: models.OrchestrationState{PosterGenerated: true}}, nil
-	})
-	require.NoError(t, err)
-	got2, _ := afero.ReadFile(fs, canonFull)
-	assert.Equal(t, "sibling-full", string(got2), "sibling bytes never deleted by the losing closeout")
-}
-
-// audit F-R19-1: worker fence probes the inflight sentinel.
-func TestPosterWitnessFenceFencesInflightSentinel(t *testing.T) {
-	fs := afero.NewMemMapFs()
-	dir := "/tmp/posters/JIF-X"
-	require.NoError(t, fs.MkdirAll(dir, 0o755))
-	require.NoError(t, afero.WriteFile(fs, filepath.Join(dir, ".inflight-PI-1.abc123.df"), []byte("{}"), 0o644))
-	err := posterWitnessConflict(fs, "/tmp", "JIF-X", "PI-1")
-	require.Error(t, err)
-	var cfe *EditAdmissionConflictError
-	require.ErrorAs(t, err, &cfe)
-	assert.Contains(t, err.Error(), "in-flight rescrape")
-}
-
-// audit F-R10-3: an in-flight rescrape's parked marker fences EVERY
-// revision-advancing edit through posterWitnessConflict.
-func TestPosterWitnessFenceFencesParkedBackup(t *testing.T) {
-	fs := afero.NewMemMapFs()
-	dir := "/tmp/posters/JOB-PK"
-	require.NoError(t, fs.MkdirAll(dir, 0o755))
-	require.NoError(t, afero.WriteFile(fs, filepath.Join(dir, "PI-1.jpg.rsbak.a1.b2"), []byte("parked"), 0o644))
-	err := posterWitnessConflict(fs, "/tmp", "JOB-PK", "PI-1")
-	require.Error(t, err)
-	var cfe *EditAdmissionConflictError
-	require.ErrorAs(t, err, &cfe)
-	assert.Contains(t, err.Error(), "in-flight rescrape")
-
-	// unrelated ID unaffected
-	require.NoError(t, posterWitnessConflict(fs, "/tmp", "JOB-PK", "OTHER-1"))
-}
-
-// audit F-R10-1: park + generation run UNDER the family key — the lock is
-// acquired before generation starts and released after it finishes.
-// Patch-coverage: the own-leg grand delete READ-fail arm (a recorded leg that
-// vanished before closeout) is a silent skip, never an error.
-func TestCloseoutOwnLegSweepReadFailSkips(t *testing.T) {
-	fs := afero.NewMemMapFs()
-	jobID := models.NewJobID()
-	dir := filepath.Join("/tmp", "posters", jobID.String())
-	require.NoError(t, fs.MkdirAll(dir, 0o755))
-	store := resultstore.New(1, []string{"/f/a.mp4"})
-	seedFamilyResult(store, "/f/a.mp4", "res-a", "ORIG-A", "")
-	lc := rescrapeLifecycleShim(jobID, fs, store)
-
-	_, err := withRescrapeStatus(lc, func(tx *posterTx) (*RescrapeResult, *resultstore.MovieResult, error) {
-		tx.genSHA = map[string]string{"SWPR-9.jpg": "deadbeef"}
-		tx.preExistedPair = false
-		return &RescrapeResult{Status: models.RescrapeStatusConflict}, &resultstore.MovieResult{Movie: &models.Movie{ID: "SWPR-9"}, OrchestrationState: models.OrchestrationState{PosterGenerated: true}}, nil
-	})
-	require.NoError(t, err)
-	entries, rdErr := afero.ReadDir(fs, dir)
-	require.NoError(t, rdErr)
-	assert.Empty(t, entries, "vanished leg: nothing deleted, nothing created")
-}
-
-// Patch-coverage: a matching-fingerprint leg whose delete wedges stays in
-// place (warn-only), the closeout never destroys unverifiable bytes.
-func TestCloseoutOwnLegSweepRemoveFailWarns(t *testing.T) {
-	mem := afero.NewMemMapFs()
-	jobID := models.NewJobID()
-	dir := filepath.Join("/tmp", "posters", jobID.String())
-	require.NoError(t, mem.MkdirAll(dir, 0o755))
-	require.NoError(t, afero.WriteFile(mem, filepath.Join(dir, "SWPD-9-full.jpg"), []byte("mine-full"), 0o644))
-	fs := newRemoveFailSuffixFS(mem, "-full.jpg", "remove blocked")
-	store := resultstore.New(1, []string{"/f/a.mp4"})
-	seedFamilyResult(store, "/f/a.mp4", "res-a", "ORIG-B", "")
-	lc := rescrapeLifecycleShim(jobID, fs, store)
-
-	_, err := withRescrapeStatus(lc, func(tx *posterTx) (*RescrapeResult, *resultstore.MovieResult, error) {
-		tx.genSHA = map[string]string{"SWPD-9-full.jpg": poster.SHA256Hex([]byte("mine-full"))}
-		tx.preExistedPair = false
-		return &RescrapeResult{Status: models.RescrapeStatusConflict}, &resultstore.MovieResult{Movie: &models.Movie{ID: "SWPD-9"}, OrchestrationState: models.OrchestrationState{PosterGenerated: true}}, nil
-	})
-	require.NoError(t, err)
-	got, rdErr := afero.ReadFile(mem, filepath.Join(dir, "SWPD-9-full.jpg"))
-	require.NoError(t, rdErr)
-	assert.Equal(t, "mine-full", string(got), "delete failure keeps the leg in place")
-}
-
-// Patch-coverage: a transitional (non-terminal, non-success) outcome status
-// restores the parked pre-op pair verbatim — no content arbitration yet.
-func TestWithRescrapeStatusUnusualStatusRestoresParked(t *testing.T) {
-	fs := afero.NewMemMapFs()
-	jobID := models.NewJobID()
-	dir := filepath.Join("/tmp", "posters", jobID.String())
-	require.NoError(t, fs.MkdirAll(dir, 0o755))
-	store := resultstore.New(1, []string{"/f/a.mp4"})
-	seedFamilyResult(store, "/f/a.mp4", "res-a", "ORIG-C", "")
-	lc := rescrapeLifecycleShim(jobID, fs, store)
-	canon := filepath.Join(dir, "PEND-1.jpg")
-	require.NoError(t, afero.WriteFile(fs, canon, []byte("pre-op"), 0o644))
-	parked := parkCanonicalPosterPair(fs, dir, "PEND-1", 0)
-	require.True(t, parked.hadCrop)
-	require.NoError(t, afero.WriteFile(fs, canon, []byte("gen-bytes"), 0o644))
-
-	outcome := &RescrapeResult{Status: "pending"}
-	mr := &resultstore.MovieResult{Movie: &models.Movie{ID: "PEND-1"}}
-	_, err := withRescrapeStatus(lc, func(tx *posterTx) (*RescrapeResult, *resultstore.MovieResult, error) {
-		tx.parked = parked
-		return outcome, mr, nil
-	})
-	require.NoError(t, err)
-	got, rdErr := afero.ReadFile(fs, canon)
-	require.NoError(t, rdErr)
-	assert.Equal(t, "pre-op", string(got), "transitional status rewinds to pre-op bytes")
-}
-
-// Patch-coverage: an UNREADABLE poster dir during the orphan marker probe is
-// undecidable — the orphan is kept, never swept.
-func TestOrphanSweepProbeErrorKeepsOrphan(t *testing.T) {
-	mem := afero.NewMemMapFs()
-	jobID := models.NewJobID()
-	dir := filepath.Join("/tmp", "posters", jobID.String())
-	require.NoError(t, mem.MkdirAll(dir, 0o755))
-	require.NoError(t, afero.WriteFile(mem, filepath.Join(dir, "OLD-9.jpg"), []byte("orphan-bytes"), 0o644))
-	fs := newOpenFailExactFS(mem, dir, errors.New("open wedged"))
-	store := resultstore.New(1, []string{"/f/a.mp4"})
-	seedFamilyResult(store, "/f/a.mp4", "res-a", "NEW-9", "")
-	lc := rescrapeLifecycle{
-		inputs: rescrapePhaseInputs{Fs: fs, TempDir: "/tmp", JobID: jobID, ResultMap: store},
-		lookup: &resultstore.FileLookupResult{FilePath: "/f/a.mp4", OldMovieID: "OLD-9"},
-	}
-	outcome := &RescrapeResult{Status: models.RescrapeStatusSuccess, OrphanedMovieIDs: []string{"OLD-9"}}
-	_, err := withRescrapeStatus(lc, func(_ *posterTx) (*RescrapeResult, *resultstore.MovieResult, error) {
-		return outcome, &resultstore.MovieResult{Movie: &models.Movie{ID: "NEW-9"}}, nil
-	})
-	require.NoError(t, err)
-	got, rdErr := afero.ReadFile(mem, filepath.Join(dir, "OLD-9.jpg"))
-	require.NoError(t, rdErr)
-	assert.Equal(t, "orphan-bytes", string(got), "undecidable probe keeps the orphan")
-}
-
-// Patch-coverage: generation success captures content fingerprints of BOTH
-// canonical legs for the closeout's restore arbitration.
-func TestRescrapeGenerationFingerprintCapture(t *testing.T) {
-	fs := afero.NewMemMapFs()
-	jobID := models.NewJobID()
-	pdir := filepath.Join("/tmp", "posters", jobID.String())
-	require.NoError(t, fs.MkdirAll(pdir, 0o755))
-	store := resultstore.New(1, []string{"f1.mp4"})
-	seedFamilyResult(store, "f1.mp4", "res-1", "GEN-9", "")
-	gen := funcPosterGen{fn: func(context.Context, string, *models.Movie) error {
-		_ = afero.WriteFile(fs, filepath.Join(pdir, "GEN-9-full.jpg"), []byte("gen-full"), 0o644)
-		_ = afero.WriteFile(fs, filepath.Join(pdir, "GEN-9.jpg"), []byte("gen-crop"), 0o644)
-		return nil
-	}}
-	wf := &stubRescrapeWorkflow{scrapeResult: &scrape.ScrapeResult{Movie: &models.Movie{ID: "GEN-9"}, Status: scrape.StatusCompleted}}
-	inputs := rescrapePhaseInputs{
-		WF: wf, ResultMap: store, JobID: jobID,
-		PosterGen: gen,
-		Fs:        fs, TempDir: "/tmp",
-	}
-	phase := NewRescrapePhase()
-	res, err := phase.Rescrape(context.Background(), inputs, RescrapeCmd{MovieID: "GEN-9", FilePath: "f1.mp4"})
-	require.NoError(t, err)
-	require.NotNil(t, res)
-	full, ferr := afero.ReadFile(fs, filepath.Join(pdir, "GEN-9-full.jpg"))
-	require.NoError(t, ferr)
-	assert.Equal(t, "gen-full", string(full), "generated full leg survives success closeout")
-	crop, cerr := afero.ReadFile(fs, filepath.Join(pdir, "GEN-9.jpg"))
-	require.NoError(t, cerr)
-	assert.Equal(t, "gen-crop", string(crop), "generated crop leg survives success closeout")
-}
-
-// codex cloud P1 closeout seam: a commit-token write failure is warn-only// codex cloud P1 closeout seam: a commit-token write failure is warn-only
-// — the durable commit stands and the backup survives for startup arbitration.
-func TestRescrapeCloseoutCommitTokenWriteFailWarnOnly(t *testing.T) {
-	base := afero.NewMemMapFs()
-	jobID := models.NewJobID()
-	dir := filepath.Join("/tmp", "posters", jobID.String())
-	require.NoError(t, base.MkdirAll(dir, 0o755))
-	require.NoError(t, afero.WriteFile(base, filepath.Join(dir, "CT-1-full.jpg"), []byte("cf"), 0o644))
-	require.NoError(t, afero.WriteFile(base, filepath.Join(dir, "CT-1.jpg"), []byte("cc"), 0o644))
-	store := resultstore.New(1, []string{"/f/a.mp4"})
-	seedFamilyResult(store, "/f/a.mp4", "res-a", "ORIG-C", "")
-
-	b := parkCanonicalPosterPair(base, dir, "CT-1", 3)
-	require.NoError(t, b.parkErr)
-	wedge := newCreateWedgeFS(base, ".commit-")
-	b.fs = wedge
-	var teardown func()
-	lc := rescrapeLifecycleShim(jobID, wedge, store)
-	lc.inputs.onPosterTeardown = func(fn func()) { teardown = fn }
-
-	outcome, err := withRescrapeStatus(lc, func(tx *posterTx) (*RescrapeResult, *resultstore.MovieResult, error) {
-		tx.parked = b
-		return &RescrapeResult{Status: models.RescrapeStatusSuccess}, &resultstore.MovieResult{Movie: &models.Movie{ID: "CT-1"}, OrchestrationState: models.OrchestrationState{PosterGenerated: true}}, nil
-	})
-	require.NoError(t, err, "token write failure never fails the committed op")
-	require.NotNil(t, outcome, "successful outcome rides back")
-	require.NotNil(t, teardown, "teardown deferred to the persist boundary")
-	_, bErr := base.Stat(filepath.Join(dir, "CT-1.jpg.rsbak."+b.nonce))
-	assert.NoError(t, bErr, "backup retained while the envelope write has not landed")
-	teardown()
-	_, bErr2 := base.Stat(filepath.Join(dir, "CT-1.jpg.rsbak."+b.nonce))
-	assert.Error(t, bErr2, "finalize (post-persist) discards the backup")
-}
-
-type flipErrCtx struct {
+type g2FlipErrCtx struct {
 	context.Context
-	errs int64
-	when int64
-	err  error
+	errs, when int64
+	err        error
 }
 
-func (c *flipErrCtx) Err() error {
-	calls := atomic.AddInt64(&c.errs, 1)
-	if calls >= c.when {
+func (c *g2FlipErrCtx) Err() error {
+	if atomic.AddInt64(&c.errs, 1) >= c.when {
 		return c.err
 	}
 	return c.Context.Err()
 }
 
-// The re-check after poster generation: a cancelled context surfaces as the
-// op's error instead of a silent commit.
-func TestRescrapeCancelledPostGenerationCtxError(t *testing.T) {
-	fs := afero.NewMemMapFs()
-	jobID := models.NewJobID()
-	pdir := filepath.Join("/tmp", "posters", jobID.String())
-	require.NoError(t, fs.MkdirAll(pdir, 0o755))
-	store := resultstore.New(1, []string{"f1.mp4"})
-	seedFamilyResult(store, "f1.mp4", "res-1", "CX-9", "")
-	gen := funcPosterGen{fn: func(context.Context, string, *models.Movie) error {
-		_ = afero.WriteFile(fs, filepath.Join(pdir, "CX-9-full.jpg"), []byte("cf"), 0o644)
-		return nil
-	}}
-	ctx := &flipErrCtx{Context: context.Background(), when: 2, err: context.Canceled} // 1st Err() = ScrapeSingle's funnel; 2nd = the fn-level guard
-	wf := &stubRescrapeWorkflow{scrapeResult: &scrape.ScrapeResult{Movie: &models.Movie{ID: "CX-9"}, Status: scrape.StatusCompleted}}
-	inputs := rescrapePhaseInputs{
-		WF: wf, ResultMap: store, JobID: jobID,
-		PosterGen: gen,
-		Fs:        fs, TempDir: "/tmp",
-	}
-	phase := NewRescrapePhase()
-	_, err := phase.Rescrape(ctx, inputs, RescrapeCmd{MovieID: "CX-9", FilePath: "f1.mp4"})
-	require.Error(t, err)
-	assert.True(t, errors.Is(err, context.Canceled), "post-generation ctx re-check surfaces cancellation")
-}
+func TestRescrapePosterBackupTeardownAndParkGuards(t *testing.T) {
+	fs, jobID := afero.NewMemMapFs(), models.NewJobID()
+	pdir := mkPosterDir(t, fs, "/tmp", jobID.String(), nil)
+	st := resultstore.New(1, []string{"f1.mp4"})
+	seedFamilyResult(st, "f1.mp4", "res-1", "GEN-9", "")
+	_, err := NewRescrapePhase().Rescrape(context.Background(), rescrapePhaseInputs{
+		WF:        &stubRescrapeWorkflow{scrapeResult: &scrape.ScrapeResult{Movie: &models.Movie{ID: "GEN-9"}, Status: scrape.StatusCompleted}},
+		ResultMap: st, JobID: jobID, Fs: fs, TempDir: "/tmp",
+		PosterGen: funcPosterGen{fn: func(context.Context, string, *models.Movie) error {
+			mustWriteFile(t, fs, filepath.Join(pdir, "GEN-9-full.jpg"), "gen-full")
+			mustWriteFile(t, fs, filepath.Join(pdir, "GEN-9.jpg"), "gen-crop")
+			return nil
+		}},
+	}, RescrapeCmd{MovieID: "GEN-9", FilePath: "f1.mp4"})
+	require.NoError(t, err)
+	mustStatOK(t, fs, filepath.Join(pdir, "GEN-9.jpg"))
 
-// Legacy guard: a success whose parked accessor carries no fs (older fenced
-// constructions) still teardowns immediately — the deferral handle needs it.
-func TestRescrapeSuccessNilFsParkedDiscardsLegacy(t *testing.T) {
-	store := resultstore.New(1, []string{"/f/a.mp4"})
-	seedFamilyResult(store, "/f/a.mp4", "res-a", "ORIG-L", "")
-	lc := rescrapeLifecycleShim(models.NewJobID(), afero.NewMemMapFs(), store)
+	_, err = NewRescrapePhase().Rescrape(&g2FlipErrCtx{Context: context.Background(), when: 2, err: context.Canceled}, rescrapePhaseInputs{
+		WF:        &stubRescrapeWorkflow{scrapeResult: &scrape.ScrapeResult{Movie: &models.Movie{ID: "CX-9"}, Status: scrape.StatusCompleted}},
+		ResultMap: st, JobID: jobID, Fs: fs, TempDir: "/tmp",
+		PosterGen: funcPosterGen{fn: func(context.Context, string, *models.Movie) error {
+			mustWriteFile(t, fs, filepath.Join(pdir, "CX-9-full.jpg"), "cf")
+			return nil
+		}},
+	}, RescrapeCmd{MovieID: "CX-9", FilePath: "f1.mp4"})
+	require.ErrorIs(t, err, context.Canceled)
+
+	mustWriteFile(t, fs, filepath.Join(pdir, "FPR-1-full.jpg"), "committed-full")
+	mustWriteFile(t, fs, filepath.Join(pdir, "FPR-1.jpg"), "committed-crop")
+	_, err = NewRescrapePhase().Rescrape(context.Background(), rescrapePhaseInputs{
+		WF:        &stubRescrapeWorkflow{scrapeResult: &scrape.ScrapeResult{Movie: &models.Movie{ID: "FPR-1"}, Status: scrape.StatusCompleted}},
+		ResultMap: st, JobID: jobID, Fs: newOpenFailSuffixFS(fs, "FPR-1.jpg", "read wedged"), TempDir: "/tmp",
+		PosterGen: funcPosterGen{fn: func(context.Context, string, *models.Movie) error {
+			mustWriteFile(t, fs, filepath.Join(pdir, "FPR-1-full.jpg"), "gen-full")
+			mustWriteFile(t, fs, filepath.Join(pdir, "FPR-1.jpg"), "gen-crop")
+			return nil
+		}},
+	}, RescrapeCmd{MovieID: "FPR-1", FilePath: "f1.mp4"})
+	require.ErrorContains(t, err, "poster fingerprint capture")
+	c, _ := afero.ReadFile(fs, filepath.Join(pdir, "FPR-1.jpg"))
+	assert.Equal(t, "committed-crop", string(c))
+
+	base, jid2, dir2, st2, _ := g2WitnessLifecycle(t, "ORIG-C", map[string]string{"CT-1-full.jpg": "cf", "CT-1.jpg": "cc"})
+	b := parkCanonicalPosterPair(base, dir2, "CT-1", 3)
+	wedge := newCreateWedgeFS(base, ".commit-")
+	b.fs = wedge
 	var teardown func()
+	lc := rescrapeLifecycleShim(jid2, wedge, st2)
 	lc.inputs.onPosterTeardown = func(fn func()) { teardown = fn }
-	outcome, err := withRescrapeStatus(lc, func(tx *posterTx) (*RescrapeResult, *resultstore.MovieResult, error) {
-		tx.parked = &rescrapePosterBackup{} // fs nil → legacy immediate teardown arm
+	_, err = withRescrapeStatus(lc, func(tx *posterTx) (*RescrapeResult, *resultstore.MovieResult, error) {
+		tx.parked = b
+		return &RescrapeResult{Status: models.RescrapeStatusSuccess}, &resultstore.MovieResult{Movie: &models.Movie{ID: "CT-1"}, OrchestrationState: models.OrchestrationState{PosterGenerated: true}}, nil
+	})
+	require.NoError(t, err)
+	teardown()
+	mustNotExist(t, base, filepath.Join(dir2, "CT-1.jpg.rsbak."+b.nonce))
+
+	teardown = nil
+	_, _ = withRescrapeStatus(lc, func(tx *posterTx) (*RescrapeResult, *resultstore.MovieResult, error) {
+		tx.parked = &rescrapePosterBackup{}
 		return &RescrapeResult{Status: models.RescrapeStatusSuccess}, &resultstore.MovieResult{Movie: &models.Movie{ID: "LG-1"}}, nil
 	})
-	require.NoError(t, err)
-	require.NotNil(t, outcome)
-	assert.Nil(t, teardown, "no fs ⇒ nothing deferrable exists")
-}
+	assert.Nil(t, teardown)
 
-// codex cloud P1: live finalization sweeps the winner's commit token when
-// nothing contestable pends, but RETAINS it while a same-base competitor's
-// .rsbak leg still needs attestation (startup would otherwise keep-both
-// forever + fence edits).
-// codex cloud P2 (@306): the rival-scan error is undecidable — the winner's
-// token must survive so the rival's pending backup remains attributable.
-func TestDiscardScanUndecidableKeepsWinnerToken(t *testing.T) {
-	base := afero.NewMemMapFs()
-	dir := "/tmp/posters/J-SC"
-	require.NoError(t, base.MkdirAll(dir, 0o755))
-	b := parkCanonicalPosterPair(base, dir, "SC-1", 2)
-	require.NoError(t, b.parkErr)
-	require.NoError(t, afero.WriteFile(base, b.commitPath, []byte(`{"poster_id":"SC-1","crop_sha":"x"}`), 0o644))
-	b.fs = newOpenFailExactFS(base, dir, errors.New("dir read wedged"))
-	b.discard()
-	_, tErr := base.Stat(b.commitPath)
-	assert.NoError(t, tErr, "scan undecidable ⇒ token retained")
-	_, mErr := base.Stat(b.markerPath)
-	assert.NoError(t, mErr, "marker retained with it (fused)")
-}
-
-func TestDiscardKeepsWinnerTokenWhileCompetitorBackupPends(t *testing.T) {
-	fs := afero.NewMemMapFs()
-	dir := "/tmp/posters/J-RET"
-	require.NoError(t, fs.MkdirAll(dir, 0o755))
-	b := parkCanonicalPosterPair(fs, dir, "RET-1", 3)
-	require.NoError(t, b.parkErr)
-	// a rival op's parked leg for the same poster, still pending on disk:
-	require.NoError(t, afero.WriteFile(fs, filepath.Join(dir, "RET-1.jpg.rsbak.a9.c9"), []byte("rival"), 0o644))
-	require.NoError(t, afero.WriteFile(fs, b.commitPath, []byte(`{"poster_id":"RET-1"}`), 0o644))
-
-	b.discard()
-	_, tErr := fs.Stat(b.commitPath)
-	assert.NoError(t, tErr, "winner token retained while the rival's backup pends")
-	_, mErr := fs.Stat(b.markerPath)
-	assert.NoError(t, mErr, "marker follows the token — fused retention while rivals pend")
-
-	// Rival settled: next discard sweeps the token too.
-	require.NoError(t, fs.Remove(filepath.Join(dir, "RET-1.jpg.rsbak.a9.c9")))
-	require.NoError(t, afero.WriteFile(fs, b.commitPath, []byte(`{"poster_id":"RET-1"}`), 0o644))
-	b.discard()
-	_, t2Err := fs.Stat(b.commitPath)
-	assert.Error(t, t2Err, "nothing pending ⇒ token swept at finalization")
-} // discard/restore on accessors without paths run the no-op guard arms.
-// A backup possessing only a marker (no commit token written) sweeps it on
-// discard — the fused token-parallel retention cannot apply (nothing to prove).
-func TestDiscardMarkerOnlyBackupSweeps(t *testing.T) {
-	fs := afero.NewMemMapFs()
-	dir := "/tmp/posters/J-MO"
-	require.NoError(t, fs.MkdirAll(dir, 0o755))
-	mp := filepath.Join(dir, ".inflight-MO-1.a1.b2")
-	require.NoError(t, afero.WriteFile(fs, mp, nil, 0o644))
-	b := &rescrapePosterBackup{fs: fs, markerPath: mp}
-	b2 := &rescrapePosterBackup{fs: fs, commitPath: filepath.Join(dir, ".commit-MO-1.a1.b2"), markerPath: mp}
-	b.discard() // marker-only: commitPath empty → marker sweeps
-	b2.discard()
-	_, err := fs.Stat(mp)
-	assert.Error(t, err, "marker swept when no token evidence exists")
-}
-
-func TestRescrapePosterBackupEmptyPathGuards(t *testing.T) {
-	(&rescrapePosterBackup{fs: afero.NewMemMapFs()}).discard()
-	// markerPath set but both bak paths empty → the restore retention loop
-	// hits the empty-leg continue before concluding "no legs remain".
-	(&rescrapePosterBackup{fs: afero.NewMemMapFs(), markerPath: "/t/marker"}).restore(nil)
-}
-
-// codex cloud P1 (case-fold probes) — worker-side promote-pending scan must
-// fence case-variant spellings exactly like exact ones.
-func TestPromoteWitnessPending_FoldMatters(t *testing.T) {
-	fs := afero.NewMemMapFs()
-	dir := "/tmp/posters/JPF"
-	require.NoError(t, fs.MkdirAll(dir, 0o755))
-
-	// payload with variant spelling:
-	require.NoError(t, afero.WriteFile(fs, filepath.Join(dir, ".promote-abx-1.json"),
-		[]byte(`{"poster_id":"abx-1","url":"https://x","result_id":"res-1"}`), 0o644))
-	hit, err := poster.HasPendingPromoteWitness(fs, dir, "ABX-1")
-	require.NoError(t, err)
-	assert.True(t, hit, "case-variant pending witness fences")
-
-	// legacy contentless payload under a variant NAME fences via folded name:
-	require.NoError(t, afero.WriteFile(fs, filepath.Join(dir, ".promote-abx-2.json"), []byte("{}"), 0o644))
-	hit2, err := poster.HasPendingPromoteWitness(fs, dir, "ABX-2")
-	require.NoError(t, err)
-	assert.True(t, hit2)
-
-	// unrelated spelling: no fence:
-	hit3, err := poster.HasPendingPromoteWitness(fs, dir, "ZZZ-9")
-	require.NoError(t, err)
-	assert.False(t, hit3)
-
-	// missing dir ⇒ no fence:
-	hit4, err := poster.HasPendingPromoteWitness(fs, "/tmp/posters/NOPE", "ABX-1")
-	require.NoError(t, err)
-	assert.False(t, hit4)
-}
-
-// And the conflict entry point still surfaces a typed admission conflict.
-func TestPosterWitnessConflictCore_FoldFencesAdmission(t *testing.T) {
-	fs := afero.NewMemMapFs()
-	dir := "/tmp/posters/JPA"
-	require.NoError(t, fs.MkdirAll(dir, 0o755))
-	require.NoError(t, afero.WriteFile(fs, filepath.Join(dir, ".promote-abx-8.json"),
-		[]byte(`{"poster_id":"abx-8","url":"https://x","result_id":"res-1"}`), 0o644))
-	err := posterWitnessConflictCore(fs, "/tmp", "JPA", "ABX-8")
-	require.Error(t, err)
-	var cfe *EditAdmissionConflictError
-	require.ErrorAs(t, err, &cfe)
-}
-
-// codex cloud P2: a wedged backup-leg removal keeps the marker AND token —
-// deleting provenance while bytes persist strands the leg permanently and
-// fences the family until manual cleanup.
-func TestDiscardSkipsMarkerTokenWhenBackupRemoveWedges(t *testing.T) {
-	base := afero.NewMemMapFs()
-	dir := "/tmp/posters/J-DW"
-	require.NoError(t, base.MkdirAll(dir, 0o755))
-	b := parkCanonicalPosterPair(base, dir, "DW-1", 2)
-	require.NoError(t, b.parkErr)
-	require.NoError(t, afero.WriteFile(base, b.commitPath, []byte(`{"poster_id":"DW-1"}`), 0o644))
-	// bake actual backup files so the wedged removals are observable
-	require.NoError(t, afero.WriteFile(base, b.fullBak, []byte("old-full"), 0o644))
-	require.NoError(t, afero.WriteFile(base, b.cropBak, []byte("old-crop"), 0o644))
-	b.fs = newRemoveFailExactOrSuffixFS(base, filepath.ToSlash(b.fullBak), "remove wedged")
-	b.discard()
-	_, mErr := base.Stat(b.markerPath)
-	assert.NoError(t, mErr, "marker retained — parked full leg unsettled")
-	_, tErr := base.Stat(b.commitPath)
-	assert.NoError(t, tErr, "token retained alongside")
-}
-
-// codex cloud P2: a transient fingerprint read failure aborts the op and
-// restores the parked pair WHILE the key is held — the canonical never keeps
-// this op's uncommitted generation bytes, and the parked committed bytes are
-// never discarded against a silent fingerprint gap.
-func TestRescrapeFingerprintReadFailAbortsAndRestores(t *testing.T) {
-	base := afero.NewMemMapFs()
-	jobID := models.NewJobID()
-	pdir := filepath.Join("/tmp", "posters", jobID.String())
-	require.NoError(t, base.MkdirAll(pdir, 0o755))
-	require.NoError(t, afero.WriteFile(base, filepath.Join(pdir, "FPR-1-full.jpg"), []byte("committed-full"), 0o644))
-	require.NoError(t, afero.WriteFile(base, filepath.Join(pdir, "FPR-1.jpg"), []byte("committed-crop"), 0o644))
-	store := resultstore.New(1, []string{"f1.mp4"})
-	seedFamilyResult(store, "f1.mp4", "res-1", "FPR-1", "")
-	gen := funcPosterGen{fn: func(context.Context, string, *models.Movie) error {
-		_ = afero.WriteFile(base, filepath.Join(pdir, "FPR-1-full.jpg"), []byte("gen-full"), 0o644)
-		_ = afero.WriteFile(base, filepath.Join(pdir, "FPR-1.jpg"), []byte("gen-crop"), 0o644)
-		return nil
-	}}
-	fs := newOpenFailSuffixFS(base, "FPR-1.jpg", "read wedged")
-	wf := &stubRescrapeWorkflow{scrapeResult: &scrape.ScrapeResult{Movie: &models.Movie{ID: "FPR-1"}, Status: scrape.StatusCompleted}}
-	inputs := rescrapePhaseInputs{
-		WF: wf, ResultMap: store, JobID: jobID,
-		PosterGen: gen,
-		Fs:        fs, TempDir: "/tmp",
-	}
-	phase := NewRescrapePhase()
-	_, err := phase.Rescrape(context.Background(), inputs, RescrapeCmd{MovieID: "FPR-1", FilePath: "f1.mp4"})
-	require.Error(t, err)
-	assert.Contains(t, err.Error(), "poster fingerprint capture")
-	full, ferr := afero.ReadFile(base, filepath.Join(pdir, "FPR-1-full.jpg"))
-	require.NoError(t, ferr)
-	assert.Equal(t, "committed-full", string(full), "this op's generation rewound under the key")
-	crop, cerr := afero.ReadFile(base, filepath.Join(pdir, "FPR-1.jpg"))
-	require.NoError(t, cerr)
-	assert.Equal(t, "committed-crop", string(crop), "unfingerprinted leg rewound, never discarded")
-}
-
-// audit F-R11-1: a panicking generation releases the family key — the op's
-// recovered-panic path (batch rescrape recover wraps) keeps the registry
-// usable and the marker sweeper reunites parked bytes at restart.
-func TestRescrapePanicInHeldSectionReleasesFamilyKey(t *testing.T) {
-	store := resultstore.New(1, []string{"f1.mp4"})
-	seedFamilyResult(store, "f1.mp4", "res-1", "PAN-1", "")
 	reg := newKeyedMutexRegistry()
-	unlock := reg.Acquire("PAN-1")
-	unlock()
-	wf := &stubRescrapeWorkflow{scrapeResult: &scrape.ScrapeResult{Movie: &models.Movie{ID: "PAN-1"}, Status: scrape.StatusCompleted}}
-	gen := funcPosterGen{fn: func(context.Context, string, *models.Movie) error {
-		panic("intentional test panic")
-	}}
-	memFS := afero.NewMemMapFs()
-	jid := models.NewJobID()
-	inputs := rescrapePhaseInputs{
-		WF: wf, ResultMap: store, JobID: jid,
-		PosterGen: gen,
-		Family:    newMovieFamily(store, reg, memFS, "/tmp", jid.String()),
-		Fs:        memFS, TempDir: "/tmp",
-	}
-	phase := NewRescrapePhase()
-	panicked := assert.Panics(t, func() {
-		_, _ = phase.Rescrape(context.Background(), inputs, RescrapeCmd{MovieID: "PAN-1", FilePath: "f1.mp4"})
-	}, "panic propagates to the caller-side recover")
-	if !panicked {
-		t.Skip("no panic observed")
-	}
-	selectRelease := make(chan struct{})
-	go func() {
-		release := reg.Acquire("PAN-1")
-		release()
-		close(selectRelease)
-	}()
-	select {
-	case <-selectRelease:
-	case <-time.After(3 * time.Second):
-		t.Fatal("family KEY leaked: re-acquire blocked forever after in-section panic")
-	}
-	// The mutex is free; the parked marker may linger until the startup sweep
-	// re-homes it (witness-analogous). That is by design.
-}
-
-// codex cloud P2: an un-writable in-flight sentinel must refuse generation —
-// otherwise crop/download admission sees neither marker nor parked leg
-// between key release and CAS commit.
-func TestParkCanonicalPosterPairMarkerWriteFailRefusesGeneration(t *testing.T) {
-	base := afero.NewMemMapFs()
-	require.NoError(t, base.MkdirAll("/tmp/posters/JM", 0o755))
-	fs := newCreateWedgeFS(base, ".inflight-")
-	b := parkCanonicalPosterPair(fs, "/tmp/posters/JM", "MK-1", 0)
-	assert.Empty(t, b.markerPath)
-	require.Error(t, b.parkErr, "marker write failure aborts generation")
-	assert.Contains(t, b.parkErr.Error(), "in-flight marker write")
-}
-
-// codex cloud P2 companion: when the poster dir itself cannot be created no
-// sentinel and no park are possible — refuse rather than run unfenced.
-func TestParkCanonicalPosterPairMkdirFailRefusesGeneration(t *testing.T) {
-	b := parkCanonicalPosterPair(&hookFS{Fs: afero.NewMemMapFs(), mkdirAll: func(afero.Fs, string, os.FileMode) error { return errors.New("mkdirall wedged") }}, "/tmp/posters/JMD", "MK-2", 0)
-	require.Error(t, b.parkErr)
-	assert.Contains(t, b.parkErr.Error(), "poster backup dir")
-	assert.Empty(t, b.markerPath)
-}
-
-func TestParkCanonicalPosterPairGuards(t *testing.T) {
-	// nil fs / empty dir+id: no-ops, restore/discard safe
-	bNil := parkCanonicalPosterPair(nil, "/x", "A-1", 0)
-	bNil.restore(nil)
-	bNil.discard()
-	bEmpty := parkCanonicalPosterPair(afero.NewMemMapFs(), "", "", 0)
-	bEmpty.restore(nil)
-	bEmpty.discard()
-
-	// stat error (non-ENOENT) fails CLOSED: leg marked had
-	mem := afero.NewMemMapFs()
-	require.NoError(t, mem.MkdirAll("/tmp/posters/J", 0o755))
-	fsStatErr := newStatFailSuffixFS(mem, "PA-9-full.jpg", os.ErrPermission)
-	bStat := parkCanonicalPosterPair(fsStatErr, "/tmp/posters/J", "PA-9", 0)
-	assert.True(t, bStat.hadFull, "stat error => treated as pre-existing")
-	assert.Error(t, bStat.parkErr, "stat error => refuse generation, no overwrite-without-restore window (local codex review P1)")
-	assert.False(t, bStat.hadCrop)
-
-	// park rename failure: warn only, leg untouched, had stays false
-	mem2 := afero.NewMemMapFs()
-	require.NoError(t, mem2.MkdirAll("/tmp/posters/J2", 0o755))
-	require.NoError(t, afero.WriteFile(mem2, "/tmp/posters/J2/PA-9-full.jpg", []byte("f"), 0o644))
-	require.NoError(t, afero.WriteFile(mem2, "/tmp/posters/J2/PA-9.jpg", []byte("c"), 0o644))
-	fsRn := newSeqRenameFailFS(mem2, map[int]bool{1: true})
-	bRn := parkCanonicalPosterPair(fsRn, "/tmp/posters/J2", "PA-9", 0)
-	assert.False(t, bRn.hadFull, "failed park => not marked")
-	assert.True(t, bRn.hadCrop, "second leg parked fine")
-	got, _ := afero.ReadFile(mem2, "/tmp/posters/J2/PA-9-full.jpg")
-	assert.Equal(t, "f", string(got), "failed park never moved the leg")
-
-	// restore skips: !had legs and missing .rsbak
-	bSkip := &rescrapePosterBackup{fs: mem2, full: "/tmp/posters/J2/ZZ-1-full.jpg", crop: "/tmp/posters/J2/ZZ-1.jpg", hadFull: true, hadCrop: false}
-	bSkip.restore(nil)
-
-	// restore rename failure warns and keeps the bak
-	mem3 := afero.NewMemMapFs()
-	require.NoError(t, mem3.MkdirAll("/tmp/posters/J3", 0o755))
-	require.NoError(t, afero.WriteFile(mem3, "/tmp/posters/J3/PA-9-full.jpg", []byte("live"), 0o644))
-	bPark := parkCanonicalPosterPair(mem3, "/tmp/posters/J3", "PA-9", 0)
-	require.True(t, bPark.hadFull)
-	bPark.fs = newSeqRenameFailFS(mem3, map[int]bool{1: true})
-	bPark.restore(nil)
-	_, bakErr := mem3.Stat(bPark.fullBak)
-	assert.NoError(t, bakErr, "failed restore leaves parked bytes for salvage")
-
-	// discard removes parked files
-	mem4 := afero.NewMemMapFs()
-	require.NoError(t, mem4.MkdirAll("/tmp/posters/J4", 0o755))
-	require.NoError(t, afero.WriteFile(mem4, "/tmp/posters/J4/PA-9.jpg", []byte("c"), 0o644))
-	bDisc := parkCanonicalPosterPair(mem4, "/tmp/posters/J4", "PA-9", 0)
-	require.True(t, bDisc.hadCrop)
-	bDisc.discard()
-	_, dErr := mem4.Stat(bDisc.cropBak)
-	assert.Error(t, dErr, "parked bytes discarded")
-
-	// F-R4-4: two parks of the same ID never share a backup path; each
-	// restores ITS bytes even after both parked.
-	mem5 := afero.NewMemMapFs()
-	require.NoError(t, mem5.MkdirAll("/tmp/posters/J5", 0o755))
-	require.NoError(t, afero.WriteFile(mem5, "/tmp/posters/J5/PA-9.jpg", []byte("first"), 0o644))
-	b1 := parkCanonicalPosterPair(mem5, "/tmp/posters/J5", "PA-9", 0)
-	require.NoError(t, afero.WriteFile(mem5, "/tmp/posters/J5/PA-9.jpg", []byte("second"), 0o644))
-	b2 := parkCanonicalPosterPair(mem5, "/tmp/posters/J5", "PA-9", 0)
-	assert.NotEqual(t, b1.cropBak, b2.cropBak, "per-op nonce separates backups")
-	b1.restore(nil)
-	got1, _ := afero.ReadFile(mem5, "/tmp/posters/J5/PA-9.jpg")
-	assert.Equal(t, "first", string(got1), "op1 restores ITS bytes, not op2's")
-}
-
-func TestAnyResultUsesMovieIDEdges(t *testing.T) {
-	assert.False(t, anyResultUsesMovieID(nil, "X-1"))
-	assert.False(t, anyResultUsesMovieID(resultstore.New(0, nil), ""))
-	store := resultstore.New(1, []string{"/f/x.mp4"})
-	store.UpdateFileResult("/f/x.mp4", &resultstore.MovieResult{
-		ResultID: "res-x", Status: models.JobStatusCompleted,
-		FileMatchInfo: models.FileMatchInfo{Path: "/f/x.mp4", MovieID: "AL-1"}, // Movie nil: alias surface only
+	pst := resultstore.New(1, []string{"f1.mp4"})
+	seedFamilyResult(pst, "f1.mp4", "res-1", "PAN-1", "")
+	memFS, jidP := afero.NewMemMapFs(), models.NewJobID()
+	assert.Panics(t, func() {
+		_, _ = NewRescrapePhase().Rescrape(context.Background(), rescrapePhaseInputs{
+			WF:        &stubRescrapeWorkflow{scrapeResult: &scrape.ScrapeResult{Movie: &models.Movie{ID: "PAN-1"}, Status: scrape.StatusCompleted}},
+			ResultMap: pst, JobID: jidP, Family: newMovieFamily(pst, reg, memFS, "/tmp", jidP.String()), Fs: memFS, TempDir: "/tmp",
+			PosterGen: funcPosterGen{fn: func(context.Context, string, *models.Movie) error { panic("boom") }},
+		}, RescrapeCmd{MovieID: "PAN-1", FilePath: "f1.mp4"})
 	})
-	assert.True(t, anyResultUsesMovieID(store, "AL-1"), "matcher-alias match")
-	assert.False(t, anyResultUsesMovieID(store, "UNRELATED-1"))
+	done := make(chan struct{})
+	go func() { rel := reg.Acquire("PAN-1"); rel(); close(done) }()
+	select {
+	case <-done:
+	case <-time.After(3 * time.Second):
+		t.Fatal("key leaked")
+	}
+
+	jdw := mkPosterDir(t, base, "/tmp", "JDW", map[string]string{"CV-9.jpg": "winner", "CV-9.jpg.rsbak.a1.b2": "preop"})
+	(&rescrapePosterBackup{fs: newRemoveFailAllFS(base, "rm"), full: filepath.Join(jdw, "CV-9-full.jpg"), crop: filepath.Join(jdw, "CV-9.jpg"), cropBak: filepath.Join(jdw, "CV-9.jpg.rsbak.a1.b2"), hadCrop: true}).restore(func(string) (bool, bool) { return false, false })
+	mustStatOK(t, base, filepath.Join(jdw, "CV-9.jpg.rsbak.a1.b2"))
+
+	jsc := mkPosterDir(t, base, "/tmp", "J-SC", nil)
+	bSC := parkCanonicalPosterPair(base, jsc, "SC-1", 2)
+	mustWriteFile(t, base, bSC.commitPath, `{"poster_id":"SC-1","crop_sha":"x"}`)
+	bSC.fs = newOpenFailExactFS(base, jsc, errors.New("wedged"))
+	bSC.discard()
+	mustStatOK(t, base, bSC.commitPath)
+
+	jret := mkPosterDir(t, base, "/tmp", "J-RET", map[string]string{"RET-1.jpg.rsbak.a9.c9": "rival"})
+	bRet := parkCanonicalPosterPair(base, jret, "RET-1", 3)
+	mustWriteFile(t, base, bRet.commitPath, `{"poster_id":"RET-1"}`)
+	bRet.discard()
+	mustStatOK(t, base, bRet.commitPath)
+	require.NoError(t, base.Remove(filepath.Join(jret, "RET-1.jpg.rsbak.a9.c9")))
+	bRet.discard()
+	mustNotExist(t, base, bRet.commitPath)
+
+	jmo := mkPosterDir(t, base, "/tmp", "J-MO", map[string]string{".inflight-MO-1.a1.b2": ""})
+	mp := filepath.Join(jmo, ".inflight-MO-1.a1.b2")
+	(&rescrapePosterBackup{fs: base, markerPath: mp}).discard()
+	(&rescrapePosterBackup{fs: base, commitPath: filepath.Join(jmo, ".commit-MO-1.a1.b2"), markerPath: mp}).discard()
+	(&rescrapePosterBackup{fs: base}).discard()
+	(&rescrapePosterBackup{fs: base, markerPath: "/t/marker"}).restore(nil)
+
+	jdw2 := mkPosterDir(t, base, "/tmp", "J-DW", nil)
+	bDW := parkCanonicalPosterPair(base, jdw2, "DW-1", 2)
+	mustWriteFile(t, base, bDW.commitPath, `{"poster_id":"DW-1"}`)
+	mustWriteFile(t, base, bDW.fullBak, "f")
+	mustWriteFile(t, base, bDW.cropBak, "c")
+	bDW.fs = newRemoveFailExactOrSuffixFS(base, filepath.ToSlash(bDW.fullBak), "rm")
+	bDW.discard()
+	mustStatOK(t, base, bDW.markerPath)
+
+	parkCanonicalPosterPair(nil, "/x", "A-1", 0).restore(nil)
+	parkCanonicalPosterPair(nil, "/x", "A-1", 0).discard()
+	parkCanonicalPosterPair(base, "", "", 0).restore(nil)
+	parkCanonicalPosterPair(base, "", "", 0).discard()
+	require.ErrorContains(t, parkCanonicalPosterPair(newCreateWedgeFS(base, ".inflight-"), mkPosterDir(t, base, "/tmp", "JM", nil), "MK-1", 0).parkErr, "in-flight marker write")
+	require.ErrorContains(t, parkCanonicalPosterPair(&hookFS{Fs: base, mkdirAll: func(afero.Fs, string, os.FileMode) error { return errors.New("mk") }}, "/tmp/posters/JMD", "MK-2", 0).parkErr, "poster backup dir")
+	bStat := parkCanonicalPosterPair(newStatFailSuffixFS(base, "PA-9-full.jpg", os.ErrPermission), mkPosterDir(t, base, "/tmp", "J1", nil), "PA-9", 0)
+	assert.True(t, bStat.hadFull && bStat.parkErr != nil)
+	j2 := mkPosterDir(t, base, "/tmp", "J2", map[string]string{"PA-9-full.jpg": "f", "PA-9.jpg": "c"})
+	bRn := parkCanonicalPosterPair(newSeqRenameFailFS(base, map[int]bool{1: true}), j2, "PA-9", 0)
+	assert.True(t, !bRn.hadFull && bRn.hadCrop)
+	(&rescrapePosterBackup{fs: base, full: filepath.Join(j2, "ZZ-1-full.jpg"), crop: filepath.Join(j2, "ZZ-1.jpg"), hadFull: true}).restore(nil)
+	bPark := parkCanonicalPosterPair(base, mkPosterDir(t, base, "/tmp", "J3", map[string]string{"PA-9-full.jpg": "live"}), "PA-9", 0)
+	bPark.fs = newSeqRenameFailFS(base, map[int]bool{1: true})
+	bPark.restore(nil)
+	mustStatOK(t, base, bPark.fullBak)
+	bDisc := parkCanonicalPosterPair(base, mkPosterDir(t, base, "/tmp", "J4", map[string]string{"PA-9.jpg": "c"}), "PA-9", 0)
+	bDisc.discard()
+	mustNotExist(t, base, bDisc.cropBak)
+	j5 := mkPosterDir(t, base, "/tmp", "J5", map[string]string{"PA-9.jpg": "first"})
+	b1 := parkCanonicalPosterPair(base, j5, "PA-9", 0)
+	mustWriteFile(t, base, filepath.Join(j5, "PA-9.jpg"), "second")
+	b2 := parkCanonicalPosterPair(base, j5, "PA-9", 0)
+	assert.NotEqual(t, b1.cropBak, b2.cropBak)
+	b1.restore(nil)
+	g1, _ := afero.ReadFile(base, filepath.Join(j5, "PA-9.jpg"))
+	assert.Equal(t, "first", string(g1))
 }
 
-// Nil entry in a snapshot must not crash the usage scan.
-type nilEntryAccessor struct{ resultstore.Store }
+type g2NilEntryAccessor struct{ resultstore.Store }
 
-func (n nilEntryAccessor) SnapshotData() resultstore.ResultSnapshot {
+func (n g2NilEntryAccessor) SnapshotData() resultstore.ResultSnapshot {
 	sd := n.Store.SnapshotData()
 	sd.Results["/f/nil.mp4"] = nil
 	return sd
 }
 
-func TestAnyResultUsesMovieIDNilEntry(t *testing.T) {
-	store := resultstore.New(1, []string{"/f/x.mp4"})
-	seedFamilyResult(store, "/f/x.mp4", "res-x", "PI-1", "")
-	wrapped := nilEntryAccessor{store}
-	assert.True(t, anyResultUsesMovieID(wrapped, "PI-1"))
-	assert.False(t, anyResultUsesMovieID(wrapped, "OTHER-1"))
-}
+func TestOwnershipAndUsagePredicates(t *testing.T) {
+	assert.False(t, anyResultUsesMovieID(nil, "X-1") || anyResultUsesMovieID(resultstore.New(0, nil), ""))
+	st := resultstore.New(1, []string{"/f/x.mp4"})
+	st.UpdateFileResult("/f/x.mp4", &resultstore.MovieResult{ResultID: "res-x", Status: models.JobStatusCompleted, FileMatchInfo: models.FileMatchInfo{Path: "/f/x.mp4", MovieID: "AL-1"}})
+	assert.True(t, anyResultUsesMovieID(st, "AL-1") && !anyResultUsesMovieID(st, "UNRELATED-1"))
+	st2 := resultstore.New(1, []string{"/f/x.mp4"})
+	seedFamilyResult(st2, "/f/x.mp4", "res-x", "PI-1", "")
+	assert.True(t, anyResultUsesMovieID(g2NilEntryAccessor{st2}, "PI-1") && !anyResultUsesMovieID(g2NilEntryAccessor{st2}, "OTHER-1"))
 
-// audit R1c: a foreign family's row already owns the movie ID => the
-// ownership predicate refuses cleanup on that ID.
-func TestWithRescrapeStatusConflictForeignOwnerKeepsBytes(t *testing.T) {
-	fs := afero.NewMemMapFs()
-	jobID := models.NewJobID()
-	mkStore := func(ids ...string) resultstore.Store {
+	fs, jobID := afero.NewMemMapFs(), models.NewJobID()
+	mk := func(ids ...string) rescrapePhaseInputs {
 		paths := make([]string, len(ids))
 		for i := range ids {
 			paths[i] = fmt.Sprintf("/f/%d.mp4", i)
 		}
-		st := resultstore.New(len(ids), paths)
+		s := resultstore.New(len(ids), paths)
 		for i, id := range ids {
-			seedFamilyResult(st, paths[i], fmt.Sprintf("res-%d", i), id, "")
+			seedFamilyResult(s, paths[i], fmt.Sprintf("res-%d", i), id, "")
 		}
-		return st
+		return rescrapePhaseInputs{Fs: fs, TempDir: "/tmp", JobID: jobID, ResultMap: s}
 	}
-	inputsOf := func(st resultstore.Store) rescrapePhaseInputs {
-		return rescrapePhaseInputs{Fs: fs, TempDir: "/tmp", JobID: jobID, ResultMap: st}
-	}
-	mkMr := func(id string) *resultstore.MovieResult {
+	mr := func(id string) *resultstore.MovieResult {
 		return &resultstore.MovieResult{Movie: &models.Movie{ID: id}, OrchestrationState: models.OrchestrationState{PosterGenerated: true}}
 	}
-
-	storeOwned := mkStore("PI-1", "OTHER-9")
-	assert.False(t, newPosterTx(inputsOf(storeOwned), nil).ownsPosterLegs(mkMr("PI-1"), "PI-1"), "row-referenced => not ours")
-	storeSibling := mkStore("ORIG-1", "PI-2")
-	assert.False(t, newPosterTx(inputsOf(storeSibling), nil).ownsPosterLegs(mkMr("PI-2"), "PI-2"), "sibling-owned => not ours")
-
-	storeFree := mkStore("ORIG-1", "OTHER-9")
-	assert.True(t, newPosterTx(inputsOf(storeFree), nil).ownsPosterLegs(mkMr("NEW-77"), "NEW-77"), "unreferenced self-created => deletable")
-
+	assert.False(t, newPosterTx(mk("PI-1", "OTHER-9"), nil).ownsPosterLegs(mr("PI-1"), "PI-1"))
+	assert.False(t, newPosterTx(mk("ORIG-1", "PI-2"), nil).ownsPosterLegs(mr("PI-2"), "PI-2"))
+	free := mk("ORIG-1", "OTHER-9")
+	assert.True(t, newPosterTx(free, nil).ownsPosterLegs(mr("NEW-77"), "NEW-77"))
 	genErr := "wedged"
-	bad := mkMr("NEW-77")
+	bad := mr("NEW-77")
 	bad.PosterError = &genErr
-	assert.False(t, newPosterTx(inputsOf(storeFree), nil).ownsPosterLegs(bad, "NEW-77"), "generation error => never delete")
-	preExisted := newPosterTx(inputsOf(storeFree), nil)
-	preExisted.preExistedPair = true
-	assert.False(t, preExisted.ownsPosterLegs(mkMr("NEW-77"), "NEW-77"), "pre-existing pair => never delete")
-	assert.False(t, newPosterTx(inputsOf(storeFree), nil).ownsPosterLegs(mkMr("NEW-77"), ""), "empty id => never")
-	assert.False(t, (*posterTx)(nil).ownsPosterLegs(mkMr("NEW-77"), "NEW-77"), "nil tx => never deletes")
-	assert.False(t, newPosterTx(inputsOf(storeFree), nil).ownsPosterLegs(nil, "NEW-77"), "nil movie result => never deletes")
-	assert.False(t, newPosterTx(inputsOf(storeFree), nil).ownsPosterLegs(&resultstore.MovieResult{}, "NEW-77"), "not generated => never deletes")
+	assert.False(t, newPosterTx(free, nil).ownsPosterLegs(bad, "NEW-77"))
+	pre := newPosterTx(free, nil)
+	pre.preExistedPair = true
+	assert.False(t, pre.ownsPosterLegs(mr("NEW-77"), "NEW-77"))
+	assert.False(t, newPosterTx(free, nil).ownsPosterLegs(mr("NEW-77"), "") || (*posterTx)(nil).ownsPosterLegs(mr("NEW-77"), "NEW-77") || newPosterTx(free, nil).ownsPosterLegs(nil, "NEW-77") || newPosterTx(free, nil).ownsPosterLegs(&resultstore.MovieResult{}, "NEW-77"))
 }

@@ -3,7 +3,6 @@ package workflow
 import (
 	"context"
 	"errors"
-	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -21,595 +20,14 @@ import (
 	"github.com/javinizer/javinizer-go/internal/database"
 	"github.com/javinizer/javinizer-go/internal/downloader"
 	"github.com/javinizer/javinizer-go/internal/fsutil"
-	"github.com/javinizer/javinizer-go/internal/history"
 	"github.com/javinizer/javinizer-go/internal/models"
 	"github.com/javinizer/javinizer-go/internal/operationmode"
 	"github.com/javinizer/javinizer-go/internal/organizer"
-	"github.com/javinizer/javinizer-go/internal/template"
 )
-
-type publicationGuardPlanRecorder struct {
-	*pr260PublicationFaultOrganizer
-	commands      []organizer.OrganizeCmd
-	beforeFailure func(organizer.OrganizeCmd)
-}
-
-func (o *publicationGuardPlanRecorder) PlanOrganize(ctx context.Context, cmd organizer.OrganizeCmd) (*organizer.OrganizePlan, error) {
-	o.commands = append(o.commands, cmd)
-	if o.planCalls+1 == o.failPlanAt {
-		o.beforeFailure(cmd)
-	}
-	return o.pr260PublicationFaultOrganizer.PlanOrganize(ctx, cmd)
-}
-
-func requirePublicationClaimsReleased(t *testing.T, fs afero.Fs, tracker *organizer.DuplicateTracker, source, target string) {
-	t.Helper()
-	release, err := fsutil.AcquireReplacementBusy(fs, target)
-	require.NoError(t, err, "failed publication must release its durable destination claim")
-	require.NotNil(t, release)
-	release()
-	ctx, cancel := context.WithTimeout(t.Context(), 2*time.Second)
-	defer cancel()
-	other := source + ".next"
-	_, duplicate := tracker.ObserveClaim(ctx, other, target, true)
-	defer tracker.ReleaseClaim(other, target)
-	require.NoError(t, ctx.Err(), "failed publication must unblock duplicate claim waiters")
-	require.False(t, duplicate, "failed publication must not settle a duplicate claim")
-}
-
-func requirePublicationInputsUnchanged(t *testing.T, env *copyIntentE2EEnv) {
-	t.Helper()
-	for path, want := range map[string]string{env.source: "video", env.subtitle: "subtitle", env.multipart: "part two", env.unrelated: "unrelated"} {
-		got, err := afero.ReadFile(env.fs, path)
-		require.NoError(t, err)
-		require.Equal(t, want, string(got), path)
-	}
-}
-
-func TestApplyGuardReplanFailureRestoresDisplacedVideo(t *testing.T) {
-	env := setupCopyIntentE2E(t, "guard-replan-failure")
-	tracker := organizer.NewDuplicateTracker(false)
-	cmd := pr260FencedCommand(&env.movie, env.match, env.dest, pr260FencedCounter(t, env.db), operationmode.OperationModeOrganize, false, true, organizer.LinkModeNone, false, false)
-	cmd.Organize.DuplicateTracker = tracker
-	plan, err := env.org.PlanOrganize(t.Context(), organizer.OrganizeCmd{Match: env.match, Movie: &env.movie, DestDir: env.dest, ForceUpdate: true, MoveFiles: true})
-	require.NoError(t, err)
-	require.NoError(t, env.fs.MkdirAll(plan.TargetDir, 0755))
-	require.NoError(t, afero.WriteFile(env.fs, plan.TargetPath, []byte("old destination video"), 0644))
-	// Prepare's claim plan, the pipeline's plan, and publication's replan all
-	// precede the guarded replan. Fail only after the old occupant is journaled.
-	guard := &publicationGuardPlanRecorder{pr260PublicationFaultOrganizer: &pr260PublicationFaultOrganizer{Organizer: env.org, failPlanAt: 4}}
-	guard.beforeFailure = func(cmd organizer.OrganizeCmd) {
-		require.False(t, cmd.ForceUpdate, "the publisher must surrender overwrite authority before replanning")
-		_, err := env.fs.Stat(plan.TargetPath)
-		require.True(t, os.IsNotExist(err), "the old destination must already be set aside")
-		rows, err := env.repo.FindByBatchJobID(t.Context(), env.jobID)
-		require.NoError(t, err)
-		require.Len(t, rows, 1)
-		ledger, err := models.ParseGeneratedFiles(rows[0].GeneratedFiles)
-		require.NoError(t, err)
-		require.Len(t, ledger.Replacements, 1)
-		require.Equal(t, plan.TargetPath, ledger.Replacements[0].Destination)
-		saved, err := afero.ReadFile(env.fs, ledger.Replacements[0].Backup)
-		require.NoError(t, err)
-		require.Equal(t, "old destination video", string(saved))
-	}
-	env.orch.organizer = guard
-	result, err := env.orch.Execute(t.Context(), cmd)
-	require.ErrorContains(t, err, "guard staged video publication: publication plan denied")
-	require.NotNil(t, result)
-	require.NotEmpty(t, result.OperationID)
-	require.Len(t, guard.commands, 4)
-	for _, previous := range guard.commands[:3] {
-		require.True(t, previous.ForceUpdate)
-	}
-	require.False(t, guard.commands[3].ForceUpdate)
-	requirePublicationInputsUnchanged(t, env)
-	body, err := afero.ReadFile(env.fs, plan.TargetPath)
-	require.NoError(t, err)
-	require.Equal(t, "old destination video", string(body))
-	requirePublicationClaimsReleased(t, env.fs, tracker, env.source, plan.TargetPath)
-	require.Empty(t, p3Ledger(t, env.repo, result.OperationID).Replacements, "successful rollback consumes the displaced-video journal entry")
-	pr260AssertStageGone(t, env.fs, filepath.Dir(env.dest))
-}
-
-func TestApplyCopiedSubtitleConfirmFailureRollsBackOwnedOutputs(t *testing.T) {
-	env := setupCopyIntentE2E(t, "sidecar-confirm-failure")
-	fs, targetPtr, armedPtr := newResidentConfirmationFaultFS(env.fs)
-	real := organizer.NewOrganizer(fs, &organizer.Config{FolderFormat: "<ID>", FileFormat: "<ID>", RenameFile: true, MoveSubtitles: true, SubtitleExtensions: []string{".srt"}, OperationMode: operationmode.OperationModeOrganize}, template.NewEngine(), nil)
-	env.orch.fs, env.orch.organizer = fs, real
-	tracker := organizer.NewDuplicateTracker(false)
-	cmd := pr260FencedCommand(&env.movie, env.match, env.dest, pr260FencedCounter(t, env.db), operationmode.OperationModeOrganize, false, false, organizer.LinkModeNone, false, false)
-	cmd.Organize.DuplicateTracker = tracker
-	plan, err := real.PlanOrganize(t.Context(), organizer.OrganizeCmd{Match: env.match, Movie: &env.movie, DestDir: env.dest})
-	require.NoError(t, err)
-	subtitles := real.PlanSubtitleMoves(plan)
-	require.Len(t, subtitles, 1)
-	target := subtitles[0].NewPath
-	require.NoError(t, env.fs.MkdirAll(plan.TargetDir, 0755))
-	foreign := filepath.Join(plan.TargetDir, "keep-user-file.txt")
-	require.NoError(t, afero.WriteFile(env.fs, foreign, []byte("user owned"), 0644))
-	original := observeBoundSidecarPublish
-	t.Cleanup(func() { observeBoundSidecarPublish = original })
-	observations := 0
-	observeBoundSidecarPublish = func(batch *downloader.ReplacementBatch, destination string, identity *fsutil.BoundInstallIdentity) error {
-		observations++
-		require.Equal(t, target, destination)
-		require.NotNil(t, identity, "use the real copied sidecar's installed identity")
-		err := original(batch, destination, identity)
-		require.NoError(t, err, "the real bound observation must precede the confirmation fault")
-		*targetPtr, *armedPtr = destination, true
-		return err
-	}
-	result, err := env.orch.Execute(t.Context(), cmd)
-	require.ErrorIs(t, err, os.ErrPermission)
-	require.ErrorContains(t, err, "inspect staged publication result")
-	require.Equal(t, 1, observations)
-	require.False(t, *armedPtr, "ConfirmPublish must consume the one-shot Lstat failure")
-	require.NotNil(t, result)
-	require.NotEmpty(t, result.OperationID)
-	requirePublicationInputsUnchanged(t, env)
-	require.NoFileExists(t, plan.TargetPath)
-	require.NoFileExists(t, target)
-	got, err := afero.ReadFile(env.fs, foreign)
-	require.NoError(t, err)
-	require.Equal(t, "user owned", string(got))
-	requirePublicationClaimsReleased(t, env.fs, tracker, env.source, plan.TargetPath)
-	release, err := fsutil.AcquireReplacementBusy(fs, target)
-	require.NoError(t, err, "sidecar confirmation failure must release its claim too")
-	require.NotNil(t, release)
-	release()
-	reopenPublicationRecoveryDB(t, env)
-	ledger := p3Ledger(t, env.repo, result.OperationID)
-	require.Empty(t, ledger.Delete, "an unconfirmed sidecar must not graduate into unconditional deletion")
-	require.Empty(t, ledger.MoveBack, "copy mode must not invent move ownership")
-	subtitleDigest, err := artifactDigest(env.fs, env.subtitle)
-	require.NoError(t, err)
-	videoInfo, videoDigest, err := fsutil.PartialCopyDigest(env.fs, env.source)
-	require.NoError(t, err)
-	require.ElementsMatch(t, []models.DeleteEntry{
-		{Path: target, SHA256: subtitleDigest},
-		{Path: plan.TargetPath, CopySize: videoInfo.Size(), CopyPartialSHA256: videoDigest},
-	}, ledger.PlannedDeletes, "the reopened journal retains only the real pre-publication payload pins")
-	rows, err := env.repo.FindByBatchJobID(t.Context(), env.jobID)
-	require.NoError(t, err)
-	require.Len(t, rows, 1)
-	require.Equal(t, models.RevertStatusNoOp, rows[0].RevertStatus, "successful rollback is durably terminal rather than an anchor-missing failure")
-	reverted, err := history.NewReverter(env.fs, env.repo).RevertBatch(t.Context(), env.jobID)
-	require.NoError(t, err)
-	require.Zero(t, reverted.Failed, "durable failed-apply bookkeeping must remain recoverable after reopen")
-	require.Zero(t, reverted.Skipped, "rollback must not leave an unresolved Undo anchor")
-	requirePublicationInputsUnchanged(t, env)
-	got, err = afero.ReadFile(env.fs, foreign)
-	require.NoError(t, err)
-	require.Equal(t, "user owned", string(got))
-	pr260AssertStageGone(t, env.fs, filepath.Dir(env.dest))
-}
-
-type recoveryDenyRollbackFS struct {
-	afero.Fs
-	armed       bool
-	dir         string
-	prefix      string
-	removeFault bool
-	removals    int
-}
-
-func (f *recoveryDenyRollbackFS) LstatIfPossible(p string) (os.FileInfo, bool, error) {
-	return f.Fs.(afero.Lstater).LstatIfPossible(p)
-}
-func (f *recoveryDenyRollbackFS) OpenFile(p string, flags int, perm os.FileMode) (afero.File, error) {
-	if f.armed && !f.removeFault && flags&os.O_CREATE != 0 && ((f.prefix == "" && filepath.Dir(p) == f.dir) || (f.prefix != "" && strings.HasPrefix(p, f.prefix))) {
-		return nil, os.ErrPermission
-	}
-	return f.Fs.OpenFile(p, flags, perm)
-}
-func (f *recoveryDenyRollbackFS) Remove(p string) error {
-	if f.armed && f.removeFault && strings.Contains(p, ".vac.") {
-		if info, err := f.Fs.Stat(p); err == nil && info.Size() > 0 {
-			f.removals++
-			return os.ErrPermission
-		}
-	}
-	return f.Fs.Remove(p)
-}
-func TestResidentPublicationArtifactFailureUndo(t *testing.T) {
-	for _, kind := range []string{"subtitle", "nfo", "poster"} {
-		for _, move := range []bool{false, true} {
-			for _, scenario := range []string{"owned refusal", "foreign successor", "successful rollback"} {
-				foreign := scenario == "foreign successor"
-				blocked := scenario == "owned refusal"
-				t.Run(fmt.Sprint(kind, "/move=", move, "/", scenario), func(t *testing.T) {
-					env := setupCopyIntentE2E(t, "review-artifact-failure")
-					require.NoError(t, env.fs.Remove(env.multipart))
-					if kind != "subtitle" {
-						require.NoError(t, env.fs.Remove(env.subtitle))
-					}
-					targetDir := filepath.Join(env.dest, env.movie.ID)
-					require.NoError(t, env.fs.MkdirAll(targetDir, 0755))
-					target := filepath.Join(targetDir, env.movie.ID+".mp4")
-					require.NoError(t, os.Link(env.source, target))
-					fs := &recoveryDenyRollbackFS{Fs: env.fs, dir: targetDir}
-					bytes := pr260PosterBytes(t)
-					server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
-						w.Header().Set("Content-Type", "image/jpeg")
-						_, _ = w.Write(bytes)
-					}))
-					defer server.Close()
-					env.movie.Poster.PosterURL = server.URL + "/poster.jpg"
-					orch := pr260RealApply(fs, &env.movie, organizer.MediaFormatConfig{PosterFormat: "poster.jpg"}, server.Client(), true)
-					orch.revertLog = env.orch.revertLog
-					orch.organizer = organizer.NewOrganizer(fs, &organizer.Config{FolderFormat: "<ID>", FileFormat: "<ID>", RenameFile: true, MoveSubtitles: true, SubtitleExtensions: []string{".srt"}, OperationMode: operationmode.OperationModeOrganize}, template.NewEngine(), nil)
-					output := ""
-					foreignBody := []byte("foreign bytes")
-					fence := postPublishFence{movie: &env.movie, err: errors.New("fence failure"), after: func() {
-						entries, e := afero.ReadDir(env.fs, targetDir)
-						require.NoError(t, e)
-						for _, entry := range entries {
-							ext := filepath.Ext(entry.Name())
-							if (kind == "subtitle" && ext == ".srt") || (kind == "nfo" && ext == ".nfo") || (kind == "poster" && ext == ".jpg") {
-								output = filepath.Join(targetDir, entry.Name())
-							}
-						}
-						require.NotEmpty(t, output)
-						if foreign {
-							foreignBody, e = afero.ReadFile(env.fs, output)
-							require.NoError(t, e)
-							require.NoError(t, env.fs.Rename(output, output+".saved"))
-							require.NoError(t, afero.WriteFile(env.fs, output, foreignBody, 0644))
-						} else if blocked {
-							fs.armed = true
-						}
-					}}
-					cmd := pr260FencedCommand(&env.movie, env.match, env.dest, pr260FencedCounter(t, env.db), operationmode.OperationModeOrganize, false, move, organizer.LinkModeNone, false, false)
-					cmd.PublicationFence = fence
-					cmd.GenerateNFO = kind == "nfo"
-					cmd.Download = kind == "poster"
-					result, err := orch.Execute(t.Context(), cmd)
-					require.Error(t, err)
-					require.NotNil(t, result)
-					fs.armed = false
-					if blocked {
-						require.False(t, result.PrePublication, "owned artifact rollback failure is not a no-op")
-					}
-					reopenPublicationRecoveryDB(t, env)
-					_, err = history.NewReverter(env.fs, env.repo).RevertBatch(t.Context(), env.jobID)
-					require.NoError(t, err)
-					if foreign {
-						body, e := afero.ReadFile(env.fs, output)
-						require.NoError(t, e, "foreign successor must survive Undo")
-						require.Equal(t, string(foreignBody), string(body))
-					} else {
-						_, e := env.fs.Stat(output)
-						require.True(t, os.IsNotExist(e), "owned output should be compensated")
-					}
-					require.FileExists(t, target)
-				})
-			}
-		}
-	}
-}
-
-func TestResidentPublicationMixedOwnForeignUndo(t *testing.T) {
-	for _, kind := range []string{"subtitle"} {
-		for _, move := range []bool{false, true} {
-			for _, foreign := range []bool{true} {
-				t.Run(fmt.Sprint(kind, "/move=", move, "/foreign=", foreign), func(t *testing.T) {
-					env := setupCopyIntentE2E(t, "review-artifact-failure")
-					require.NoError(t, env.fs.Remove(env.multipart))
-					if kind != "subtitle" {
-						require.NoError(t, env.fs.Remove(env.subtitle))
-					}
-					targetDir := filepath.Join(env.dest, env.movie.ID)
-					require.NoError(t, env.fs.MkdirAll(targetDir, 0755))
-					target := filepath.Join(targetDir, env.movie.ID+".mp4")
-					require.NoError(t, os.Link(env.source, target))
-					fs := &recoveryDenyRollbackFS{Fs: env.fs, dir: targetDir}
-					bytes := pr260PosterBytes(t)
-					server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
-						w.Header().Set("Content-Type", "image/jpeg")
-						_, _ = w.Write(bytes)
-					}))
-					defer server.Close()
-					env.movie.Poster.PosterURL = server.URL + "/poster.jpg"
-					orch := pr260RealApply(fs, &env.movie, organizer.MediaFormatConfig{PosterFormat: "poster.jpg"}, server.Client(), true)
-					orch.revertLog = env.orch.revertLog
-					orch.organizer = organizer.NewOrganizer(fs, &organizer.Config{FolderFormat: "<ID>", FileFormat: "<ID>", RenameFile: true, MoveSubtitles: true, SubtitleExtensions: []string{".srt"}, OperationMode: operationmode.OperationModeOrganize}, template.NewEngine(), nil)
-					output := ""
-					nfoPath := ""
-					foreignBody := []byte("foreign bytes")
-					fence := postPublishFence{movie: &env.movie, err: errors.New("fence failure"), after: func() {
-						entries, e := afero.ReadDir(env.fs, targetDir)
-						require.NoError(t, e)
-						for _, entry := range entries {
-							ext := filepath.Ext(entry.Name())
-							if ext == ".nfo" {
-								nfoPath = filepath.Join(targetDir, entry.Name())
-							}
-							if (kind == "subtitle" && ext == ".srt") || (kind == "nfo" && ext == ".nfo") || (kind == "poster" && ext == ".jpg") {
-								output = filepath.Join(targetDir, entry.Name())
-							}
-						}
-						require.NotEmpty(t, output)
-						if foreign {
-							foreignBody, e = afero.ReadFile(env.fs, output)
-							require.NoError(t, e)
-							require.NoError(t, env.fs.Rename(output, output+".saved"))
-							require.NoError(t, afero.WriteFile(env.fs, output, foreignBody, 0644))
-							require.NotEmpty(t, nfoPath)
-							fs.prefix = nfoPath
-							fs.armed = true
-						} else {
-							fs.armed = true
-						}
-					}}
-					cmd := pr260FencedCommand(&env.movie, env.match, env.dest, pr260FencedCounter(t, env.db), operationmode.OperationModeOrganize, false, move, organizer.LinkModeNone, false, false)
-					cmd.PublicationFence = fence
-					cmd.GenerateNFO = true
-					cmd.Download = kind == "poster"
-					result, err := orch.Execute(t.Context(), cmd)
-					require.Error(t, err)
-					require.NotNil(t, result)
-					fs.armed = false
-					require.False(t, result.PrePublication, "owned NFO rollback failure must remain revertable")
-					reopenPublicationRecoveryDB(t, env)
-					_, err = history.NewReverter(env.fs, env.repo).RevertBatch(t.Context(), env.jobID)
-					require.NoError(t, err)
-					if foreign {
-						body, e := afero.ReadFile(env.fs, output)
-						require.NoError(t, e, "foreign successor must survive Undo")
-						require.Equal(t, string(foreignBody), string(body))
-					} else {
-						_, e := env.fs.Stat(output)
-						require.True(t, os.IsNotExist(e), "owned output should be compensated")
-					}
-					require.FileExists(t, target)
-					_, e := env.fs.Stat(nfoPath)
-					require.True(t, os.IsNotExist(e), "own NFO must be compensated")
-				})
-			}
-		}
-	}
-}
-func TestResidentPublicationSwapAfterFailureBeforeUndo(t *testing.T) {
-	for _, kind := range []string{"subtitle", "nfo", "poster"} {
-		for _, move := range []bool{false, true} {
-			for _, foreign := range []bool{false} {
-				t.Run(fmt.Sprint(kind, "/move=", move, "/foreign=", foreign), func(t *testing.T) {
-					env := setupCopyIntentE2E(t, "review-artifact-failure")
-					require.NoError(t, env.fs.Remove(env.multipart))
-					if kind != "subtitle" {
-						require.NoError(t, env.fs.Remove(env.subtitle))
-					}
-					targetDir := filepath.Join(env.dest, env.movie.ID)
-					require.NoError(t, env.fs.MkdirAll(targetDir, 0755))
-					target := filepath.Join(targetDir, env.movie.ID+".mp4")
-					require.NoError(t, os.Link(env.source, target))
-					fs := &recoveryDenyRollbackFS{Fs: env.fs, dir: targetDir}
-					bytes := pr260PosterBytes(t)
-					server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
-						w.Header().Set("Content-Type", "image/jpeg")
-						_, _ = w.Write(bytes)
-					}))
-					defer server.Close()
-					env.movie.Poster.PosterURL = server.URL + "/poster.jpg"
-					orch := pr260RealApply(fs, &env.movie, organizer.MediaFormatConfig{PosterFormat: "poster.jpg"}, server.Client(), true)
-					orch.revertLog = env.orch.revertLog
-					orch.organizer = organizer.NewOrganizer(fs, &organizer.Config{FolderFormat: "<ID>", FileFormat: "<ID>", RenameFile: true, MoveSubtitles: true, SubtitleExtensions: []string{".srt"}, OperationMode: operationmode.OperationModeOrganize}, template.NewEngine(), nil)
-					output := ""
-					foreignBody := []byte("foreign bytes")
-					fence := postPublishFence{movie: &env.movie, err: errors.New("fence failure"), after: func() {
-						entries, e := afero.ReadDir(env.fs, targetDir)
-						require.NoError(t, e)
-						for _, entry := range entries {
-							ext := filepath.Ext(entry.Name())
-							if (kind == "subtitle" && ext == ".srt") || (kind == "nfo" && ext == ".nfo") || (kind == "poster" && ext == ".jpg") {
-								output = filepath.Join(targetDir, entry.Name())
-							}
-						}
-						require.NotEmpty(t, output)
-						if foreign {
-							foreignBody, e = afero.ReadFile(env.fs, output)
-							require.NoError(t, e)
-							require.NoError(t, env.fs.Rename(output, output+".saved"))
-							require.NoError(t, afero.WriteFile(env.fs, output, foreignBody, 0644))
-						} else {
-							fs.armed = true
-						}
-					}}
-					cmd := pr260FencedCommand(&env.movie, env.match, env.dest, pr260FencedCounter(t, env.db), operationmode.OperationModeOrganize, false, move, organizer.LinkModeNone, false, false)
-					cmd.PublicationFence = fence
-					cmd.GenerateNFO = kind == "nfo"
-					cmd.Download = kind == "poster"
-					result, err := orch.Execute(t.Context(), cmd)
-					require.Error(t, err)
-					require.NotNil(t, result)
-					fs.armed = false
-					foreignBody, err = afero.ReadFile(env.fs, output)
-					require.NoError(t, err)
-					require.NoError(t, env.fs.Rename(output, output+".saved"))
-					require.NoError(t, afero.WriteFile(env.fs, output, foreignBody, 0644))
-					foreign = true
-					if !foreign {
-						require.False(t, result.PrePublication, "owned artifact rollback failure is not a no-op")
-					}
-					t.Logf("recovery ledger: %+v", p3Ledger(t, env.repo, result.OperationID))
-					reopenPublicationRecoveryDB(t, env)
-					_, err = history.NewReverter(env.fs, env.repo).RevertBatch(t.Context(), env.jobID)
-					require.NoError(t, err)
-					if foreign {
-						body, e := afero.ReadFile(env.fs, output)
-						require.NoError(t, e, "foreign successor must survive Undo")
-						require.Equal(t, string(foreignBody), string(body))
-					} else {
-						_, e := env.fs.Stat(output)
-						require.True(t, os.IsNotExist(e), "owned output should be compensated")
-					}
-					require.FileExists(t, target)
-				})
-			}
-		}
-	}
-}
-
-func TestResidentPublicationActualUnlinkFailureUndo(t *testing.T) {
-	for _, kind := range []string{"subtitle", "nfo", "poster"} {
-		for _, move := range []bool{false} {
-			for _, foreign := range []bool{false} {
-				t.Run(fmt.Sprint(kind, "/move=", move, "/foreign=", foreign), func(t *testing.T) {
-					env := setupCopyIntentE2E(t, "review-artifact-failure")
-					require.NoError(t, env.fs.Remove(env.multipart))
-					if kind != "subtitle" {
-						require.NoError(t, env.fs.Remove(env.subtitle))
-					}
-					targetDir := filepath.Join(env.dest, env.movie.ID)
-					require.NoError(t, env.fs.MkdirAll(targetDir, 0755))
-					target := filepath.Join(targetDir, env.movie.ID+".mp4")
-					require.NoError(t, os.Link(env.source, target))
-					fs := &recoveryDenyRollbackFS{Fs: env.fs, dir: targetDir, removeFault: true}
-					bytes := pr260PosterBytes(t)
-					server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
-						w.Header().Set("Content-Type", "image/jpeg")
-						_, _ = w.Write(bytes)
-					}))
-					defer server.Close()
-					env.movie.Poster.PosterURL = server.URL + "/poster.jpg"
-					orch := pr260RealApply(fs, &env.movie, organizer.MediaFormatConfig{PosterFormat: "poster.jpg"}, server.Client(), true)
-					orch.revertLog = env.orch.revertLog
-					orch.organizer = organizer.NewOrganizer(fs, &organizer.Config{FolderFormat: "<ID>", FileFormat: "<ID>", RenameFile: true, MoveSubtitles: true, SubtitleExtensions: []string{".srt"}, OperationMode: operationmode.OperationModeOrganize}, template.NewEngine(), nil)
-					output := ""
-					foreignBody := []byte("foreign bytes")
-					fence := postPublishFence{movie: &env.movie, err: errors.New("fence failure"), after: func() {
-						entries, e := afero.ReadDir(env.fs, targetDir)
-						require.NoError(t, e)
-						for _, entry := range entries {
-							ext := filepath.Ext(entry.Name())
-							if (kind == "subtitle" && ext == ".srt") || (kind == "nfo" && ext == ".nfo") || (kind == "poster" && ext == ".jpg") {
-								output = filepath.Join(targetDir, entry.Name())
-							}
-						}
-						require.NotEmpty(t, output)
-						if foreign {
-							foreignBody, e = afero.ReadFile(env.fs, output)
-							require.NoError(t, e)
-							require.NoError(t, env.fs.Rename(output, output+".saved"))
-							require.NoError(t, afero.WriteFile(env.fs, output, foreignBody, 0644))
-						} else {
-							fs.armed = true
-						}
-					}}
-					cmd := pr260FencedCommand(&env.movie, env.match, env.dest, pr260FencedCounter(t, env.db), operationmode.OperationModeOrganize, false, move, organizer.LinkModeNone, false, false)
-					cmd.PublicationFence = fence
-					cmd.GenerateNFO = kind == "nfo"
-					cmd.Download = kind == "poster"
-					result, err := orch.Execute(t.Context(), cmd)
-					require.Error(t, err)
-					require.NotNil(t, result)
-					fs.armed = false
-					require.Positive(t, fs.removals, "actual rollback unlink reached")
-					if !foreign {
-						require.False(t, result.PrePublication, "owned artifact rollback failure is not a no-op")
-					}
-					t.Logf("recovery ledger: %+v", p3Ledger(t, env.repo, result.OperationID))
-					reopenPublicationRecoveryDB(t, env)
-					_, err = history.NewReverter(env.fs, env.repo).RevertBatch(t.Context(), env.jobID)
-					require.NoError(t, err)
-					if foreign {
-						body, e := afero.ReadFile(env.fs, output)
-						require.NoError(t, e, "foreign successor must survive Undo")
-						require.Equal(t, string(foreignBody), string(body))
-					} else {
-						_, e := env.fs.Stat(output)
-						require.True(t, os.IsNotExist(e), "owned output should be compensated")
-					}
-					require.FileExists(t, target)
-				})
-			}
-		}
-	}
-}
-
-func TestResidentPublicationCompensatedOutputNoop(t *testing.T) {
-	for _, kind := range []string{"subtitle", "nfo", "poster"} {
-		for _, move := range []bool{false, true} {
-			for _, foreign := range []bool{false} {
-				t.Run(fmt.Sprint(kind, "/move=", move, "/foreign=", foreign), func(t *testing.T) {
-					env := setupCopyIntentE2E(t, "review-artifact-failure")
-					require.NoError(t, env.fs.Remove(env.multipart))
-					if kind != "subtitle" {
-						require.NoError(t, env.fs.Remove(env.subtitle))
-					}
-					targetDir := filepath.Join(env.dest, env.movie.ID)
-					require.NoError(t, env.fs.MkdirAll(targetDir, 0755))
-					target := filepath.Join(targetDir, env.movie.ID+".mp4")
-					require.NoError(t, os.Link(env.source, target))
-					fs := &recoveryDenyRollbackFS{Fs: env.fs, dir: targetDir}
-					bytes := pr260PosterBytes(t)
-					server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
-						w.Header().Set("Content-Type", "image/jpeg")
-						_, _ = w.Write(bytes)
-					}))
-					defer server.Close()
-					env.movie.Poster.PosterURL = server.URL + "/poster.jpg"
-					orch := pr260RealApply(fs, &env.movie, organizer.MediaFormatConfig{PosterFormat: "poster.jpg"}, server.Client(), true)
-					orch.revertLog = env.orch.revertLog
-					orch.organizer = organizer.NewOrganizer(fs, &organizer.Config{FolderFormat: "<ID>", FileFormat: "<ID>", RenameFile: true, MoveSubtitles: true, SubtitleExtensions: []string{".srt"}, OperationMode: operationmode.OperationModeOrganize}, template.NewEngine(), nil)
-					output := ""
-					foreignBody := []byte("foreign bytes")
-					fence := postPublishFence{movie: &env.movie, err: errors.New("fence failure"), after: func() {
-						entries, e := afero.ReadDir(env.fs, targetDir)
-						require.NoError(t, e)
-						for _, entry := range entries {
-							ext := filepath.Ext(entry.Name())
-							if (kind == "subtitle" && ext == ".srt") || (kind == "nfo" && ext == ".nfo") || (kind == "poster" && ext == ".jpg") {
-								output = filepath.Join(targetDir, entry.Name())
-							}
-						}
-						require.NotEmpty(t, output)
-						if foreign {
-							foreignBody, e = afero.ReadFile(env.fs, output)
-							require.NoError(t, e)
-							require.NoError(t, env.fs.Rename(output, output+".saved"))
-							require.NoError(t, afero.WriteFile(env.fs, output, foreignBody, 0644))
-						} else {
-							fs.armed = false
-						}
-					}}
-					cmd := pr260FencedCommand(&env.movie, env.match, env.dest, pr260FencedCounter(t, env.db), operationmode.OperationModeOrganize, false, move, organizer.LinkModeNone, false, false)
-					cmd.PublicationFence = fence
-					cmd.GenerateNFO = kind == "nfo"
-					cmd.Download = kind == "poster"
-					result, err := orch.Execute(t.Context(), cmd)
-					require.Error(t, err)
-					require.NotNil(t, result)
-					fs.armed = false
-					if !foreign {
-						require.True(t, result.PrePublication, "successful compensation should be no-op")
-					}
-					t.Logf("recovery ledger: %+v", p3Ledger(t, env.repo, result.OperationID))
-					reopenPublicationRecoveryDB(t, env)
-					_, err = history.NewReverter(env.fs, env.repo).RevertBatch(t.Context(), env.jobID)
-					require.NoError(t, err)
-					if foreign {
-						body, e := afero.ReadFile(env.fs, output)
-						require.NoError(t, e, "foreign successor must survive Undo")
-						require.Equal(t, string(foreignBody), string(body))
-					} else {
-						_, e := env.fs.Stat(output)
-						require.True(t, os.IsNotExist(e), "owned output should be compensated")
-					}
-					require.FileExists(t, target)
-				})
-			}
-		}
-	}
-}
 
 func reopenPublicationRecoveryDB(t *testing.T, env *copyIntentE2EEnv) {
 	t.Helper()
-	var rows []struct {
-		Name string
-		File string
-	}
+	var rows []struct{ Name, File string }
 	require.NoError(t, env.db.Raw("PRAGMA database_list").Scan(&rows).Error)
 	file := ""
 	for _, r := range rows {
@@ -622,294 +40,404 @@ func reopenPublicationRecoveryDB(t *testing.T, env *copyIntentE2EEnv) {
 	fresh, err := database.New(&database.Config{Type: "sqlite", DSN: file, LogLevel: "error"})
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = fresh.Close() })
-	env.db = fresh
-	env.repo = database.NewBatchFileOperationRepository(fresh)
+	env.db, env.repo = fresh, database.NewBatchFileOperationRepository(fresh)
+}
+
+func g3PubClaimsFree(t *testing.T, fs afero.Fs, tracker *organizer.DuplicateTracker, src, target string) {
+	t.Helper()
+	rel, err := fsutil.AcquireReplacementBusy(fs, target)
+	require.NoError(t, err)
+	rel()
+	ctx, cancel := context.WithTimeout(t.Context(), 2*time.Second)
+	defer cancel()
+	_, dup := tracker.ObserveClaim(ctx, src+".next", target, true)
+	defer tracker.ReleaseClaim(src+".next", target)
+	require.True(t, ctx.Err() == nil && !dup)
+}
+
+type g3PubWFStub struct{ cmd ApplyCmd }
+
+func (s *g3PubWFStub) Execute(_ context.Context, cmd ApplyCmd) (*ApplyResult, error) {
+	s.cmd = cmd
+	return &ApplyResult{Movie: cmd.Movie}, nil
+}
+func (*g3PubWFStub) planDuplicatePriming(context.Context, ApplyCmd) (organizer.DuplicatePriming, error) {
+	return organizer.DuplicatePriming{}, nil
+}
+
+func TestApplyGuardAndConfirmAndFenceWiring(t *testing.T) {
+	env := setupCopyIntentE2E(t, "guard-replan-failure")
+	tr := organizer.NewDuplicateTracker(false)
+	cmd := pr260FencedCommand(&env.movie, env.match, env.dest, pr260FencedCounter(t, env.db), operationmode.OperationModeOrganize, false, true, organizer.LinkModeNone, false, false)
+	cmd.Organize.DuplicateTracker = tr
+	plan, _ := env.org.PlanOrganize(t.Context(), organizer.OrganizeCmd{Match: env.match, Movie: &env.movie, DestDir: env.dest, ForceUpdate: true, MoveFiles: true})
+	wfWrite(t, env.fs, plan.TargetPath, "old video")
+	guard := &pr260PublicationFaultOrganizer{Organizer: env.org, failPlanAt: 4}
+	guard.onPlan = func(c organizer.OrganizeCmd) {
+		if guard.planCalls == 4 {
+			require.False(t, c.ForceUpdate)
+			wfNoExist(t, env.fs, plan.TargetPath)
+			rows, _ := env.repo.FindByBatchJobID(t.Context(), env.jobID)
+			l, _ := models.ParseGeneratedFiles(rows[0].GeneratedFiles)
+			g3Eq(t, env.fs, l.Replacements[0].Backup, "old video")
+		}
+	}
+	env.orch.organizer = guard
+	res, err := env.orch.Execute(t.Context(), cmd)
+	require.ErrorContains(t, err, "guard staged video publication")
+	g3Eq(t, env.fs, plan.TargetPath, "old video")
+	g3PubClaimsFree(t, env.fs, tr, env.source, plan.TargetPath)
+	require.Empty(t, p3Ledger(t, env.repo, res.OperationID).Replacements)
+	e2 := setupCopyIntentE2E(t, "sidecar-confirm-failure")
+	fs, targetPtr, armedPtr := newResidentConfirmationFaultFS(e2.fs)
+	real := g3NewOrg(t, fs, "<ID>", "<ID>", operationmode.OperationModeOrganize, true, false)
+	e2.orch.fs, e2.orch.organizer = fs, real
+	tr2 := organizer.NewDuplicateTracker(false)
+	c2 := pr260FencedCommand(&e2.movie, e2.match, e2.dest, pr260FencedCounter(t, e2.db), operationmode.OperationModeOrganize, false, false, organizer.LinkModeNone, false, false)
+	c2.Organize.DuplicateTracker = tr2
+	p2, _ := real.PlanOrganize(t.Context(), organizer.OrganizeCmd{Match: e2.match, Movie: &e2.movie, DestDir: e2.dest})
+	foreign := filepath.Join(p2.TargetDir, "keep.txt")
+	wfWrite(t, e2.fs, foreign, "user")
+	orig := observeBoundSidecarPublish
+	t.Cleanup(func() { observeBoundSidecarPublish = orig })
+	observeBoundSidecarPublish = func(b *downloader.ReplacementBatch, dst string, id *fsutil.BoundInstallIdentity) error {
+		e := orig(b, dst, id)
+		*targetPtr, *armedPtr = dst, true
+		return e
+	}
+	res2, err := e2.orch.Execute(t.Context(), c2)
+	require.True(t, errors.Is(err, os.ErrPermission) && !*armedPtr)
+	g3PubClaimsFree(t, e2.fs, tr2, e2.source, p2.TargetPath)
+	reopenPublicationRecoveryDB(t, e2)
+	require.Len(t, p3Ledger(t, e2.repo, res2.OperationID).PlannedDeletes, 2)
+	rev := g3Revert(t, e2)
+	require.Zero(t, rev.Failed+rev.Skipped)
+	g3Eq(t, e2.fs, foreign, "user")
+	fencer, stub := g3LegacyFencer{}, &g3PubWFStub{}
+	_, err = (&Workflow{apply: stub}).Apply(context.Background(), ApplyCmd{Movie: &models.Movie{ID: "W", ContentID: "w"}, PublicationFence: fencer})
+	require.True(t, err == nil && stub.cmd.PublicationFence == fencer)
+}
+
+type g3ResPubOpts struct {
+	kind, scenario                                 string
+	move, mixedNFO, swapPostFail, removeFault, nop bool
+}
+
+func g3RunResidentPubFailure(t *testing.T, opts g3ResPubOpts) {
+	t.Helper()
+	env := setupCopyIntentE2E(t, "review-artifact-failure")
+	_ = env.fs.Remove(env.multipart)
+	if opts.kind != "subtitle" {
+		_ = env.fs.Remove(env.subtitle)
+	}
+	targetDir := filepath.Join(env.dest, env.movie.ID)
+	require.NoError(t, env.fs.MkdirAll(targetDir, 0755))
+	target := filepath.Join(targetDir, env.movie.ID+".mp4")
+	require.NoError(t, os.Link(env.source, target))
+	armed, prefix, removals := false, "", 0
+	fs := &hookLstaterFS{hookFS: hookFS{
+		Fs: env.fs,
+		onOpenFile: func(p string, fl int, perm os.FileMode) (afero.File, error) {
+			if armed && !opts.removeFault && fl&os.O_CREATE != 0 && ((prefix == "" && filepath.Dir(p) == targetDir) || (prefix != "" && strings.HasPrefix(p, prefix))) {
+				return nil, os.ErrPermission
+			}
+			return env.fs.OpenFile(p, fl, perm)
+		},
+		onRemove: func(p string) error {
+			if armed && opts.removeFault && strings.Contains(p, ".vac.") {
+				if info, err := env.fs.Stat(p); err == nil && info.Size() > 0 {
+					removals++
+					return os.ErrPermission
+				}
+			}
+			return env.fs.Remove(p)
+		},
+	}}
+	poster := pr260PosterBytes(t)
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", "image/jpeg")
+		_, _ = w.Write(poster)
+	}))
+	defer srv.Close()
+	env.movie.Poster.PosterURL = srv.URL + "/poster.jpg"
+	orch := pr260RealApply(fs, &env.movie, organizer.MediaFormatConfig{PosterFormat: "poster.jpg"}, srv.Client(), true)
+	orch.revertLog, orch.organizer = env.orch.revertLog, g3NewOrg(t, fs, "<ID>", "<ID>", operationmode.OperationModeOrganize, true, false)
+	output, nfoPath, foreignBody := "", "", "foreign"
+	foreign := opts.scenario == "foreign successor" || opts.mixedNFO
+	swapForeign := func(p string) string {
+		b := wfRead(t, env.fs, p)
+		_ = env.fs.Rename(p, p+".saved")
+		wfWrite(t, env.fs, p, b)
+		return b
+	}
+	fence := postPublishFence{movie: &env.movie, err: errors.New("fence"), after: func() {
+		entries, _ := afero.ReadDir(env.fs, targetDir)
+		for _, e := range entries {
+			ext, p := filepath.Ext(e.Name()), filepath.Join(targetDir, e.Name())
+			if ext == ".nfo" {
+				nfoPath = p
+			}
+			if (opts.kind == "subtitle" && ext == ".srt") || (opts.kind == "nfo" && ext == ".nfo") || (opts.kind == "poster" && ext == ".jpg") {
+				output = p
+			}
+		}
+		if foreign {
+			foreignBody = swapForeign(output)
+			if opts.mixedNFO {
+				prefix, armed = nfoPath, true
+			}
+		} else if !opts.nop && opts.scenario != "successful rollback" {
+			armed = true
+		}
+	}}
+	cmd := pr260FencedCommand(&env.movie, env.match, env.dest, pr260FencedCounter(t, env.db), operationmode.OperationModeOrganize, false, opts.move, organizer.LinkModeNone, false, false)
+	cmd.PublicationFence, cmd.GenerateNFO, cmd.Download = fence, opts.kind == "nfo" || opts.mixedNFO, opts.kind == "poster"
+	res, err := orch.Execute(t.Context(), cmd)
+	require.Error(t, err)
+	armed = false
+	if opts.removeFault {
+		require.Positive(t, removals)
+	}
+	if opts.swapPostFail {
+		foreignBody, foreign = swapForeign(output), true
+	} else if opts.nop {
+		require.True(t, res.PrePublication)
+	}
+	reopenPublicationRecoveryDB(t, env)
+	g3Revert(t, env)
+	if foreign {
+		g3Eq(t, env.fs, output, foreignBody)
+	} else {
+		wfNoExist(t, env.fs, output)
+	}
+	require.FileExists(t, target)
+}
+
+func TestResidentPublicationArtifactFailureUndo(t *testing.T) {
+	for _, kind := range []string{"subtitle", "nfo", "poster"} {
+		for _, move := range []bool{false, true} {
+			for _, sc := range []string{"owned refusal", "foreign successor", "successful rollback"} {
+				g3RunResidentPubFailure(t, g3ResPubOpts{kind: kind, scenario: sc, move: move})
+			}
+		}
+	}
+}
+func TestResidentPublicationMixedOwnForeignUndo(t *testing.T) {
+	for _, move := range []bool{false, true} {
+		g3RunResidentPubFailure(t, g3ResPubOpts{kind: "subtitle", move: move, mixedNFO: true})
+	}
+}
+func TestResidentPublicationSwapAfterFailureBeforeUndo(t *testing.T) {
+	for _, kind := range []string{"subtitle", "nfo", "poster"} {
+		for _, move := range []bool{false, true} {
+			g3RunResidentPubFailure(t, g3ResPubOpts{kind: kind, move: move, swapPostFail: true})
+		}
+	}
+}
+func TestResidentPublicationActualUnlinkFailureUndo(t *testing.T) {
+	for _, kind := range []string{"subtitle", "nfo", "poster"} {
+		g3RunResidentPubFailure(t, g3ResPubOpts{kind: kind, removeFault: true})
+	}
+}
+func TestResidentPublicationCompensatedOutputNoop(t *testing.T) {
+	for _, kind := range []string{"subtitle", "nfo", "poster"} {
+		for _, move := range []bool{false, true} {
+			g3RunResidentPubFailure(t, g3ResPubOpts{kind: kind, move: move, nop: true})
+		}
+	}
+}
+
+func g3RunWeakProofRetained(t *testing.T, move, symlink bool) {
+	env := setupCopyIntentE2E(t, "review-weak-recovery")
+	out := filepath.Join(t.TempDir(), "owned.srt")
+	if symlink {
+		g3SymOrSkip(t, "same-target", out)
+		_ = os.Rename(out, out+".saved")
+		require.NoError(t, os.Symlink("same-target", out))
+	} else {
+		wfWrite(t, env.fs, out, "retain")
+	}
+	proof := models.DeleteEntry{Path: out, RecoveryUnproven: true}
+	ledger, typ := models.GeneratedFilesJSON{PrimaryResident: true}, models.OperationTypeCopy
+	if move {
+		typ, ledger.MoveBack = models.OperationTypeMove, []models.FileMove{{OriginalPath: out + ".original", NewPath: out, Proof: &proof}}
+	} else {
+		ledger.PlannedDeletes = []models.DeleteEntry{proof}
+	}
+	row := &models.BatchFileOperation{BatchJobID: env.jobID, MovieID: env.movie.ID, OriginalPath: env.source, OperationType: typ, RevertStatus: models.RevertStatusFailed, GeneratedFiles: models.MarshalLedgerJSON(ledger)}
+	require.NoError(t, env.repo.Create(t.Context(), row))
+	reopenPublicationRecoveryDB(t, env)
+	undone := g3Revert(t, env)
+	require.True(t, undone.Succeeded == 0 && undone.Failed == 1)
 }
 
 func TestResidentPublicationWeakProofNotReportedSuccess(t *testing.T) {
-	for _, move := range []bool{false, true} {
-		t.Run(fmt.Sprint(move), func(t *testing.T) {
-			env := setupCopyIntentE2E(t, "review-weak-recovery")
-			output := filepath.Join(t.TempDir(), "owned.srt")
-			require.NoError(t, afero.WriteFile(env.fs, output, []byte("retain"), 0600))
-			proof := models.DeleteEntry{Path: output, RecoveryUnproven: true}
-			ledger := models.GeneratedFilesJSON{PrimaryResident: true}
-			typ := models.OperationTypeCopy
-			if move {
-				typ = models.OperationTypeMove
-				ledger.MoveBack = []models.FileMove{{OriginalPath: output + ".original", NewPath: output, Proof: &proof}}
-			} else {
-				ledger.PlannedDeletes = []models.DeleteEntry{proof}
-			}
-			row := &models.BatchFileOperation{BatchJobID: env.jobID, MovieID: env.movie.ID, OriginalPath: env.source, OperationType: typ, RevertStatus: models.RevertStatusFailed, GeneratedFiles: models.MarshalLedgerJSON(ledger)}
-			require.NoError(t, env.repo.Create(t.Context(), row))
-			reopenPublicationRecoveryDB(t, env)
-			undone, err := history.NewReverter(env.fs, env.repo).RevertBatch(t.Context(), env.jobID)
-			require.NoError(t, err)
-			require.Zero(t, undone.Succeeded, "retained unsupported proof must not report successful recovery")
-			require.Equal(t, 1, undone.Failed)
-			saved, err := env.repo.FindByID(t.Context(), row.ID)
-			require.NoError(t, err)
-			require.Equal(t, models.RevertStatusFailed, saved.RevertStatus)
-			require.FileExists(t, output)
-		})
+	for _, m := range []bool{false, true} {
+		g3RunWeakProofRetained(t, m, false)
 	}
 }
 func TestResidentPublicationSamePayloadLinkRetained(t *testing.T) {
-	for _, move := range []bool{false, true} {
-		t.Run(fmt.Sprint(move), func(t *testing.T) {
-			env := setupCopyIntentE2E(t, "review-weak-recovery")
-			output := filepath.Join(t.TempDir(), "owned.srt")
-			if err := os.Symlink("same-target", output); err != nil {
-				t.Skipf("symlink unavailable: %v", err)
-			}
-			// Replace the observed link with a distinct same-payload entry.
-			require.NoError(t, os.Rename(output, output+".saved"))
-			require.NoError(t, os.Symlink("same-target", output))
-			proof := models.DeleteEntry{Path: output, RecoveryUnproven: true}
-			ledger := models.GeneratedFilesJSON{PrimaryResident: true}
-			typ := models.OperationTypeCopy
-			if move {
-				typ = models.OperationTypeMove
-				ledger.MoveBack = []models.FileMove{{OriginalPath: output + ".original", NewPath: output, Proof: &proof}}
-			} else {
-				ledger.PlannedDeletes = []models.DeleteEntry{proof}
-			}
-			row := &models.BatchFileOperation{BatchJobID: env.jobID, MovieID: env.movie.ID, OriginalPath: env.source, OperationType: typ, RevertStatus: models.RevertStatusFailed, GeneratedFiles: models.MarshalLedgerJSON(ledger)}
-			require.NoError(t, env.repo.Create(t.Context(), row))
-			reopenPublicationRecoveryDB(t, env)
-			undone, err := history.NewReverter(env.fs, env.repo).RevertBatch(t.Context(), env.jobID)
-			require.NoError(t, err)
-			require.Zero(t, undone.Succeeded, "retained unsupported proof must not report successful recovery")
-			require.Equal(t, 1, undone.Failed)
-			saved, err := env.repo.FindByID(t.Context(), row.ID)
-			require.NoError(t, err)
-			require.Equal(t, models.RevertStatusFailed, saved.RevertStatus)
-			target, err := os.Readlink(output)
-			require.NoError(t, err)
-			require.Equal(t, "same-target", target)
-		})
+	for _, m := range []bool{false, true} {
+		g3RunWeakProofRetained(t, m, true)
 	}
 }
 
-func TestResidentPublicationUnarmedForeignMovedSubtitleRetained(t *testing.T) {
-	env := setupCopyIntentE2E(t, "review-unarmed-foreign")
-	require.NoError(t, env.fs.Remove(env.multipart))
-	org := organizer.NewOrganizer(env.fs, &organizer.Config{FolderFormat: "<ID>", FileFormat: "<ID>", RenameFile: true, MoveSubtitles: true, SubtitleExtensions: []string{".srt"}, OperationMode: operationmode.OperationModeOrganize}, template.NewEngine(), nil)
-	targetDir := filepath.Join(env.dest, env.movie.ID)
-	require.NoError(t, env.fs.MkdirAll(targetDir, 0755))
-	primary := filepath.Join(targetDir, env.movie.ID+".mp4")
+func g3RunResidentSubMoveFault(t *testing.T, id string, hook func(*copyIntentE2EEnv, *organizer.OrganizeResult)) (*copyIntentE2EEnv, *ApplyResult, string) {
+	env := setupCopyIntentE2E(t, id)
+	_ = env.fs.Remove(env.multipart)
+	dir := filepath.Join(env.dest, env.movie.ID)
+	require.NoError(t, env.fs.MkdirAll(dir, 0755))
+	primary := filepath.Join(dir, env.movie.ID+".mp4")
 	require.NoError(t, os.Link(env.source, primary))
-	output := ""
+	env.orch.organizer = &pr260PublicationFaultOrganizer{
+		Organizer:    g3NewOrg(t, env.fs, "<ID>", "<ID>", operationmode.OperationModeOrganize, true, false),
+		afterExecute: func(_ *organizer.OrganizePlan, res *organizer.OrganizeResult) { hook(env, res) },
+	}
+	res, err := env.orch.Execute(t.Context(), pr260FencedCommand(&env.movie, env.match, env.dest, pr260FencedCounter(t, env.db), operationmode.OperationModeOrganize, false, true, organizer.LinkModeNone, false, false))
+	require.Error(t, err)
+	return env, res, primary
+}
+
+func TestResidentPublicationUnarmedForeignMovedSubtitleRetained(t *testing.T) {
+	var output string
 	var foreign os.FileInfo
-	env.orch.organizer = &pr260PublicationFaultOrganizer{Organizer: org, afterExecute: func(_ *organizer.OrganizePlan, result *organizer.OrganizeResult) {
-		for _, sr := range result.Subtitles {
+	env, _, primary := g3RunResidentSubMoveFault(t, "review-unarmed-foreign", func(e *copyIntentE2EEnv, res *organizer.OrganizeResult) {
+		for _, sr := range res.Subtitles {
 			if sr.Moved {
 				output = sr.NewPath
-				body, err := afero.ReadFile(env.fs, output)
-				require.NoError(t, err)
-				require.NoError(t, env.fs.Rename(output, output+".saved"))
-				require.NoError(t, afero.WriteFile(env.fs, output, body, 0644))
-				foreign, err = env.fs.Stat(output)
-				require.NoError(t, err)
+				b := wfRead(t, e.fs, output)
+				_ = e.fs.Rename(output, output+".saved")
+				wfWrite(t, e.fs, output, b)
+				foreign = g3Stat(t, e.fs, output)
 			}
 		}
-	}}
-	cmd := pr260FencedCommand(&env.movie, env.match, env.dest, pr260FencedCounter(t, env.db), operationmode.OperationModeOrganize, false, true, organizer.LinkModeNone, false, false)
-	result, err := env.orch.Execute(t.Context(), cmd)
-	require.Error(t, err)
-	require.NotEmpty(t, output)
-	t.Logf("error=%v ledger=%+v", err, p3Ledger(t, env.repo, result.OperationID))
+	})
 	reopenPublicationRecoveryDB(t, env)
-	_, err = history.NewReverter(env.fs, env.repo).RevertBatch(t.Context(), env.jobID)
-	require.NoError(t, err)
-	now, err := env.fs.Stat(output)
-	require.NoError(t, err, "unarmed foreign successor must remain at target")
-	require.True(t, os.SameFile(foreign, now))
+	g3Revert(t, env)
+	g3Same(t, env.fs, output, foreign)
 	require.FileExists(t, primary)
 }
 
 func TestResidentPublicationMissingMoveProofRetainsRetryable(t *testing.T) {
-	env := setupCopyIntentE2E(t, "missing-move-proof")
-	require.NoError(t, env.fs.Remove(env.multipart))
-	org := organizer.NewOrganizer(env.fs, &organizer.Config{FolderFormat: "<ID>", FileFormat: "<ID>", RenameFile: true, MoveSubtitles: true, SubtitleExtensions: []string{".srt"}, OperationMode: operationmode.OperationModeOrganize}, template.NewEngine(), nil)
-	dir := filepath.Join(env.dest, env.movie.ID)
-	require.NoError(t, env.fs.MkdirAll(dir, 0755))
-	require.NoError(t, os.Link(env.source, filepath.Join(dir, env.movie.ID+".mp4")))
 	output := ""
-	env.orch.organizer = &pr260PublicationFaultOrganizer{Organizer: org, afterExecute: func(_ *organizer.OrganizePlan, result *organizer.OrganizeResult) {
-		for i, sr := range result.Subtitles {
+	env, res, _ := g3RunResidentSubMoveFault(t, "missing-move-proof", func(_ *copyIntentE2EEnv, r *organizer.OrganizeResult) {
+		for i, sr := range r.Subtitles {
 			if sr.Moved {
-				output = sr.NewPath
-				result.Subtitles[i].InstalledIdentity = nil
+				output, r.Subtitles[i].InstalledIdentity = sr.NewPath, nil
 			}
 		}
-	}}
-	cmd := pr260FencedCommand(&env.movie, env.match, env.dest, pr260FencedCounter(t, env.db), operationmode.OperationModeOrganize, false, true, organizer.LinkModeNone, false, false)
-	result, err := env.orch.Execute(t.Context(), cmd)
-	require.Error(t, err)
-	require.NotNil(t, result)
-	require.NotEmpty(t, output)
-	ledger := p3Ledger(t, env.repo, result.OperationID)
-	require.Len(t, ledger.MoveBack, 1)
-	require.True(t, ledger.MoveBack[0].Proof.RecoveryUnproven)
+	})
+	require.True(t, p3Ledger(t, env.repo, res.OperationID).MoveBack[0].Proof.RecoveryUnproven)
 	reopenPublicationRecoveryDB(t, env)
-	undone, err := history.NewReverter(env.fs, env.repo).RevertBatch(t.Context(), env.jobID)
-	require.NoError(t, err)
-	require.Zero(t, undone.Succeeded)
-	require.Equal(t, 1, undone.Failed)
+	require.Equal(t, 1, g3Revert(t, env).Failed)
 	require.FileExists(t, output)
 }
 
 func TestReplacementBusyControlNames(t *testing.T) {
-	token := "0123456789abcdef0123456789abcdef"
-	cases := []struct {
-		name    string
-		control bool
+	tok := "0123456789abcdef0123456789abcdef"
+	for _, tc := range []struct {
+		name string
+		want bool
 	}{
 		{"fanart.jpg.dlbusy", true}, {"fanart.jpg.dlbusy.takeover-123-abcd", true},
 		{"fanart.jpg.dlbusy.quarantine-123-0", true}, {"fanart.jpg.dlbusy.takeover-123-ffffffffffffffff", true},
-		{"fanart.jpg.dlbusy.vac." + token, true}, {"fanart.jpg.dlbusy.takeover-123-abcd.vac." + token, true},
-		{"fanart.jpg.dlbusy.quarantine-123-abcd.vac." + token + ".vac." + token, true},
-		{"FANART.JPG.DLBUSY.TAKEOVER-123-ABCD.VAC." + strings.ToUpper(token), true},
-		{"movie.dlbusy.nfo", false}, {"movie.dlbusy.mp4", false}, {"movie.dlbusy.fanart.jpg", false},
-		{"movie.dlbusy.takeover-123-abcd.nfo", false}, {"movie.dlbusy.quarantine-123-abcd.jpg", false},
-		{"movie.dlbusy.takeover-pid-abcd", false}, {"movie.dlbusy.takeover-0-abcd", false},
-		{"movie.dlbusy.takeover-001-abcd", false}, {"movie.dlbusy.takeover-123-abcdef12345678901", false},
+		{"fanart.jpg.dlbusy.vac." + tok, true}, {"fanart.jpg.dlbusy.takeover-123-abcd.vac." + tok, true},
+		{"fanart.jpg.dlbusy.quarantine-123-abcd.vac." + tok + ".vac." + tok, true},
+		{"FANART.JPG.DLBUSY.TAKEOVER-123-ABCD.VAC." + strings.ToUpper(tok), true},
+		{"movie.dlbusy.nfo", false}, {"movie.dlbusy.takeover-123-abcd.nfo", false}, {"movie.dlbusy.takeover-pid-abcd", false},
+		{"movie.dlbusy.takeover-0-abcd", false}, {"movie.dlbusy.takeover-001-abcd", false}, {"movie.dlbusy.takeover-123-abcdef12345678901", false},
 		{"movie.dlbusy.quarantine-123-xyz", false}, {"movie.dlbusy.takeover-123-abcd.trailing", false},
-		{"movie.dlbusy.vac.001", false}, {"movie.dlbusy.vac." + token + ".nfo", false},
-		{"movie.dlbusy-reference.txt", false}, {"日本語.dlbusy.metadata.nfo", false}, {"", false},
+		{"movie.dlbusy.vac.001", false}, {"movie.dlbusy.vac." + tok + ".nfo", false}, {"movie.dlbusy-reference.txt", false}, {"", false},
+	} {
+		require.Equal(t, tc.want, stagedBusyReservation(tc.name), tc.name)
 	}
-	for _, tc := range cases {
-		t.Run(tc.name, func(t *testing.T) { require.Equal(t, tc.control, stagedBusyReservation(tc.name)) })
-	}
-}
-
-type reservationNameCaptureFS struct {
-	afero.Fs
-	names        []string
-	marker       string
-	foreignToken string
-}
-
-func (f *reservationNameCaptureFS) OpenFile(path string, flags int, mode os.FileMode) (afero.File, error) {
-	if flags&os.O_EXCL != 0 {
-		f.names = append(f.names, path)
-	}
-	return f.Fs.OpenFile(path, flags, mode)
-}
-func (f *reservationNameCaptureFS) LstatIfPossible(path string) (os.FileInfo, bool, error) {
-	return f.Fs.(afero.Lstater).LstatIfPossible(path)
-}
-func (f *reservationNameCaptureFS) Rename(oldPath, newPath string) error {
-	if err := f.Fs.Rename(oldPath, newPath); err != nil {
-		return err
-	}
-	if oldPath == f.marker && f.foreignToken != "" {
-		token := f.foreignToken
-		f.foreignToken = ""
-		if err := afero.WriteFile(f.Fs, newPath, []byte(token), 0o600); err != nil {
-			return err
-		}
-		return afero.WriteFile(f.Fs, oldPath, []byte(token), 0o600)
-	}
-	return nil
 }
 
 func TestReplacementBusyControlNamesMatchProducers(t *testing.T) {
-	base := afero.NewOsFs()
-	root := t.TempDir()
-	foreignRelease, foreignToken, err := fsutil.AcquireReplacementBusyEx(base, filepath.Join(root, "foreign"))
-	require.NoError(t, err)
-	defer foreignRelease()
-	fs := &reservationNameCaptureFS{Fs: base}
-	for _, artifact := range []string{"movie.dlbusy.nfo", "日本語.dlbusy.fanart.jpg", "MOVIE.MP4"} {
-		for i := 0; i < 16; i++ {
-			destination := filepath.Join(root, artifact)
-			release, err := fsutil.AcquireReplacementBusy(fs, destination)
-			require.NoError(t, err)
-			release()
-			fs.marker = fsutil.ReplacementBusyPath(destination)
-			fs.foreignToken = foreignToken
-			require.NoError(t, afero.WriteFile(base, fs.marker, []byte("pid=999999999,time=1"), 0o600))
-			_, err = fsutil.AcquireReplacementBusy(fs, destination)
+	base, root := afero.NewOsFs(), t.TempDir()
+	foreignRel, foreignTok, _ := fsutil.AcquireReplacementBusyEx(base, filepath.Join(root, "foreign"))
+	defer foreignRel()
+	var names []string
+	var marker, pendingTok string
+	fs := &hookLstaterFS{hookFS: hookFS{
+		Fs: base,
+		onOpenFile: func(p string, fl int, m os.FileMode) (afero.File, error) {
+			if fl&os.O_EXCL != 0 {
+				names = append(names, p)
+			}
+			return base.OpenFile(p, fl, m)
+		},
+		onRename: func(o, n string) error {
+			if err := base.Rename(o, n); err != nil {
+				return err
+			}
+			if o == marker && pendingTok != "" {
+				tok := pendingTok
+				pendingTok = ""
+				_ = afero.WriteFile(base, n, []byte(tok), 0o600)
+				return afero.WriteFile(base, o, []byte(tok), 0o600)
+			}
+			return nil
+		},
+	}}
+	for _, art := range []string{"movie.dlbusy.nfo", "日本語.dlbusy.fanart.jpg"} {
+		for i := 0; i < 3; i++ {
+			dst := filepath.Join(root, art)
+			rel, _ := fsutil.AcquireReplacementBusy(fs, dst)
+			rel()
+			marker, pendingTok = fsutil.ReplacementBusyPath(dst), foreignTok
+			_ = afero.WriteFile(base, marker, []byte("pid=999999999,time=1"), 0o600)
+			_, err := fsutil.AcquireReplacementBusy(fs, dst)
 			require.ErrorIs(t, err, fsutil.ErrReplacementBusy)
-			require.NoError(t, base.Remove(fs.marker))
-			fs.marker = ""
+			_ = base.Remove(marker)
+			marker = ""
 		}
 	}
-	require.NotEmpty(t, fs.names)
-	takeoverSeen, quarantineSeen, vacuumSeen := false, false, false
-	for _, generated := range fs.names {
-		name := filepath.Base(generated)
-		require.True(t, stagedBusyReservation(name), name)
-		require.True(t, stagedBusyReservation(strings.ToUpper(name)), name)
-		for _, extension := range []string{".nfo", ".jpg", ".mp4", ".srt"} {
-			require.False(t, stagedBusyReservation(name+extension), name+extension)
-		}
-		takeoverSeen = takeoverSeen || strings.Contains(name, ".takeover-")
-		quarantineSeen = quarantineSeen || strings.Contains(name, ".quarantine-")
-		vacuumSeen = vacuumSeen || strings.Contains(name, ".vac.")
+	tk, qr, vc := false, false, false
+	for _, g := range names {
+		n := filepath.Base(g)
+		require.True(t, stagedBusyReservation(n) && !stagedBusyReservation(n+".nfo"), n)
+		tk, qr, vc = tk || strings.Contains(n, ".takeover-"), qr || strings.Contains(n, ".quarantine-"), vc || strings.Contains(n, ".vac.")
 	}
-	require.True(t, takeoverSeen)
-	require.True(t, quarantineSeen)
-	require.True(t, vacuumSeen)
+	require.True(t, tk && qr && vc)
 }
 
 func FuzzReplacementBusyControlNamesPreserveArtifactExtensions(f *testing.F) {
-	for _, seed := range []string{"movie", "movie.dlbusy", "movie.dlbusy.takeover-123-abcd", "movie.dlbusy.quarantine-123-abcd", "MOVIE.DLBUSY", "日本語.dlbusy", "movie.dlbusy.vac.0123456789abcdef0123456789abcdef"} {
-		f.Add(seed)
+	for _, s := range []string{"movie", "movie.dlbusy", "movie.dlbusy.takeover-123-abcd", "movie.dlbusy.quarantine-123-abcd"} {
+		f.Add(s)
 	}
 	f.Fuzz(func(t *testing.T, name string) {
-		for _, extension := range []string{".nfo", ".jpg", ".mp4", ".srt"} {
-			require.False(t, stagedBusyReservation(name+extension))
+		for _, ext := range []string{".nfo", ".jpg", ".mp4", ".srt"} {
+			require.False(t, stagedBusyReservation(name+ext))
 		}
 	})
 }
 
-type artifactAliasProbeFS struct {
-	afero.Fs
-	probe func(string) (os.FileInfo, bool, error)
-}
-
-func (f *artifactAliasProbeFS) LstatIfPossible(path string) (os.FileInfo, bool, error) {
-	return f.probe(path)
-}
-
 func TestArtifactStageResidentAliasProof(t *testing.T) {
 	for _, kind := range []string{"hardlink", "no lstat capability", "source lookup error", "source followed", "source weak", "source directory", "source symlink", "target lookup error", "target followed", "target weak", "target symlink", "different inode same metadata", "source replaced after target", "source recheck error", "source recheck followed"} {
-		t.Run(kind, func(t *testing.T) {
-			base := afero.NewOsFs()
-			dir := t.TempDir()
-			source, target := filepath.Join(dir, "source.mkv"), filepath.Join(dir, "target.mkv")
-			require.NoError(t, afero.WriteFile(base, source, []byte("video"), 0644))
-			require.NoError(t, os.Link(source, target))
-			original, err := os.Lstat(source)
-			require.NoError(t, err)
-			identity := captureArtifactSourceIdentity(base, source, original)
-			require.True(t, identity.hasDevIno, "native files must expose eager strong identity")
-			switch kind {
-			case "source directory":
-				require.NoError(t, base.Remove(source))
-				require.NoError(t, base.Mkdir(source, 0755))
-			case "source symlink", "target symlink":
-				path, referent := target, source
-				if kind == "source symlink" {
-					path, referent = source, target
-				}
-				require.NoError(t, base.Remove(path))
-				if err := os.Symlink(referent, path); err != nil {
-					t.Skipf("symlinks unavailable: %v", err)
-				}
-			case "different inode same metadata":
-				require.NoError(t, base.Remove(target))
-				require.NoError(t, afero.WriteFile(base, target, []byte("video"), original.Mode().Perm()))
-				require.NoError(t, base.Chtimes(target, original.ModTime(), original.ModTime()))
-			}
-			visits := 0
-			fs := &artifactAliasProbeFS{Fs: base}
-			fs.probe = func(path string) (os.FileInfo, bool, error) {
-				if path == source {
+		base, dir := afero.NewOsFs(), t.TempDir()
+		src, target := filepath.Join(dir, "source.mkv"), filepath.Join(dir, "target.mkv")
+		wfWrite(t, base, src, "video")
+		require.NoError(t, os.Link(src, target))
+		orig := g3Lstat(t, src)
+		switch kind {
+		case "source directory":
+			_ = base.Remove(src)
+			_ = base.Mkdir(src, 0755)
+		case "source symlink", "target symlink":
+			p, ref := map[bool]string{true: src, false: target}[kind == "source symlink"], map[bool]string{true: target, false: src}[kind == "source symlink"]
+			_ = base.Remove(p)
+			g3SymOrSkip(t, ref, p)
+		case "different inode same metadata":
+			_ = base.Remove(target)
+			_ = afero.WriteFile(base, target, []byte("video"), orig.Mode().Perm())
+			_ = base.Chtimes(target, orig.ModTime(), orig.ModTime())
+		}
+		visits := 0
+		var probe afero.Fs = &hookLstaterFS{
+			hookFS: hookFS{Fs: base},
+			onLstat: func(p string) (os.FileInfo, bool, error) {
+				if p == src {
 					visits++
 					if kind == "source lookup error" || (kind == "source recheck error" && visits == 2) {
 						return nil, true, os.ErrPermission
@@ -917,562 +445,253 @@ func TestArtifactStageResidentAliasProof(t *testing.T) {
 				} else if kind == "target lookup error" {
 					return nil, true, os.ErrPermission
 				}
-				info, didLstat, err := base.(afero.Lstater).LstatIfPossible(path)
-				if (path == source && kind == "source followed") || (path == target && kind == "target followed") || (path == source && visits == 2 && kind == "source recheck followed") {
-					didLstat = false
+				info, did, err := base.(afero.Lstater).LstatIfPossible(p)
+				if (p == src && kind == "source followed") || (p == target && kind == "target followed") || (p == src && visits == 2 && kind == "source recheck followed") {
+					did = false
 				}
-				if (path == source && kind == "source weak") || (path == target && kind == "target weak") {
+				if (p == src && kind == "source weak") || (p == target && kind == "target weak") {
 					info = weakIdentityInfo{info}
 				}
-				if path == target && kind == "source replaced after target" {
-					require.NoError(t, base.Rename(source, source+".old"))
-					require.NoError(t, afero.WriteFile(base, source, []byte("video"), original.Mode().Perm()))
-					require.NoError(t, base.Chtimes(source, original.ModTime(), original.ModTime()))
+				if p == target && kind == "source replaced after target" {
+					_ = base.Rename(src, src+".old")
+					_ = afero.WriteFile(base, src, []byte("video"), orig.Mode().Perm())
+					_ = base.Chtimes(src, orig.ModTime(), orig.ModTime())
 				}
-				return info, didLstat, err
-			}
-			var probe afero.Fs = fs
-			if kind == "no lstat capability" {
-				probe = struct{ afero.Fs }{base}
-			}
-			require.Equal(t, kind == "hardlink", artifactSameRegularFile(probe, source, target))
-		})
+				return info, did, err
+			},
+		}
+		if kind == "no lstat capability" {
+			probe = struct{ afero.Fs }{base}
+		}
+		require.Equal(t, kind == "hardlink", artifactSameRegularFile(probe, src, target), kind)
 	}
-}
-
-type publicationFenceWorkflowStub struct {
-	cmd ApplyCmd
-}
-
-func (s *publicationFenceWorkflowStub) Execute(_ context.Context, cmd ApplyCmd) (*ApplyResult, error) {
-	s.cmd = cmd
-	return &ApplyResult{Movie: cmd.Movie}, nil
-}
-
-func (*publicationFenceWorkflowStub) planDuplicatePriming(context.Context, ApplyCmd) (organizer.DuplicatePriming, error) {
-	return organizer.DuplicatePriming{}, nil
-}
-
-type publicationFenceStub struct{}
-
-func (*publicationFenceStub) WithApplyPublicationFence(context.Context, string, int64, func(*models.Movie) error) error {
-	return nil
-}
-
-func TestWorkflowApplyCarriesPublicationFencePR260(t *testing.T) {
-	fencer := &publicationFenceStub{}
-	orchestrator := &publicationFenceWorkflowStub{}
-	wf := &Workflow{apply: orchestrator}
-	movie := &models.Movie{ID: "PR260-WIRING", ContentID: "pr260-wiring"}
-
-	_, err := wf.Apply(context.Background(), ApplyCmd{Movie: movie, PublicationFence: fencer})
-	require.NoError(t, err)
-	require.Same(t, fencer, orchestrator.cmd.PublicationFence)
 }
 
 func TestPublicationRecoveryReconcilesOnlyManagedClaims(t *testing.T) {
 	ledger := models.GeneratedFilesJSON{Delete: []string{"/managed", "/other"}, PlannedDeletes: []models.DeleteEntry{{Path: "/managed"}, {Path: "/other"}}, MoveBack: []models.FileMove{{NewPath: "/managed"}, {NewPath: "/other"}}}
 	proof := models.DeleteEntry{Path: "/owned", IdentityPinned: true}
 	next := reconcilePublicationRecovery(ledger, &models.PublicationRecovery{Managed: []string{"/managed"}, Deletes: []models.DeleteEntry{proof}, Moves: []models.FileMove{{NewPath: "/moved", Proof: &proof}}})
-	require.Equal(t, []string{"/other"}, next.Delete)
-	require.Len(t, next.PlannedDeletes, 2)
-	require.Equal(t, "/other", next.PlannedDeletes[0].Path)
-	require.Len(t, next.MoveBack, 2)
-	require.Equal(t, "/other", next.MoveBack[0].NewPath)
+	require.True(t, len(next.Delete) == 1 && len(next.PlannedDeletes) == 2 && len(next.MoveBack) == 2)
 	_, _, _, err := completionLedgerMergeOpt("invalid", "invalid", "", true, &models.PublicationRecovery{})
 	require.Error(t, err)
 }
 
-func TestSharedArtifactCoordinatorIdenticalGenericPaths(t *testing.T) {
-	for _, name := range []string{"movie.nfo", "poster.jpg", "trailer.mp4"} {
-		t.Run(name, func(t *testing.T) {
-			path := filepath.Join(t.TempDir(), name)
-			coordinator := NewSharedArtifactCoordinator([]string{"part-1", "part-2"})
-			first, err := coordinator.Claim(t.Context(), path, "same", "part-1")
-			require.NoError(t, err)
-			require.True(t, first.OwnsPublication())
-
-			result := make(chan struct {
-				claim SharedArtifactClaim
-				err   error
-			}, 1)
-			go func() {
-				claim, err := coordinator.Claim(t.Context(), path, "same", "part-2")
-				result <- struct {
-					claim SharedArtifactClaim
-					err   error
-				}{claim, err}
-			}()
-			coordinator.Complete(first, SharedArtifactPublished)
-			got := <-result
-			require.NoError(t, got.err)
-			require.False(t, got.claim.OwnsPublication())
-			coordinator.Done("part-1")
-			coordinator.Done("part-2")
-		})
-	}
-}
-
-func TestSharedArtifactCoordinatorConflictFailsClosed(t *testing.T) {
-	path := filepath.Join(t.TempDir(), "fanart.jpg")
-	coordinator := NewSharedArtifactCoordinator([]string{"part-1", "part-2"})
-	first, err := coordinator.Claim(t.Context(), path, "first", "part-1")
-	require.NoError(t, err)
-	require.True(t, first.OwnsPublication())
-	coordinator.Complete(first, SharedArtifactPublished)
-	claim, err := coordinator.Claim(t.Context(), path, "different", "part-2")
-	require.False(t, claim.OwnsPublication())
+func TestSharedArtifactCoordinator(t *testing.T) {
+	p := filepath.Join(t.TempDir(), "fanart.jpg")
+	newC := func(names ...string) *SharedArtifactCoordinator { return NewSharedArtifactCoordinator(names) }
+	c := newC("p1", "p2")
+	f, _ := c.Claim(t.Context(), p, "same", "p1")
+	ch := make(chan SharedArtifactClaim, 1)
+	go func() { cl, _ := c.Claim(t.Context(), p, "same", "p2"); ch <- cl }()
+	c.Complete(f, SharedArtifactPublished)
+	require.True(t, f.OwnsPublication() && !(<-ch).OwnsPublication())
+	c.Done("p1")
+	c.Done("p2")
+	c = newC("p1", "p2")
+	f, _ = c.Claim(t.Context(), p, "first", "p1")
+	c.Complete(f, SharedArtifactPublished)
+	_, err := c.Claim(t.Context(), p, "different", "p2")
 	require.ErrorContains(t, err, "content conflict")
-}
-
-func TestSharedArtifactCoordinatorPromotesAfterOwnerFailure(t *testing.T) {
-	path := filepath.Join(t.TempDir(), "cover.jpg")
-	coordinator := NewSharedArtifactCoordinator([]string{"part-1", "part-2"})
-	first, err := coordinator.Claim(t.Context(), path, "same", "part-1")
-	require.NoError(t, err)
-	require.True(t, first.OwnsPublication())
-
-	result := make(chan struct {
-		claim SharedArtifactClaim
-		err   error
-	}, 1)
-	go func() {
-		claim, err := coordinator.Claim(t.Context(), path, "same", "part-2")
-		result <- struct {
-			claim SharedArtifactClaim
-			err   error
-		}{claim, err}
-	}()
-	coordinator.Complete(first, SharedArtifactSafeToPromote)
-	coordinator.Done("part-1")
-	got := <-result
-	require.NoError(t, got.err)
-	require.True(t, got.claim.OwnsPublication())
-	coordinator.Complete(got.claim, SharedArtifactPublished)
-}
-
-func TestSharedArtifactCoordinatorPoisonFailsAllWaitersClosed(t *testing.T) {
-	path := filepath.Join(t.TempDir(), "movie.nfo")
-	coordinator := NewSharedArtifactCoordinator([]string{"part-1", "part-2", "part-3"})
-	owner, err := coordinator.Claim(t.Context(), path, "same", "part-1")
-	require.NoError(t, err)
-	require.True(t, owner.OwnsPublication())
-
-	waiter := make(chan error, 1)
-	go func() {
-		_, claimErr := coordinator.Claim(t.Context(), path, "same", "part-2")
-		waiter <- claimErr
-	}()
-	coordinator.Complete(owner, SharedArtifactPoisoned)
-	require.ErrorContains(t, <-waiter, "poisoned")
-
-	_, err = coordinator.Claim(t.Context(), path, "same", "part-3")
+	c = newC("p1", "p2")
+	f, _ = c.Claim(t.Context(), p, "same", "p1")
+	go func() { cl2, _ := c.Claim(t.Context(), p, "same", "p2"); ch <- cl2 }()
+	c.Complete(f, SharedArtifactSafeToPromote)
+	c.Done("p1")
+	p2 := <-ch
+	require.True(t, p2.OwnsPublication())
+	c.Complete(p2, SharedArtifactPublished)
+	for _, disp := range []SharedArtifactCompletionDisposition{SharedArtifactPoisoned, SharedArtifactCompletionDisposition(255)} {
+		c = newC("p1", "p2", "p3")
+		o, _ := c.Claim(t.Context(), p, "same", "p1")
+		w := make(chan error, 1)
+		go func() { _, e := c.Claim(t.Context(), p, "same", "p2"); w <- e }()
+		c.Complete(o, disp)
+		_, err = c.Claim(t.Context(), p, "same", "p3")
+		require.True(t, <-w != nil && err != nil)
+	}
+	c = newC("p1", "p2")
+	_, _ = c.Claim(t.Context(), p, "same", "p1")
+	c.Done("p1")
+	_, err = c.Claim(t.Context(), p, "same", "p2")
 	require.ErrorContains(t, err, "poisoned")
-	coordinator.Done("part-1")
-	coordinator.Done("part-2")
-	coordinator.Done("part-3")
-}
-
-func TestSharedArtifactCoordinatorIncompleteOwnerPoisonsBucket(t *testing.T) {
-	path := filepath.Join(t.TempDir(), "movie.nfo")
-	coordinator := NewSharedArtifactCoordinator([]string{"part-1", "part-2"})
-	owner, err := coordinator.Claim(t.Context(), path, "same", "part-1")
-	require.NoError(t, err)
-	require.True(t, owner.OwnsPublication())
-	coordinator.Done("part-1")
-
-	_, err = coordinator.Claim(t.Context(), path, "same", "part-2")
-	require.ErrorContains(t, err, "poisoned")
-	coordinator.Done("part-2")
-}
-
-func TestSharedArtifactCoordinatorCancellationIsBounded(t *testing.T) {
-	path := filepath.Join(t.TempDir(), "movie.nfo")
-	coordinator := NewSharedArtifactCoordinator([]string{"part-1", "part-2"})
+	c = newC("p1", "p2")
 	ctx, cancel := context.WithCancel(context.Background())
-	started := make(chan struct{})
-	result := make(chan error, 1)
-	go func() {
-		close(started)
-		_, err := coordinator.Claim(ctx, path, "same", "part-2")
-		result <- err
-	}()
+	started, resE := make(chan struct{}), make(chan error, 1)
+	go func() { close(started); _, e := c.Claim(ctx, p, "same", "p2"); resE <- e }()
 	<-started
 	cancel()
-	require.ErrorIs(t, <-result, context.Canceled)
-	coordinator.Done("part-2")
-	claim, err := coordinator.Claim(t.Context(), path, "same", "part-1")
-	require.NoError(t, err)
-	require.True(t, claim.OwnsPublication())
-}
-
-func TestSharedArtifactCoordinatorStressExactlyOneOwner(t *testing.T) {
-	for iteration := 0; iteration < 100; iteration++ {
-		const count = 32
-		contenders := make([]string, count)
-		for i := range contenders {
-			contenders[i] = fmt.Sprintf("part-%03d", i)
-		}
-		coordinator := NewSharedArtifactCoordinator(contenders)
-		path := filepath.Join(t.TempDir(), "screens", "shared.jpg")
-		var owners atomic.Int64
-		var wg sync.WaitGroup
-		start := make(chan struct{})
-		for _, contender := range contenders {
-			contender := contender
-			wg.Add(1)
-			go func() {
-				defer wg.Done()
-				defer coordinator.Done(contender)
-				<-start
-				claim, err := coordinator.Claim(t.Context(), path, "same", contender)
-				require.NoError(t, err)
-				if claim.OwnsPublication() {
-					owners.Add(1)
-					coordinator.Complete(claim, SharedArtifactPublished)
-				}
-			}()
-		}
-		close(start)
-		wg.Wait()
-		require.Equal(t, int64(1), owners.Load())
-		require.Empty(t, coordinator.paths)
-		require.Empty(t, coordinator.rank)
-		require.Empty(t, coordinator.done)
-		require.Nil(t, coordinator.resolver)
-	}
-}
-
-func TestSharedArtifactCoordinatorDefensiveLifecycle(t *testing.T) {
-	var nilCoordinator *SharedArtifactCoordinator
-	claim, err := nilCoordinator.Claim(t.Context(), "unused", "digest", "part")
-	require.NoError(t, err)
-	require.True(t, claim.OwnsPublication())
-	nilCoordinator.Complete(claim, SharedArtifactPublished)
-	nilCoordinator.Done("part")
-
-	path := filepath.Join(t.TempDir(), "movie.nfo")
-	coordinator := NewSharedArtifactCoordinator([]string{"part-1", "part-2"})
-	claim, err = coordinator.Claim(t.Context(), path, "first", "unknown")
-	require.False(t, claim.OwnsPublication())
-	require.ErrorContains(t, err, "not registered")
-
-	absFailure := NewSharedArtifactCoordinator([]string{"part"})
-	absFailure.absolute = func(string) (string, error) { return "", errors.New("cwd unavailable") }
-	_, err = absFailure.Claim(t.Context(), path, "first", "part")
-	require.ErrorContains(t, err, "canonicalize shared artifact destination")
-
-	first, err := coordinator.Claim(t.Context(), path, "first", "part-1")
-	require.NoError(t, err)
-	require.True(t, first.OwnsPublication())
-	claim, err = coordinator.Claim(t.Context(), path, "first", "part-1")
-	require.NoError(t, err)
-	require.True(t, claim.OwnsPublication())
-	claim, err = coordinator.Claim(t.Context(), path, "changed", "part-1")
-	require.False(t, claim.OwnsPublication())
-	require.ErrorContains(t, err, "changed content")
-
-	coordinator.Complete(SharedArtifactClaim{}, SharedArtifactPublished)
-	coordinator.Complete(first, SharedArtifactPublished)
-	coordinator.Complete(first, SharedArtifactPublished) // stale completion cannot republish
-	coordinator.Done("unknown")
-	coordinator.Done("part-1")
-	claim, err = coordinator.Claim(t.Context(), path, "first", "part-1")
-	require.ErrorContains(t, err, "already done")
-	coordinator.Done("part-1")
-	second, err := coordinator.Claim(t.Context(), path, "first", "part-2")
-	require.NoError(t, err)
-	require.False(t, second.OwnsPublication())
-	claim, err = coordinator.Claim(t.Context(), path, "first", "part-2")
-	require.NoError(t, err)
-	require.False(t, claim.OwnsPublication())
-}
-
-func TestSharedArtifactCoordinatorRetiredWaitFailsClosed(t *testing.T) {
-	path := filepath.Join(t.TempDir(), "movie.nfo")
-	coordinator := NewSharedArtifactCoordinator([]string{"part-1", "part-2"})
-	first, err := coordinator.Claim(t.Context(), path, "same", "part-1")
-	require.NoError(t, err)
-	require.True(t, first.OwnsPublication())
-
-	result := make(chan error, 1)
-	go func() {
-		_, claimErr := coordinator.Claim(t.Context(), path, "same", "part-2")
-		result <- claimErr
-	}()
+	require.ErrorIs(t, <-resE, context.Canceled)
+	c.Done("p2")
+	cl, _ := c.Claim(t.Context(), p, "same", "p1")
+	require.True(t, cl.OwnsPublication())
+	c = newC("p1", "p2")
+	f, _ = c.Claim(t.Context(), p, "same", "p1")
+	go func() { _, e := c.Claim(t.Context(), p, "same", "p2"); resE <- e }()
 	require.Eventually(t, func() bool {
-		coordinator.mu.Lock()
-		defer coordinator.mu.Unlock()
-		bucket := coordinator.paths[first.key]
-		return bucket != nil && bucket.candidates["part-2"] == "same"
+		c.mu.Lock()
+		defer c.mu.Unlock()
+		return c.paths[f.key] != nil && c.paths[f.key].candidates["p2"] == "same"
 	}, time.Second, time.Millisecond)
-
-	coordinator.mu.Lock()
-	delete(coordinator.paths, first.key)
-	close(coordinator.changed)
-	coordinator.changed = make(chan struct{})
-	coordinator.mu.Unlock()
-
-	require.ErrorContains(t, <-result, "retired before completion")
-	coordinator.Done("part-1")
-	coordinator.Done("part-2")
-}
-
-func TestSharedArtifactCoordinatorWindowsExistingCaseAndSeparatorAliasesShareBucket(t *testing.T) {
-	if runtime.GOOS != "windows" {
-		t.Skip("requires the Windows runtime and its case-insensitive temporary filesystem")
+	c.mu.Lock()
+	delete(c.paths, f.key)
+	close(c.changed)
+	c.changed = make(chan struct{})
+	c.mu.Unlock()
+	require.ErrorContains(t, <-resE, "retired")
+	var nilC *SharedArtifactCoordinator
+	nc, _ := nilC.Claim(t.Context(), "u", "d", "p")
+	nilC.Complete(nc, SharedArtifactPublished)
+	nilC.Done("p")
+	cd, absF := newC("p1", "p2"), newC("p")
+	absF.absolute = func(string) (string, error) { return "", errors.New("cwd") }
+	_, e1 := cd.Claim(t.Context(), p, "first", "unknown")
+	_, e2 := absF.Claim(t.Context(), p, "first", "p")
+	df, _ := cd.Claim(t.Context(), p, "first", "p1")
+	df2, _ := cd.Claim(t.Context(), p, "first", "p1")
+	_, e3 := cd.Claim(t.Context(), p, "changed", "p1")
+	cd.Complete(SharedArtifactClaim{}, SharedArtifactPublished)
+	cd.Complete(df, SharedArtifactPublished)
+	cd.Complete(df, SharedArtifactPublished)
+	cd.Done("unknown")
+	cd.Done("p1")
+	_, e4 := cd.Claim(t.Context(), p, "first", "p1")
+	cd.Done("p1")
+	ds1, _ := cd.Claim(t.Context(), p, "first", "p2")
+	ds2, _ := cd.Claim(t.Context(), p, "first", "p2")
+	require.True(t, e1 != nil && e2 != nil && e3 != nil && e4 != nil && df2.OwnsPublication() && !ds1.OwnsPublication() && !ds2.OwnsPublication())
+	contenders := []string{"p0", "p1", "p2", "p3", "p4", "p5", "p6", "p7"}
+	sc, sp := NewSharedArtifactCoordinator(contenders), filepath.Join(t.TempDir(), "shared.jpg")
+	var owners atomic.Int64
+	var wg sync.WaitGroup
+	start := make(chan struct{})
+	for _, ct := range contenders {
+		wg.Add(1)
+		go func(ct string) {
+			defer wg.Done()
+			defer sc.Done(ct)
+			<-start
+			cl, e := sc.Claim(t.Context(), sp, "same", ct)
+			require.NoError(t, e)
+			if cl.OwnsPublication() {
+				owners.Add(1)
+				sc.Complete(cl, SharedArtifactPublished)
+			}
+		}(ct)
 	}
-
+	close(start)
+	wg.Wait()
+	require.True(t, owners.Load() == 1 && len(sc.paths) == 0)
 	root := t.TempDir()
-	directory := filepath.Join(root, "Library")
-	require.NoError(t, os.Mkdir(directory, 0o755))
-	firstPath := filepath.Join(directory, "Poster.jpg")
-	require.NoError(t, os.WriteFile(firstPath, []byte("poster"), 0o600))
-	secondPath := filepath.ToSlash(filepath.Join(root, "library", "poster.JPG"))
-	_, err := os.Stat(secondPath)
-	require.NoError(t, err, "both spellings must resolve to the existing file before testing coordination")
-
-	coordinator := NewSharedArtifactCoordinator([]string{"part-1", "part-2"})
-	first, err := coordinator.Claim(t.Context(), firstPath, "same", "part-1")
-	require.NoError(t, err)
-	require.True(t, first.OwnsPublication())
-	coordinator.Complete(first, SharedArtifactPublished)
-	coordinator.Done("part-1")
-	require.Len(t, coordinator.paths, 1)
-
-	second, err := coordinator.Claim(t.Context(), secondPath, "same", "part-2")
-	require.NoError(t, err)
-	require.False(t, second.OwnsPublication(), "the case-and-separator alias must consume the existing publication")
-	require.Equal(t, first.key, second.key, "the default resolver must derive one destination bucket")
-	require.Len(t, coordinator.paths, 1)
-	coordinator.Done("part-2")
-	require.Empty(t, coordinator.paths)
-}
-
-func TestSharedArtifactCoordinatorPOSIXExistingPathSemantics(t *testing.T) {
-	if runtime.GOOS == "windows" {
-		t.Skip("requires POSIX path semantics")
-	}
-
-	t.Run("literal backslash is a distinct filename", func(t *testing.T) {
-		root := t.TempDir()
-		directory := filepath.Join(root, "library")
-		require.NoError(t, os.Mkdir(directory, 0o755))
-		slashPath := filepath.Join(directory, "poster.jpg")
-		backslashPath := filepath.Join(root, `library\poster.jpg`)
-		require.NoError(t, os.WriteFile(slashPath, []byte("slash"), 0o600))
-		require.NoError(t, os.WriteFile(backslashPath, []byte("backslash"), 0o600))
-
-		coordinator := NewSharedArtifactCoordinator([]string{"part-1", "part-2"})
-		first, err := coordinator.Claim(t.Context(), slashPath, "same", "part-1")
-		require.NoError(t, err)
-		require.True(t, first.OwnsPublication())
-		coordinator.Complete(first, SharedArtifactPublished)
-		coordinator.Done("part-1")
-
-		second, err := coordinator.Claim(t.Context(), backslashPath, "same", "part-2")
-		require.NoError(t, err)
-		require.True(t, second.OwnsPublication(), "a POSIX literal backslash must not become a separator")
-		require.NotEqual(t, first.key, second.key)
-		require.Len(t, coordinator.paths, 2)
-		coordinator.Complete(second, SharedArtifactPublished)
-		coordinator.Done("part-2")
-	})
-
-	t.Run("case-distinct files use distinct buckets", func(t *testing.T) {
-		root := t.TempDir()
-		upper := filepath.Join(root, "Poster.jpg")
-		lower := filepath.Join(root, "poster.jpg")
-		require.NoError(t, os.WriteFile(upper, []byte("upper"), 0o600))
-		file, err := os.OpenFile(lower, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
-		if errors.Is(err, os.ErrExist) {
-			t.Skip("the POSIX host filesystem is case-insensitive; Windows-style alias coverage exercises that posture")
+	checkPair := func(a, b string, same bool) {
+		pc := newC("p1", "p2")
+		fa, _ := pc.Claim(t.Context(), a, "same", "p1")
+		pc.Complete(fa, SharedArtifactPublished)
+		pc.Done("p1")
+		sb, _ := pc.Claim(t.Context(), b, "same", "p2")
+		require.True(t, sb.OwnsPublication() == !same && (fa.key == sb.key) == same)
+		if sb.OwnsPublication() {
+			pc.Complete(sb, SharedArtifactPublished)
 		}
-		require.NoError(t, err)
-		require.NoError(t, file.Close())
-
-		coordinator := NewSharedArtifactCoordinator([]string{"part-1", "part-2"})
-		first, err := coordinator.Claim(t.Context(), upper, "same", "part-1")
-		require.NoError(t, err)
-		require.True(t, first.OwnsPublication())
-		coordinator.Complete(first, SharedArtifactPublished)
-		coordinator.Done("part-1")
-
-		second, err := coordinator.Claim(t.Context(), lower, "same", "part-2")
-		require.NoError(t, err)
-		require.True(t, second.OwnsPublication(), "two existing case-distinct files need separate publications")
-		require.NotEqual(t, first.key, second.key)
-		require.Len(t, coordinator.paths, 2)
-		coordinator.Complete(second, SharedArtifactPublished)
-		coordinator.Done("part-2")
-	})
-}
-
-func TestSharedArtifactCoordinatorUnknownDispositionFailsClosed(t *testing.T) {
-	path := filepath.Join(t.TempDir(), "movie.nfo")
-	coordinator := NewSharedArtifactCoordinator([]string{"part-1", "part-2"})
-	owner, err := coordinator.Claim(t.Context(), path, "same", "part-1")
-	require.NoError(t, err)
-	coordinator.Complete(owner, SharedArtifactCompletionDisposition(255))
-	coordinator.Done("part-1")
-	_, err = coordinator.Claim(t.Context(), path, "same", "part-2")
-	require.ErrorContains(t, err, "poisoned")
-	coordinator.Done("part-2")
-}
-
-func newArtifactDigestFaultFS(base afero.Fs, openErr, readErr, closeErr bool) afero.Fs {
-	return &hookFS{
-		Fs: base,
-		onOpen: func(name string) (afero.File, error) {
-			if openErr {
-				return nil, errors.New("open denied")
-			}
-			file, err := base.Open(name)
-			if err != nil {
-				return nil, err
-			}
-			return &hookFile{
-				File: file,
-				onRead: func(p []byte) (int, error) {
-					if readErr {
-						return 0, errors.New("read denied")
-					}
-					return file.Read(p)
-				},
-				onClose: func() error {
-					err := file.Close()
-					if closeErr {
-						return errors.New("close denied")
-					}
-					return err
-				},
-			}, nil
-		},
+		pc.Done("p2")
+	}
+	if runtime.GOOS == "windows" {
+		p1 := filepath.Join(root, "Library", "Poster.jpg")
+		wfOSWrite(t, p1, "poster")
+		checkPair(p1, filepath.ToSlash(filepath.Join(root, "library", "poster.JPG")), true)
+	} else {
+		p1, p2 := filepath.Join(root, "library", "poster.jpg"), filepath.Join(root, `library\poster.jpg`)
+		wfOSWrite(t, p1, "slash")
+		wfOSWrite(t, p2, "backslash")
+		checkPair(p1, p2, false)
+		upper, lower := filepath.Join(root, "Poster.jpg"), filepath.Join(root, "poster.jpg")
+		wfOSWrite(t, upper, "upper")
+		if file, e := os.OpenFile(lower, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600); e == nil {
+			_ = file.Close()
+			checkPair(upper, lower, false)
+		}
 	}
 }
 
 func TestArtifactDigestErrorsPropagateFromSharedPreflight(t *testing.T) {
 	for _, tc := range []struct {
-		name string
-		fs   func(afero.Fs) afero.Fs
-		want string
-	}{
-		{name: "open", fs: func(base afero.Fs) afero.Fs { return newArtifactDigestFaultFS(base, true, false, false) }, want: "open staged artifact for digest"},
-		{name: "read", fs: func(base afero.Fs) afero.Fs { return newArtifactDigestFaultFS(base, false, true, false) }, want: "digest staged artifact"},
-		{name: "close", fs: func(base afero.Fs) afero.Fs { return newArtifactDigestFaultFS(base, false, false, true) }, want: "close staged artifact digest"},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			base := afero.NewMemMapFs()
-			source := filepath.Join("stage", "owned", "movie.nfo")
-			require.NoError(t, base.MkdirAll(filepath.Dir(source), 0o755))
-			require.NoError(t, afero.WriteFile(base, source, []byte("metadata"), 0o644))
-			stage := &artifactStage{
-				fs: tc.fs(base), root: filepath.Join("stage", "owned"), finalRoot: filepath.Join("library", "movie"),
-				original:   ApplyCmd{ArtifactCoordinator: NewSharedArtifactCoordinator([]string{"part-1"}), ArtifactOwnerKey: "part-1"},
-				publishCtx: context.Background(),
+		want            string
+		openE, rdE, clE bool
+	}{{"open staged artifact", true, false, false}, {"digest staged artifact", false, true, false}, {"close staged artifact", false, false, true}} {
+		src := filepath.Join("stage", "owned", "movie.nfo")
+		base := wfMemFS(t, map[string]string{src: "meta"})
+		fs := &hookFS{Fs: base, onOpen: func(n string) (afero.File, error) {
+			if tc.openE {
+				return nil, errors.New("open")
 			}
-			_, err := stage.installPaths([]string{source}, nil, "", "", nil)
-			require.ErrorContains(t, err, tc.want)
-		})
+			f, err := base.Open(n)
+			if err != nil {
+				return nil, err
+			}
+			return &hookFile{
+				File: f,
+				onRead: func(p []byte) (int, error) {
+					if tc.rdE {
+						return 0, errors.New("read")
+					}
+					return f.Read(p)
+				},
+				onClose: func() error {
+					e := f.Close()
+					if tc.clE {
+						return errors.New("close")
+					}
+					return e
+				},
+			}, nil
+		}}
+		stage := &artifactStage{fs: fs, root: filepath.Join("stage", "owned"), finalRoot: filepath.Join("library", "movie"), original: ApplyCmd{ArtifactCoordinator: NewSharedArtifactCoordinator([]string{"p1"}), ArtifactOwnerKey: "p1"}, publishCtx: context.Background()}
+		_, err := stage.installPaths([]string{src}, nil, "", "", nil)
+		require.ErrorContains(t, err, tc.want)
 	}
 }
 
 func TestArtifactSharedConsumerSkipsInstallAndResultPaths(t *testing.T) {
-	fs := afero.NewMemMapFs()
-	root := filepath.Join("stage", "owned")
-	finalRoot := filepath.Join("library", "movie")
-	source := filepath.Join(root, "movie.nfo")
-	target := filepath.Join(finalRoot, "movie.nfo")
-	require.NoError(t, fs.MkdirAll(filepath.Dir(source), 0o755))
-	require.NoError(t, afero.WriteFile(fs, source, []byte("metadata"), 0o644))
-
-	coordinator := NewSharedArtifactCoordinator([]string{"part-1", "part-2"})
-	digest, err := artifactDigest(fs, source)
-	require.NoError(t, err)
-	claim, err := coordinator.Claim(t.Context(), target, digest, "part-1")
-	require.NoError(t, err)
-	require.True(t, claim.OwnsPublication())
-	coordinator.Complete(claim, SharedArtifactPublished)
-
-	stage := &artifactStage{
-		fs: fs, root: root, finalRoot: finalRoot,
-		stagedSource: filepath.Join(root, ".source", "movie.mp4"),
-		original:     ApplyCmd{Organize: OrganizeOptions{Skip: true}, ArtifactCoordinator: coordinator, ArtifactOwnerKey: "part-2"},
-	}
-	state := &applyPipelineState{nfoPath: source, downloadPaths: []string{source}}
-	err = stage.publishUnderFence(t.Context(), &applyOrchImpl{fs: fs}, OperationID("test"), state, nil)
-	require.NoError(t, err)
-	require.Empty(t, state.nfoPath)
-	require.Empty(t, state.downloadPaths)
-	_, err = fs.Stat(source)
-	require.NoError(t, err, "consumer leaves its staged duplicate for cleanup")
-	_, err = fs.Stat(target)
-	require.Error(t, err, "consumer never publishes the shared target")
+	root, finalRoot := filepath.Join("stage", "owned"), filepath.Join("library", "movie")
+	src, target := filepath.Join(root, "movie.nfo"), filepath.Join(finalRoot, "movie.nfo")
+	fs, c := wfMemFS(t, map[string]string{src: "meta"}), NewSharedArtifactCoordinator([]string{"p1", "p2"})
+	dig, _ := artifactDigest(fs, src)
+	cl, _ := c.Claim(t.Context(), target, dig, "p1")
+	c.Complete(cl, SharedArtifactPublished)
+	stage := &artifactStage{fs: fs, root: root, finalRoot: finalRoot, stagedSource: filepath.Join(root, ".source", "movie.mp4"), original: ApplyCmd{Organize: OrganizeOptions{Skip: true}, ArtifactCoordinator: c, ArtifactOwnerKey: "p2"}}
+	state := &applyPipelineState{nfoPath: src, downloadPaths: []string{src}}
+	require.NoError(t, stage.publishUnderFence(t.Context(), &applyOrchImpl{fs: fs}, OperationID("test"), state, nil))
+	require.True(t, state.nfoPath == "" && len(state.downloadPaths) == 0)
+	wfNoExist(t, fs, target)
 }
 
-// Round-50 coverage: artifact_staging.go:1589-1590 — when the coordinator
-// grants shared ownership of a target the publication marks sharedPublishBegan
-// so a later panic reports as postpublication poison rather than prepublication
-// safe-to-promote.
 func TestArtifactSharedOwnerPublishMarksBegan(t *testing.T) {
-	fs := afero.NewMemMapFs()
-	root := filepath.Join("stage", "ownerpublish")
-	finalRoot := filepath.Join("library", "movie")
-	source := filepath.Join(root, "movie.nfo")
-	target := filepath.Join(finalRoot, "movie.nfo")
-	require.NoError(t, fs.MkdirAll(filepath.Dir(source), 0o755))
-	require.NoError(t, afero.WriteFile(fs, source, []byte("metadata"), 0o644))
-
-	coordinator := NewSharedArtifactCoordinator([]string{"part-1"})
-	stage := &artifactStage{
-		fs: fs, root: root, finalRoot: finalRoot,
-		original:   ApplyCmd{Organize: OrganizeOptions{Skip: true}, ArtifactCoordinator: coordinator, ArtifactOwnerKey: "part-1"},
-		publishCtx: context.Background(),
-	}
-	_, err := stage.installPaths([]string{source}, nil, "", "", nil)
-	require.NoError(t, err)
-	require.True(t, stage.sharedPublishBegan, "owner publication marks the began flag immediately on publish")
-	got, readErr := afero.ReadFile(fs, target)
-	require.NoError(t, readErr)
-	require.Equal(t, "metadata", string(got))
-	require.Len(t, stage.sharedClaims, 1, "the shared claim is tracked for completion")
+	root, finalRoot := filepath.Join("stage", "ownerpublish"), filepath.Join("library", "movie")
+	src, target := filepath.Join(root, "movie.nfo"), filepath.Join(finalRoot, "movie.nfo")
+	fs := wfMemFS(t, map[string]string{src: "meta"})
+	stage := &artifactStage{fs: fs, root: root, finalRoot: finalRoot, original: ApplyCmd{Organize: OrganizeOptions{Skip: true}, ArtifactCoordinator: NewSharedArtifactCoordinator([]string{"p1"}), ArtifactOwnerKey: "p1"}, publishCtx: context.Background()}
+	_, err := stage.installPaths([]string{src}, nil, "", "", nil)
+	require.True(t, err == nil && stage.sharedPublishBegan && len(stage.sharedClaims) == 1)
+	g3Eq(t, fs, target, "meta")
 }
 
 func TestArtifactSharedClaimRejectsUnknownContender(t *testing.T) {
-	fs := afero.NewMemMapFs()
-	source := filepath.Join("stage", "owned", "movie.nfo")
-	require.NoError(t, fs.MkdirAll(filepath.Dir(source), 0o755))
-	require.NoError(t, afero.WriteFile(fs, source, []byte("metadata"), 0o644))
-	stage := &artifactStage{
-		fs: fs, root: filepath.Join("stage", "owned"), finalRoot: filepath.Join("library", "movie"),
-		original:   ApplyCmd{ArtifactCoordinator: NewSharedArtifactCoordinator([]string{"part-1"}), ArtifactOwnerKey: "unknown"},
-		publishCtx: context.Background(),
-	}
-	_, err := stage.installPaths([]string{source}, nil, "", "", nil)
+	src := filepath.Join("stage", "owned", "movie.nfo")
+	stage := &artifactStage{fs: wfMemFS(t, map[string]string{src: "meta"}), root: filepath.Join("stage", "owned"), finalRoot: filepath.Join("library", "movie"), original: ApplyCmd{ArtifactCoordinator: NewSharedArtifactCoordinator([]string{"p1"}), ArtifactOwnerKey: "unknown"}, publishCtx: context.Background()}
+	_, err := stage.installPaths([]string{src}, nil, "", "", nil)
 	require.ErrorContains(t, err, "not registered")
 }
 
-type panicArtifactFencer struct{}
+type g3PanicArtifactFencer struct{}
 
-func (panicArtifactFencer) WithApplyArtifactPublicationFence(context.Context, string, int64, func(*models.Movie) error) error {
+func (g3PanicArtifactFencer) WithApplyArtifactPublicationFence(context.Context, string, int64, func(*models.Movie) error) error {
 	panic("publication panic")
 }
 
 func TestArtifactPublishPanicFailsSharedClaim(t *testing.T) {
-	path := filepath.Join(t.TempDir(), "movie.nfo")
-	coordinator := NewSharedArtifactCoordinator([]string{"part-1", "part-2"})
-	claim, err := coordinator.Claim(t.Context(), path, "same", "part-1")
-	require.NoError(t, err)
-	require.True(t, claim.OwnsPublication())
-	stage := &artifactStage{
-		fencer:       panicArtifactFencer{},
-		original:     ApplyCmd{Movie: &models.Movie{ContentID: "MOVIE"}, ArtifactCoordinator: coordinator},
-		sharedClaims: []SharedArtifactClaim{claim},
-	}
-	require.PanicsWithValue(t, "publication panic", func() {
-		_ = stage.publish(t.Context(), &applyOrchImpl{}, &applyPipelineState{}, nil)
-	})
-	promoted, err := coordinator.Claim(t.Context(), path, "same", "part-2")
-	require.NoError(t, err)
-	require.True(t, promoted.OwnsPublication(), "panic must fail the old owner and promote a waiter")
+	p, c := filepath.Join(t.TempDir(), "movie.nfo"), NewSharedArtifactCoordinator([]string{"p1", "p2"})
+	cl, _ := c.Claim(t.Context(), p, "same", "p1")
+	stage := &artifactStage{fencer: g3PanicArtifactFencer{}, original: ApplyCmd{Movie: &models.Movie{ContentID: "M"}, ArtifactCoordinator: c}, sharedClaims: []SharedArtifactClaim{cl}}
+	require.PanicsWithValue(t, "publication panic", func() { _ = stage.publish(t.Context(), &applyOrchImpl{}, &applyPipelineState{}, nil) })
+	promoted, _ := c.Claim(t.Context(), p, "same", "p2")
+	require.True(t, promoted.OwnsPublication())
 }

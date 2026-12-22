@@ -7,53 +7,32 @@ import (
 	"path/filepath"
 	"testing"
 
-	"github.com/javinizer/javinizer-go/internal/logging"
 	"github.com/spf13/afero"
 	"github.com/stretchr/testify/require"
+
+	"github.com/javinizer/javinizer-go/internal/logging"
 )
 
 func TestReadNFOSnapshotSkipsRelativeCandidateWithoutWorkingDirectory(t *testing.T) {
-	// Do not parallelize: t.Chdir retains the descriptor needed to restore cwd
-	// after removing only this test's freshly created, empty child directory.
-	originalWD, err := os.Getwd()
-	require.NoError(t, err)
-	originalPWD, hadPWD := os.LookupEnv("PWD")
+	origWD := g4Ok(os.Getwd())
+	origPWD, hadPWD := os.LookupEnv("PWD")
 	root := t.TempDir()
-	emptyCWD := filepath.Join(root, "empty-cwd")
+	emptyCWD, absNFO, content := filepath.Join(root, "empty-cwd"), filepath.Join(root, "movie.nfo"), "<movie><title>absolute fallback</title></movie>"
 	require.NoError(t, os.Mkdir(emptyCWD, 0o700))
-	absoluteNFO := filepath.Join(root, "movie.nfo")
-	content := []byte("<movie><title>absolute fallback</title></movie>")
-	require.NoError(t, os.WriteFile(absoluteNFO, content, 0o600))
+	wfOSWrite(t, absNFO, content)
 	base := afero.NewOsFs()
 	var opened []string
-	fs := &hookFS{
-		Fs: base,
-		onOpen: func(path string) (afero.File, error) {
-			opened = append(opened, path)
-			return base.Open(path)
-		},
-	}
+	fs := &hookFS{Fs: base, onOpen: func(p string) (afero.File, error) { opened = append(opened, p); return base.Open(p) }}
 
-	t.Run("relative candidate is skipped and absolute fallback is read", func(t *testing.T) {
+	t.Run("skips relative and reads absolute", func(t *testing.T) {
 		t.Chdir(emptyCWD)
 		require.NoError(t, os.Remove(emptyCWD))
 		_, err := os.Getwd()
 		require.ErrorIs(t, err, os.ErrNotExist)
-
-		result := readNFOSnapshot(logging.GlobalLogger(), fs, "movie.nfo", absoluteNFO)
-		require.Equal(t, absoluteNFO, result.FoundPath)
-		require.Equal(t, string(content), result.Content)
-		require.Equal(t, []string{absoluteNFO}, opened, "unresolvable candidate must not reach filesystem I/O")
+		res := readNFOSnapshot(logging.GlobalLogger(), fs, "movie.nfo", absNFO)
+		require.True(t, res.FoundPath == absNFO && res.Content == content && len(opened) == 1 && opened[0] == absNFO)
 	})
-
-	wd, err := os.Getwd()
-	require.NoError(t, err)
-	require.Equal(t, originalWD, wd)
 	pwd, present := os.LookupEnv("PWD")
-	require.Equal(t, hadPWD, present)
-	require.Equal(t, originalPWD, pwd)
-	after, err := os.ReadFile(absoluteNFO)
-	require.NoError(t, err)
-	require.Equal(t, content, after, "snapshot capture must leave the NFO unchanged")
+	require.True(t, g4Ok(os.Getwd()) == origWD && present == hadPWD && pwd == origPWD && wfOSRead(t, absNFO) == content)
 	require.NoDirExists(t, emptyCWD)
 }
