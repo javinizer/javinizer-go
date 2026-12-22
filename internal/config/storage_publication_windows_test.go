@@ -20,8 +20,6 @@ func TestAtomicReplace_WindowsSharingViolationPreservesCommittedConfig(t *testin
 	require.NoError(t, err)
 	name, err := windows.UTF16PtrFromString(path)
 	require.NoError(t, err)
-	// Deliberately omit FILE_SHARE_DELETE: Windows must reject replacement while
-	// this reader holds the destination. No injected filesystem errors are used.
 	handle, err := windows.CreateFile(name, windows.GENERIC_READ,
 		windows.FILE_SHARE_READ|windows.FILE_SHARE_WRITE, nil, windows.OPEN_EXISTING,
 		windows.FILE_ATTRIBUTE_NORMAL, 0)
@@ -41,8 +39,6 @@ func TestAtomicReplace_WindowsSharingViolationPreservesCommittedConfig(t *testin
 	require.Equal(t, path, renameErr.New)
 	var nativeErr syscall.Errno
 	require.ErrorAs(t, renameErr.Err, &nativeErr)
-	// With FILE_SHARE_DELETE withheld, MoveFileEx can report access denied
-	// instead of the sharing-violation code returned by conflicting opens.
 	require.Contains(t, []syscall.Errno{windows.ERROR_ACCESS_DENIED, windows.ERROR_SHARING_VIOLATION}, nativeErr)
 	require.ErrorIs(t, err, nativeErr)
 	assert.Contains(t, err.Error(), "failed to atomically replace config file")

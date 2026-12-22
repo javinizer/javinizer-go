@@ -3,452 +3,329 @@ package mediainfo
 import (
 	"bytes"
 	"context"
-	"fmt"
-	"os"
-	"path/filepath"
+	"encoding/binary"
+	"io"
+	"math"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
 
-// TestMKVProber_Probe_SmallFile tests that small file is handled gracefully
-func TestMKVProber_Probe_SmallFile(t *testing.T) {
-	tmpDir := t.TempDir()
-	smallPath := filepath.Join(tmpDir, "small.mkv")
+type readerWithoutSeeker struct {
+	data   []byte
+	offset int
+}
 
-	// Create file with MKV magic but too small for valid EBML structure
-	// This will fail during EBML parsing
-	err := os.WriteFile(smallPath, []byte{0x1A, 0x45, 0xDF, 0xA3}, 0644)
-	require.NoError(t, err)
+func (r *readerWithoutSeeker) Read(p []byte) (int, error) {
+	if r.offset >= len(r.data) {
+		return 0, io.EOF
+	}
+	n := copy(p, r.data[r.offset:])
+	r.offset += n
+	return n, nil
+}
 
-	f, err := os.Open(smallPath)
-	require.NoError(t, err)
-	defer func() { _ = f.Close() }()
+type trackingMKVReader struct {
+	*bytes.Reader
+	bytesRead int64
+	seeks     int
+}
 
-	prober := newMKVProber()
-	_, err = prober.Probe(context.Background(), f)
+func (t *trackingMKVReader) Read(p []byte) (int, error) {
+	n, err := t.Reader.Read(p)
+	t.bytesRead += int64(n)
+	return n, err
+}
 
-	// Small files with valid MKV magic may still fail during parsing
-	// This is acceptable behavior
+func (t *trackingMKVReader) Seek(offset int64, whence int) (int64, error) {
+	t.seeks++
+	return t.Reader.Seek(offset, whence)
+}
+
+type cancelAfterReadsReader struct {
+	*bytes.Reader
+	reads, cancelAt int
+	cancel          context.CancelFunc
+}
+
+func (c *cancelAfterReadsReader) Read(p []byte) (int, error) {
+	c.reads++
+	if c.reads >= c.cancelAt {
+		c.cancel()
+	}
+	return c.Reader.Read(p)
+}
+
+func TestEBMLPrimitives(t *testing.T) {
+	t.Run("readElementID", func(t *testing.T) {
+		for _, tc := range []struct {
+			name    string
+			in      []byte
+			wantID  uint32
+			wantLen int
+			wantErr bool
+		}{
+			{"1-byte 0xAE", []byte{0xAE}, 0xAE, 1, false},
+			{"1-byte 0x83", []byte{0x83}, 0x83, 1, false},
+			{"2-byte Duration", []byte{0x44, 0x89}, 0x4489, 2, false},
+			{"2-byte TrackType", []byte{0x83, 0x00}, 0x83, 1, false},
+			{"3-byte TimecodeScale", []byte{0x2A, 0xD7, 0xB1}, 0x2AD7B1, 3, false},
+			{"4-byte EBML", []byte{0x1A, 0x45, 0xDF, 0xA3}, 0x1A45DFA3, 4, false},
+			{"4-byte Segment", []byte{0x18, 0x53, 0x80, 0x67}, 0x18538067, 4, false},
+			{"empty", []byte{}, 0, 0, true},
+			{"truncated 2", []byte{0x1A}, 0, 0, true},
+			{"truncated 4", []byte{0x1A, 0x45, 0xDF}, 0, 0, true},
+			{"invalid 0x00", []byte{0x00}, 0, 0, true},
+			{"invalid 0x01", []byte{0x01}, 0, 0, true},
+		} {
+			id, n, err := readElementID(bytes.NewReader(tc.in))
+			if tc.wantErr {
+				assert.Error(t, err, tc.name)
+				continue
+			}
+			require.NoError(t, err, tc.name)
+			assert.Equal(t, tc.wantID, id, tc.name)
+			assert.Equal(t, tc.wantLen, n, tc.name)
+		}
+	})
+
+	t.Run("readVintSize", func(t *testing.T) {
+		for _, tc := range []struct {
+			name    string
+			in      []byte
+			wantVal int64
+			wantLen int
+			wantErr bool
+		}{
+			{"1-byte 1", []byte{0x81}, 1, 1, false},
+			{"1-byte max", []byte{0xFE}, 126, 1, false},
+			{"2-byte 128", []byte{0x40, 0x80}, 128, 2, false},
+			{"2-byte max", []byte{0x7F, 0xFE}, 0x3FFE, 2, false},
+			{"3-byte", []byte{0x20, 0x01, 0x00}, 256, 3, false},
+			{"4-byte", []byte{0x10, 0x00, 0x01, 0x00}, 256, 4, false},
+			{"5-byte", []byte{0x08, 0x00, 0x00, 0x01, 0x00}, 256, 5, false},
+			{"6-byte", []byte{0x04, 0x00, 0x00, 0x00, 0x01, 0x00}, 256, 6, false},
+			{"7-byte", []byte{0x02, 0x00, 0x00, 0x00, 0x00, 0x01, 0x00}, 256, 7, false},
+			{"8-byte", []byte{0x01, 0x00, 0x00, 0x00, 0x00, 0x00, 0x01, 0x00}, 256, 8, false},
+			{"unknown", []byte{0xFF}, -1, 1, false},
+			{"empty", []byte{}, 0, 0, true},
+			{"truncated 2", []byte{0x40}, 0, 0, true},
+			{"invalid 0x00", []byte{0x00}, 0, 0, true},
+		} {
+			val, n, err := readVintSize(bytes.NewReader(tc.in))
+			if tc.wantErr {
+				assert.Error(t, err, tc.name)
+				continue
+			}
+			require.NoError(t, err, tc.name)
+			assert.Equal(t, tc.wantVal, val, tc.name)
+			assert.Equal(t, tc.wantLen, n, tc.name)
+		}
+	})
+
+	t.Run("parseFloatEBML and parseUint", func(t *testing.T) {
+		assert.Equal(t, 0.0, parseFloatEBML(nil))
+		assert.Equal(t, 0.0, parseFloatEBML([]byte{1, 2, 3}))
+		var f32 [4]byte
+		binary.BigEndian.PutUint32(f32[:], math.Float32bits(3.14))
+		assert.InDelta(t, 3.14, parseFloatEBML(f32[:]), 0.001)
+		assert.InDelta(t, 2.718281828, parseFloatEBML(encodeEBMLFloat64(2.718281828)), 0.0001)
+		assert.Equal(t, 0.0, parseFloatEBML(make([]byte, 4)))
+		assert.Equal(t, 0.0, parseFloatEBML(make([]byte, 8)))
+		assert.Equal(t, uint64(0), parseUint(nil))
+		assert.Equal(t, uint64(0), parseUint([]byte{}))
+	})
+
+	t.Run("skipBytes and unknown scalar", func(t *testing.T) {
+		r := &readerWithoutSeeker{data: []byte{1, 2, 3, 4, 5}}
+		require.NoError(t, newEBMLReader(r).skipBytes(3))
+		buf := make([]byte, 1)
+		_, err := r.Read(buf)
+		require.NoError(t, err)
+		assert.Equal(t, byte(4), buf[0])
+		er := newEBMLReader(bytes.NewReader([]byte{1}))
+		require.NoError(t, er.skipBytes(0))
+		require.NoError(t, er.skipBytes(-1))
+
+		sr := bytes.NewReader(append([]byte{0x83, 0xff}, make([]byte, 127)...))
+		elem, err := newEBMLReader(sr).readElement()
+		require.Nil(t, elem)
+		require.EqualError(t, err, "unknown size for non-master element 0x83")
+		require.Equal(t, 127, sr.Len())
+		over := append([]byte{0x83}, encodeEBMLSize(17*1024*1024)...)
+		_, err = newEBMLReader(bytes.NewReader(over)).readElement()
+		assert.NoError(t, err)
+		_, err = newEBMLReader(bytes.NewReader([]byte{0x83, 0x82, 0x01})).readElement()
+		assert.Error(t, err)
+		_, err = newEBMLReader(&readerWithoutSeeker{data: over}).readElement()
+		assert.Error(t, err)
+	})
+}
+
+func TestMapMKVCodecs(t *testing.T) {
+	for _, tc := range []struct{ in, want string }{
+		{"V_MPEG4/ISO/AVC", "h264"}, {"V_Mpeg4/iso/avc", "h264"}, {"v_mpeg4/iso/avc", "h264"},
+		{"V_MPEGH/ISO/HEVC", "hevc"}, {"V_VP9", "vp9"}, {"V_VP8", "vp8"}, {"V_AV1", "av1"},
+		{"V_MPEG4/ISO/ASP", "mpeg4"}, {"V_THEORA", "theora"}, {"V_CUSTOM", "CUSTOM"}, {"CUSTOM", "CUSTOM"},
+	} {
+		assert.Equal(t, tc.want, mapMKVVideoCodec(tc.in), tc.in)
+	}
+	for _, tc := range []struct{ in, want string }{
+		{"A_AAC", "aac"}, {"A_MPEG/L3", "mp3"}, {"A_AC3", "ac3"}, {"A_E-AC-3", "eac3"},
+		{"A_DTS", "dts"}, {"A_OPUS", "opus"}, {"A_VORBIS", "vorbis"}, {"A_FLAC", "flac"},
+		{"A_PCM/INT/LIT", "pcm"}, {"A_MS/ACM", "wma"}, {"A_WMA", "wma"}, {"A_CUSTOM", "CUSTOM"}, {"CUSTOM", "CUSTOM"},
+	} {
+		assert.Equal(t, tc.want, mapMKVAudioCodec(tc.in), tc.in)
+	}
+}
+
+func TestMKV_AnalyzeAndSubparsers(t *testing.T) {
+	assert.False(t, newMKVProber().canProbe([]byte{0x1A, 0x45}))
+	_, err := newMKVProber().Probe(context.Background(), openTempFile(t, "small.mkv", []byte{0x1A, 0x45, 0xDF, 0xA3}))
 	assert.Error(t, err)
-}
 
-// TestMapMKVVideoCodec_Extended tests extended codec mappings
-func TestMapMKVVideoCodec_Extended(t *testing.T) {
-	tests := []struct {
-		name     string
-		codecID  string
-		expected string
-	}{
-		{"H.264 uppercase", "V_MPEG4/ISO/AVC", "h264"},
-		{"H.264 mixed case", "V_Mpeg4/iso/avc", "h264"},
-		{"H.264 lowercase with slashes", "v_mpeg4/iso/avc", "h264"},
-		{"H.265 uppercase", "V_MPEGH/ISO/HEVC", "hevc"},
-		{"VP9 codec", "V_VP9", "vp9"},
-		{"VP8 codec", "V_VP8", "vp8"},
-		{"AV1 codec", "V_AV1", "av1"},
-		{"MPEG4 codec", "V_MPEG4/ISO/ASP", "mpeg4"},
-		{"Theora codec", "V_THEORA", "theora"},
-		{"Unrecognized with V prefix", "V_CUSTOM", "CUSTOM"},
-		{"Unrecognized without V prefix", "CUSTOM", "CUSTOM"},
-	}
+	t.Run("synthetic full MKV", func(t *testing.T) {
+		hdr := append(ebmlUint(0x4286, 1), ebmlUint(0x42F7, 1)...)
+		info := append(ebmlUint(0x2AD7B1, 1000000), ebmlFloat(0x4489, 60000.0)...)
+		vt := append(ebmlUint(0xD7, 1), ebmlUint(0x83, 1)...)
+		vt = append(vt, ebmlStr(0x86, "V_MPEG4/ISO/AVC")...)
+		vt = append(vt, ebmlElem(0xE0, append(ebmlUint(0xB0, 1920), ebmlUint(0xBA, 1080)...))...)
+		at := append(ebmlUint(0xD7, 2), ebmlUint(0x83, 2)...)
+		at = append(at, ebmlStr(0x86, "A_AAC")...)
+		at = append(at, ebmlElem(0xE1, append(ebmlFloat(0xB5, 48000.0), ebmlUint(0x9F, 2)...))...)
+		tracks := append(ebmlElem(0xAE, vt), ebmlElem(0xAE, at)...)
+		seg := append(ebmlElem(0x1549A966, info), ebmlElem(0x1654AE6B, tracks)...)
+		data := append(ebmlElem(0x1A45DFA3, hdr), ebmlElem(0x18538067, seg)...)
+		got, err := analyzeMKV(openTempFile(t, "test.mkv", data))
+		require.NoError(t, err)
+		assert.Equal(t, "mkv", got.Container)
+		assert.Equal(t, "h264", got.VideoCodec)
+		assert.Equal(t, 1920, got.Width)
+		assert.Equal(t, 1080, got.Height)
+		assert.InDelta(t, 60.0, got.Duration, 0.01)
+		assert.Equal(t, "aac", got.AudioCodec)
+		assert.Equal(t, 2, got.AudioChannels)
+		assert.Equal(t, 48000, got.SampleRate)
+	})
 
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			result := mapMKVVideoCodec(tt.codecID)
-			assert.Equal(t, tt.expected, result)
-		})
-	}
-}
+	t.Run("unknown segment size does not truncate at 127 bytes", func(t *testing.T) {
+		payload := ebmlElem(0xec, make([]byte, 128))
+		payload = append(payload, ebmlElem(elemInfo, append(ebmlUint(elemTimecodeScale, 1000000), ebmlFloat(elemDuration, 2000)...))...)
+		data := append([]byte{0x18, 0x53, 0x80, 0x67, 0xff}, payload...)
+		result, err := analyzeMKV(bytes.NewReader(data))
+		require.NoError(t, err)
+		require.Equal(t, &VideoInfo{Container: "mkv", Duration: 2}, result)
+	})
 
-// TestMapMKVAudioCodec_Extended tests extended codec mappings
-func TestMapMKVAudioCodec_Extended(t *testing.T) {
-	tests := []struct {
-		name     string
-		codecID  string
-		expected string
-	}{
-		{"AAC codec", "A_AAC", "aac"},
-		{"MP3 codec", "A_MPEG/L3", "mp3"},
-		{"AC3 codec", "A_AC3", "ac3"},
-		{"E-AC-3 codec", "A_E-AC-3", "eac3"},
-		{"DTS codec", "A_DTS", "dts"},
-		{"Opus codec", "A_OPUS", "opus"},
-		{"Vorbis codec", "A_VORBIS", "vorbis"},
-		{"FLAC codec", "A_FLAC", "flac"},
-		{"PCM codec", "A_PCM/INT/LIT", "pcm"},
-		{"Unrecognized with A prefix", "A_CUSTOM", "CUSTOM"},
-		{"Unrecognized without A prefix", "CUSTOM", "CUSTOM"},
-	}
+	t.Run("unknown top-level and segment elements", func(t *testing.T) {
+		hdr := ebmlElem(elemEBML, append(ebmlUint(0x4286, 1), ebmlStr(0x4282, "matroska")...))
+		seg := append(ebmlElem(elemInfo, append(ebmlUint(elemTimecodeScale, 1000000), ebmlFloat(elemDuration, 120.5)...)), ebmlElem(0xEC, []byte{1, 2, 3})...)
+		data := append(append(hdr, ebmlElem(0xEC, []byte{0x00, 0xFF})...), ebmlElem(elemSegment, seg)...)
+		info, err := analyzeMKV(bytes.NewReader(data))
+		require.NoError(t, err)
+		assert.Equal(t, "mkv", info.Container)
 
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			result := mapMKVAudioCodec(tt.codecID)
-			assert.Equal(t, tt.expected, result)
-		})
-	}
-}
-
-type mkvWriter struct {
-	buf []byte
-}
-
-type mkvSegmentWriter struct {
-	parent *mkvWriter
-}
-
-type mkvTracksWriter struct {
-	parent *mkvSegmentWriter
-}
-
-func (w *mkvWriter) writeEBMLHeader() {
-	// EBML header element ID: 0x1A45DFA3
-	// Minimal EBML header with EBMLVersion=1 and EBMLReadVersion=1
-	headerData := []byte{}
-	headerData = append(headerData, mkvTestEBMLElement(0x4286, uintData(1))...) // EBMLVersion
-	headerData = append(headerData, mkvTestEBMLElement(0x42F7, uintData(1))...) // EBMLReadVersion
-	w.buf = append(w.buf, mkvTestEBMLElement(0x1A45DFA3, headerData)...)
-}
-
-func (w *mkvWriter) writeSegment(build func(seg *mkvSegmentWriter)) {
-	// We don't know the segment size upfront, so we build it first then wrap
-	seg := &mkvSegmentWriter{parent: w}
-	// Build segment content into a temp buffer
-	oldBuf := w.buf
-	w.buf = nil
-	build(seg)
-	segContent := w.buf
-	w.buf = oldBuf
-	w.buf = append(w.buf, mkvTestEBMLElement(0x18538067, segContent)...)
-}
-
-func (seg *mkvSegmentWriter) writeInfo(timecodeScale uint64, duration float64) {
-	infoData := []byte{}
-	infoData = append(infoData, mkvTestEBMLElement(0x2AD7B1, uintData(timecodeScale))...) // TimecodeScale
-	infoData = append(infoData, mkvTestEBMLElement(0x4489, floatData(duration))...)       // Duration
-	seg.parent.buf = append(seg.parent.buf, mkvTestEBMLElement(0x1549A966, infoData)...)
-}
-
-func (seg *mkvSegmentWriter) writeTracks(build func(tr *mkvTracksWriter)) {
-	tr := &mkvTracksWriter{parent: seg}
-	oldBuf := seg.parent.buf
-	seg.parent.buf = nil
-	build(tr)
-	tracksContent := seg.parent.buf
-	seg.parent.buf = oldBuf
-	seg.parent.buf = append(seg.parent.buf, mkvTestEBMLElement(0x1654AE6B, tracksContent)...)
-}
-
-func (tr *mkvTracksWriter) writeVideoTrack(trackNum uint64, codecID string, width, height uint64) {
-	videoData := []byte{}
-	videoData = append(videoData, mkvTestEBMLElement(0xB0, uintData(width))...)  // PixelWidth
-	videoData = append(videoData, mkvTestEBMLElement(0xBA, uintData(height))...) // PixelHeight
-
-	entryData := []byte{}
-	entryData = append(entryData, mkvTestEBMLElement(0xD7, uintData(trackNum))...)  // TrackNumber
-	entryData = append(entryData, mkvTestEBMLElement(0x83, uintData(1))...)         // TrackType = Video
-	entryData = append(entryData, mkvTestEBMLElement(0x86, stringData(codecID))...) // CodecID
-	entryData = append(entryData, mkvTestEBMLElement(0xE0, videoData)...)           // Video
-
-	tr.parent.parent.buf = append(tr.parent.parent.buf, mkvTestEBMLElement(0xAE, entryData)...)
-}
-
-func (tr *mkvTracksWriter) writeAudioTrack(trackNum uint64, codecID string, samplingFreq float64, channels uint64) {
-	audioData := []byte{}
-	audioData = append(audioData, mkvTestEBMLElement(0xB5, floatData(samplingFreq))...) // SamplingFrequency
-	audioData = append(audioData, mkvTestEBMLElement(0x9F, uintData(channels))...)      // Channels
-
-	entryData := []byte{}
-	entryData = append(entryData, mkvTestEBMLElement(0xD7, uintData(trackNum))...)  // TrackNumber
-	entryData = append(entryData, mkvTestEBMLElement(0x83, uintData(2))...)         // TrackType = Audio
-	entryData = append(entryData, mkvTestEBMLElement(0x86, stringData(codecID))...) // CodecID
-	entryData = append(entryData, mkvTestEBMLElement(0xE1, audioData)...)           // Audio
-
-	tr.parent.parent.buf = append(tr.parent.parent.buf, mkvTestEBMLElement(0xAE, entryData)...)
-}
-
-func (seg *mkvSegmentWriter) writeCluster(timestamp uint64) {
-	clusterData := mkvTestEBMLElement(0xE7, uintData(timestamp)) // Timecode
-	seg.parent.buf = append(seg.parent.buf, mkvTestEBMLElement(0x1F43B675, clusterData)...)
-}
-
-func (seg *mkvSegmentWriter) writeCues() {
-	seg.parent.buf = append(seg.parent.buf, mkvTestEBMLElement(0x1C53BB6B, []byte{})...)
-}
-
-func (seg *mkvSegmentWriter) writeUnknownElement(id uint32, data []byte) {
-	seg.parent.buf = append(seg.parent.buf, mkvTestEBMLElement(id, data)...)
-}
-
-// ebmlElement creates an EBML element with ID, size, and data
-func mkvTestEBMLElement(id uint32, data []byte) []byte {
-	buf := writeEBMLID(id)
-	buf = append(buf, writeEBMLSize(uint64(len(data)))...)
-	buf = append(buf, data...)
-	return buf
-}
-
-func writeEBMLID(id uint32) []byte {
-	if id < 0x100 {
-		return []byte{byte(id)}
-	} else if id < 0x10000 {
-		return []byte{byte(id >> 8), byte(id)}
-	} else if id < 0x1000000 {
-		return []byte{byte(id >> 16), byte(id >> 8), byte(id)}
-	}
-	return []byte{byte(id >> 24), byte(id >> 16), byte(id >> 8), byte(id)}
-}
-
-func writeEBMLSize(size uint64) []byte {
-	if size < 0x7F {
-		return []byte{byte(size) | 0x80}
-	} else if size < 0x3FFF {
-		return []byte{byte(size>>8) | 0x40, byte(size)}
-	} else if size < 0x1FFFFF {
-		return []byte{byte(size>>16) | 0x20, byte(size >> 8), byte(size)}
-	} else if size < 0x0FFFFFFF {
-		return []byte{byte(size>>24) | 0x10, byte(size >> 16), byte(size >> 8), byte(size)}
-	}
-	// 8-byte size
-	return []byte{0x01, byte(size >> 56), byte(size >> 48), byte(size >> 40), byte(size >> 32),
-		byte(size >> 24), byte(size >> 16), byte(size >> 8), byte(size)}
-}
-
-func uintData(v uint64) []byte {
-	return encodeEBMLUintMin(v)
-}
-
-func floatData(v float64) []byte {
-	return encodeEBMLFloat64(v)
-}
-
-func stringData(s string) []byte {
-	return []byte(s)
-}
-
-func TestParseUint_EmptyData(t *testing.T) {
-	assert.Equal(t, uint64(0), parseUint(nil))
-	assert.Equal(t, uint64(0), parseUint([]byte{}))
-}
-
-func writeEBMLUint(id uint32, val uint64) []byte {
-	return writeEBMLElement(id, encodeEBMLUint(val))
-}
-
-func writeEBMLFloat(id uint32, val float64) []byte {
-	return writeEBMLElement(id, encodeEBMLFloat64(val))
-}
-
-func writeEBMLString(id uint32, val string) []byte {
-	return writeEBMLElement(id, []byte(val))
-}
-
-func writeEBMLElement(id uint32, data []byte) []byte {
-	var buf bytes.Buffer
-	buf.Write(encodeEBMLID(id))
-	buf.Write(encodeEBMLSize(uint64(len(data))))
-	buf.Write(data)
-	return buf.Bytes()
-}
-
-func encodeEBMLID(id uint32) []byte {
-	switch {
-	case id>>24 != 0:
-		return []byte{byte(id >> 24), byte(id >> 16), byte(id >> 8), byte(id)}
-	case id>>16 != 0:
-		leading := byte(id >> 16)
-		if leading&0x20 != 0 {
-			return []byte{leading, byte(id >> 8), byte(id)}
+		_, _ = analyzeMKV(bytes.NewReader(append([]byte{0x1A, 0x45, 0xDF, 0xA3, 0xA3}, make([]byte, 35)...)))
+		for _, id := range [][]byte{{0x1f, 0x43, 0xb6, 0x75}, {0xe0}} {
+			r := &parserSeekFailure{bytes.NewReader(append(append([]byte{}, id...), 0x81)), func(o int64, w int) bool { return w == io.SeekCurrent && o == 1 }}
+			info, err := analyzeMKV(r)
+			require.Nil(t, info)
+			require.EqualError(t, err, "failed to extract MKV metadata: no usable data found")
 		}
-		panic(fmt.Sprintf("invalid 3-byte EBML element ID: 0x%X", id))
-	case id>>8 != 0:
-		leading := byte(id >> 8)
-		if leading&0x40 != 0 {
-			return []byte{leading, byte(id)}
-		}
-		panic(fmt.Sprintf("invalid 2-byte EBML element ID: 0x%X", id))
-	default:
-		leading := byte(id)
-		if leading&0x80 != 0 {
-			return []byte{leading}
-		}
-		panic(fmt.Sprintf("invalid 1-byte EBML element ID: 0x%X", id))
-	}
-}
+	})
 
-func encodeEBMLSize(size uint64) []byte {
-	switch {
-	case size < 0x80:
-		return []byte{byte(size) | 0x80}
-	case size < 0x4000:
-		return []byte{byte(size>>8) | 0x40, byte(size)}
-	case size < 0x200000:
-		return []byte{byte(size>>16) | 0x20, byte(size >> 8), byte(size)}
-	default:
-		return []byte{byte(size>>24) | 0x10, byte(size >> 16), byte(size >> 8), byte(size)}
-	}
-}
-
-func encodeEBMLUint(val uint64) []byte {
-	return encodeEBMLUintMin(val)
-}
-
-func TestParseSegmentInfo_Empty(t *testing.T) {
-	info := &VideoInfo{}
-	er := newEBMLReader(bytes.NewReader(nil))
-	parseSegmentInfo(er, 0, info)
-	assert.Equal(t, 0.0, info.Duration)
-}
-
-func TestParseTracks_Empty(t *testing.T) {
-	info := &VideoInfo{}
-	er := newEBMLReader(bytes.NewReader(nil))
-	parseTracks(er, 0, info)
-	assert.Equal(t, "", info.VideoCodec)
-	assert.Equal(t, "", info.AudioCodec)
-}
-
-func TestParseVideoElement_Empty(t *testing.T) {
-	var pw, ph uint64
-	er := newEBMLReader(bytes.NewReader(nil))
-	parseVideoElement(er, 0, &pw, &ph)
-	assert.Equal(t, uint64(0), pw)
-	assert.Equal(t, uint64(0), ph)
-}
-
-func TestParseAudioElement_DefaultChannels(t *testing.T) {
-	var trackEntry bytes.Buffer
-	trackEntry.Write(writeEBMLUint(0xD7, 2))
-	trackEntry.Write(writeEBMLUint(0x83, 2))
-	trackEntry.Write(writeEBMLString(0x86, "A_AAC"))
-
-	var audio bytes.Buffer
-	audio.Write(writeEBMLFloat(0xB5, 48000.0))
-	trackEntry.Write(writeEBMLElement(0xE1, audio.Bytes()))
-
-	var data bytes.Buffer
-	data.Write(writeEBMLElement(0xAE, trackEntry.Bytes()))
-
-	info := &VideoInfo{}
-	er := newEBMLReader(bytes.NewReader(data.Bytes()))
-	parseTracks(er, int64(data.Len()), info)
-
-	assert.Equal(t, 2, info.AudioChannels) // default
-}
-
-func TestParseAudioElement_Empty(t *testing.T) {
-	var sf float64
-	var ch uint64
-	er := newEBMLReader(bytes.NewReader(nil))
-	parseAudioElement(er, 0, &sf, &ch)
-	assert.Equal(t, 0.0, sf)
-	assert.Equal(t, uint64(0), ch)
-}
-
-func TestAnalyzeMKV_Synthetic(t *testing.T) {
-	var ebmlHeader bytes.Buffer
-	ebmlHeader.Write(writeEBMLUint(0x4286, 1)) // EBMLVersion
-	ebmlHeader.Write(writeEBMLUint(0x42F7, 1)) // EBMLReadVersion
-
-	var segInfo bytes.Buffer
-	segInfo.Write(writeEBMLUint(0x2AD7B1, 1000000))
-	segInfo.Write(writeEBMLFloat(0x4489, 60000.0))
-
-	var videoTrack bytes.Buffer
-	videoTrack.Write(writeEBMLUint(0xD7, 1))
-	videoTrack.Write(writeEBMLUint(0x83, 1))
-	videoTrack.Write(writeEBMLString(0x86, "V_MPEG4/ISO/AVC"))
-	var video bytes.Buffer
-	video.Write(writeEBMLUint(0xB0, 1920))
-	video.Write(writeEBMLUint(0xBA, 1080))
-	videoTrack.Write(writeEBMLElement(0xE0, video.Bytes()))
-
-	var audioTrack bytes.Buffer
-	audioTrack.Write(writeEBMLUint(0xD7, 2))
-	audioTrack.Write(writeEBMLUint(0x83, 2))
-	audioTrack.Write(writeEBMLString(0x86, "A_AAC"))
-	var audio bytes.Buffer
-	audio.Write(writeEBMLFloat(0xB5, 48000.0))
-	audio.Write(writeEBMLUint(0x9F, 2))
-	audioTrack.Write(writeEBMLElement(0xE1, audio.Bytes()))
-
-	var tracks bytes.Buffer
-	tracks.Write(writeEBMLElement(0xAE, videoTrack.Bytes()))
-	tracks.Write(writeEBMLElement(0xAE, audioTrack.Bytes()))
-
-	var segment bytes.Buffer
-	segment.Write(writeEBMLElement(0x1549A966, segInfo.Bytes()))
-	segment.Write(writeEBMLElement(0x1654AE6B, tracks.Bytes()))
-
-	var file bytes.Buffer
-	file.Write(writeEBMLElement(0x1A45DFA3, ebmlHeader.Bytes()))
-	file.Write(writeEBMLElement(0x18538067, segment.Bytes()))
-
-	tmpDir := t.TempDir()
-	path := tmpDir + "/test.mkv"
-	require.NoError(t, writeTestFile(path, file.Bytes()))
-
-	f, err := openFile(path)
-	require.NoError(t, err)
-	defer func() { _ = f.Close() }()
-
-	info, err := analyzeMKV(f)
-	require.NoError(t, err)
-	assert.Equal(t, "mkv", info.Container)
-	assert.Equal(t, "h264", info.VideoCodec)
-	assert.Equal(t, 1920, info.Width)
-	assert.Equal(t, 1080, info.Height)
-	assert.InDelta(t, 60.0, info.Duration, 0.01)
-	assert.Equal(t, "aac", info.AudioCodec)
-	assert.Equal(t, 2, info.AudioChannels)
-	assert.Equal(t, 48000, info.SampleRate)
-}
-
-func writeTestFile(path string, data []byte) error {
-	return os.WriteFile(path, data, 0644)
-}
-
-func openFile(path string) (*os.File, error) {
-	return os.Open(path)
-}
-
-func TestMKVSubparsers_SkipUnknownMasterElementOverflow(t *testing.T) {
-	var raw bytes.Buffer
-	raw.Write(encodeEBMLID(elemCues))
-	raw.Write(encodeEBMLSize(64))
-	payload := raw.Bytes()
-
-	t.Run("parseSegmentInfo", func(t *testing.T) {
+	t.Run("empty subparsers and default audio channels", func(t *testing.T) {
 		info := &VideoInfo{}
-		parseSegmentInfo(newEBMLReader(bytes.NewReader(payload)), int64(len(payload)), info)
-		assert.Equal(t, 0.0, info.Duration)
+		er := newEBMLReader(bytes.NewReader(nil))
+		parseSegmentInfo(er, 0, info)
+		parseTracks(er, 0, info)
+		parseTrackEntry(er, 0, info)
+		parseTrackEntry(er, -1, info)
+		var pw, ph, ch uint64
+		var sf float64
+		parseVideoElement(er, 0, &pw, &ph)
+		parseAudioElement(er, 0, &sf, &ch)
+		assert.Zero(t, info.Duration)
+		assert.Empty(t, info.VideoCodec+info.AudioCodec)
+		assert.Zero(t, pw+ph+ch)
+		assert.Zero(t, sf)
+
+		te := append(ebmlUint(0xD7, 2), ebmlUint(0x83, 2)...)
+		te = append(te, ebmlStr(0x86, "A_AAC")...)
+		te = append(te, ebmlElem(0xE1, ebmlFloat(0xB5, 48000.0))...)
+		tracks := ebmlElem(0xAE, te)
+		parseTracks(newEBMLReader(bytes.NewReader(tracks)), int64(len(tracks)), info)
+		assert.Equal(t, 2, info.AudioChannels)
 	})
 
-	t.Run("parseTracks", func(t *testing.T) {
-		info := &VideoInfo{}
-		parseTracks(newEBMLReader(bytes.NewReader(payload)), int64(len(payload)), info)
-		assert.Empty(t, info.VideoCodec)
-	})
-
-	t.Run("parseTrackEntry", func(t *testing.T) {
-		info := &VideoInfo{}
-		parseTrackEntry(newEBMLReader(bytes.NewReader(payload)), int64(len(payload)), info)
-		assert.Empty(t, info.VideoCodec)
-	})
-
-	t.Run("parseVideoElement", func(t *testing.T) {
-		var w, h uint64
-		parseVideoElement(newEBMLReader(bytes.NewReader(payload)), int64(len(payload)), &w, &h)
-		assert.Zero(t, w)
-		assert.Zero(t, h)
-	})
-
-	t.Run("parseAudioElement", func(t *testing.T) {
+	t.Run("skip unknown master element overflow", func(t *testing.T) {
+		payload := append(encodeEBMLID(elemCues), encodeEBMLSize(64)...)
+		parseSegmentInfo(newEBMLReader(bytes.NewReader(payload)), int64(len(payload)), &VideoInfo{})
+		parseTracks(newEBMLReader(bytes.NewReader(payload)), int64(len(payload)), &VideoInfo{})
+		parseTrackEntry(newEBMLReader(bytes.NewReader(payload)), int64(len(payload)), &VideoInfo{})
+		var w, h, ch uint64
 		var freq float64
-		var ch uint64
+		parseVideoElement(newEBMLReader(bytes.NewReader(payload)), int64(len(payload)), &w, &h)
 		parseAudioElement(newEBMLReader(bytes.NewReader(payload)), int64(len(payload)), &freq, &ch)
+		assert.Zero(t, w+h+ch)
 		assert.Zero(t, freq)
-		assert.Zero(t, ch)
+	})
+
+	t.Run("seeks over clusters and respects context", func(t *testing.T) {
+		var f32 [4]byte
+		binary.BigEndian.PutUint32(f32[:], math.Float32bits(120000))
+		infoBody := ebmlElem(0x4489, f32[:])
+		videoBody := append([]byte{0xB0, 0x82, 0x07, 0x80}, 0xBA, 0x82, 0x04, 0x38)
+		te := append(append([]byte{0x83, 0x81, 0x01}, ebmlStr(0x86, "V_MPEG4/ISO/AVC")...), ebmlElem(0xE0, videoBody)...)
+		const clusterSize = 256 * 1024
+		segBody := append(ebmlElem(0x1F43B675, make([]byte, clusterSize)), ebmlElem(0x1549A966, infoBody)...)
+		segBody = append(segBody, ebmlElem(0x1654AE6B, ebmlElem(0xAE, te))...)
+		segBody = append(segBody, ebmlElem(0x1F43B675, make([]byte, clusterSize))...)
+		mkv := append([]byte{0x1A, 0x45, 0xDF, 0xA3, 0x80}, ebmlElem(0x18538067, segBody)...)
+
+		tr := &trackingMKVReader{Reader: bytes.NewReader(mkv)}
+		prober := newMKVProber()
+		info, err := prober.Probe(context.Background(), tr)
+		require.NoError(t, err)
+		assert.Equal(t, codecH264, info.VideoCodec)
+		assert.Equal(t, 1920, info.Width)
+		assert.Equal(t, 1080, info.Height)
+		assert.InDelta(t, 120.0, info.Duration, 0.1)
+		assert.Less(t, tr.bytesRead, int64(4096))
+
+		ctx, cancel := context.WithCancel(context.Background())
+		cancel()
+		_, err = prober.Probe(ctx, bytes.NewReader(mkv))
+		require.ErrorIs(t, err, context.Canceled)
+		done, err := parseSegmentWithContext(ctx, newEBMLReader(bytes.NewReader(segBody)), int64(len(segBody)), &VideoInfo{})
+		assert.False(t, done)
+		require.ErrorIs(t, err, context.Canceled)
+
+		ctx2, cancel2 := context.WithCancel(context.Background())
+		_, err = analyzeMKVWithContext(ctx2, &cancelAfterReadsReader{Reader: bytes.NewReader(mkv), cancelAt: 4, cancel: cancel2})
+		require.ErrorIs(t, err, context.Canceled)
+
+		for _, trunc := range [][]byte{{0x1F, 0x43, 0xB6, 0x75, 0x90}, {0xE0, 0x90}} {
+			done, err = parseSegmentWithContext(context.Background(), newEBMLReader(bytes.NewReader(trunc)), int64(len(trunc)), &VideoInfo{})
+			assert.False(t, done)
+			assert.NoError(t, err)
+		}
+
+		lsr := &limitedSeekReader{r: bytes.NewReader([]byte("abcdef")), rem: 3}
+		buf := make([]byte, 10)
+		n, err := lsr.Read(buf)
+		require.NoError(t, err)
+		assert.Equal(t, "abc", string(buf[:n]))
+		_, err = lsr.Read(buf)
+		assert.ErrorIs(t, err, io.EOF)
+		_, err = (&limitedSeekReader{r: bytes.NewReader([]byte("abcdef")), rem: 3}).Seek(5, io.SeekCurrent)
+		assert.ErrorIs(t, err, io.EOF)
+		_, err = (&limitedSeekReader{r: &seekFailFileReader{Reader: bytes.NewReader([]byte("abcdef"))}, rem: 5}).Seek(2, io.SeekCurrent)
+		require.Error(t, err)
+		sub := newEBMLReader(struct{ io.Reader }{bytes.NewReader([]byte("abcd"))}).subReader(2)
+		data, err := io.ReadAll(sub.r)
+		require.NoError(t, err)
+		assert.Equal(t, "ab", string(data))
 	})
 }

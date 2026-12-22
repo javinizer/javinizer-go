@@ -23,9 +23,6 @@ func TestAcquireConfigFileLockRecoversWhenReadableLockDisappears(t *testing.T) {
 		return
 	}
 
-	// A regression could strand either end of the FIFO in a blocking open or
-	// read. Keep that native synchronization in a bounded child process so it
-	// cannot leak a goroutine or hang the rest of the package's tests.
 	executable, err := os.Executable()
 	require.NoError(t, err)
 	args := []string{"-test.run=^TestAcquireConfigFileLockRecoversWhenReadableLockDisappears$", "-test.v"}
@@ -51,9 +48,6 @@ func verifyConfigLockDisappearance(t *testing.T, root string) {
 
 	writerDone := make(chan error, 1)
 	go func() {
-		// Opening the writer waits for acquireConfigFileLock's real ReadFile.
-		// Unlink before closing: ReadFile cannot finish before EOF, so its
-		// subsequent Stat deterministically sees the vanished pathname.
 		writer, err := os.OpenFile(lockPath, os.O_WRONLY, 0)
 		if err != nil {
 			writerDone <- err

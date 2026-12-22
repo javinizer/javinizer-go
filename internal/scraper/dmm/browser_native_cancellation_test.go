@@ -22,7 +22,7 @@ func TestNativeBrowserCancellationAfterNavigation(t *testing.T) {
 		t.Skip("dedicated native-browser coverage lane only")
 	}
 	chrome := os.Getenv("CHROME_BIN")
-	require.NotEmpty(t, chrome, "explicit browser admission requires CHROME_BIN")
+	require.NotEmpty(t, chrome)
 	resolved, err := exec.LookPath(chrome)
 	require.NoError(t, err)
 	versionCtx, versionCancel := context.WithTimeout(t.Context(), 10*time.Second)
@@ -53,11 +53,10 @@ func TestNativeBrowserCancellationAfterNavigation(t *testing.T) {
 					return
 				}
 				cookie := func(name string) string {
-					c, err := r.Cookie(name)
-					if err != nil {
-						return ""
+					if c, err := r.Cookie(name); err == nil {
+						return c.Value
 					}
-					return c.Value
+					return ""
 				}
 				admitted <- requestEvidence{r.UserAgent(), cookie("age_check_done"), cookie("cklg")}
 				select {
@@ -81,14 +80,14 @@ func TestNativeBrowserCancellationAfterNavigation(t *testing.T) {
 				Register(registry)
 				constructor, ok := registry.GetScraperConstructor("dmm")
 				require.True(t, ok)
-				scraper, err := constructor(scraperutil.ScraperDeps{
+				sc, err := constructor(scraperutil.ScraperDeps{
 					Settings:    models.ScraperSettings{Enabled: true, UseBrowser: true, UserAgent: "fixture-ordinary-http-client"},
 					Browser:     models.BrowserConfig{Enabled: true, Timeout: 30},
 					GlobalProxy: &models.ProxyConfig{Enabled: true, DefaultProfile: "fixture", Profiles: map[string]models.ProxyProfile{"fixture": *profile}},
 				})
 				require.NoError(t, err)
-				defer func() { require.NoError(t, scraper.Close()) }()
-				handler, ok := scraper.(models.URLHandler)
+				defer func() { require.NoError(t, sc.Close()) }()
+				handler, ok := sc.(models.URLHandler)
 				require.True(t, ok)
 				require.True(t, handler.CanHandleURL(sourceURL))
 				invoke = func(ctx context.Context) outcome {
@@ -124,11 +123,10 @@ func TestNativeBrowserCancellationAfterNavigation(t *testing.T) {
 			cancel()
 			select {
 			case got := <-result:
-				require.False(t, got.hasResult, "cancelled navigation must not publish HTML or a movie")
+				require.False(t, got.hasResult)
 				if public {
 					typed, ok := models.AsScraperError(got.err)
-					require.True(t, ok, "expected typed scraper error, got %v", got.err)
-					require.Equal(t, "DMM", typed.Scraper)
+					require.True(t, ok && typed.Scraper == "DMM")
 					require.Contains(t, typed.Message, "browser automation failed: context canceled")
 				} else {
 					require.ErrorIs(t, got.err, context.Canceled)

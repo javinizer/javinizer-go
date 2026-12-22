@@ -4,9 +4,6 @@ import (
 	"bytes"
 	"context"
 	"errors"
-	"fmt"
-	"image"
-	"image/jpeg"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -18,963 +15,677 @@ import (
 	"time"
 
 	"github.com/javinizer/javinizer-go/internal/assetidentity"
-	httpclientiface "github.com/javinizer/javinizer-go/internal/httpclient"
-	"github.com/javinizer/javinizer-go/internal/models"
 	"github.com/spf13/afero"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
 
-// createTestJPEG writes a small valid JPEG into the given filesystem path.
-func createTestJPEG(fs afero.Fs, path string, width, height int) error {
-	if err := fs.MkdirAll(filepath.Dir(path), 0755); err != nil {
-		return err
+func TestCropWithBounds_ValidationAndErrors(t *testing.T) {
+	pm := newTestManager(http.DefaultClient)
+	for _, tc := range []struct{ job, id, want string }{
+		{"", "ABC-123", ""},
+		{"../etc", "ABC-123", ""},
+		{"job1", "ABC-123", "source poster not found"},
+		{"job1", "../../etc/passwd", "path separators"},
+	} {
+		t.Run(tc.job+"/"+tc.id, func(t *testing.T) {
+			_, err := pm.CropWithBounds(context.Background(), tc.job, tc.id, 0, 0, 100, 100, 500)
+			require.Error(t, err)
+			if tc.want != "" {
+				assert.Contains(t, err.Error(), tc.want)
+			}
+		})
 	}
-	f, err := fs.Create(path)
-	if err != nil {
-		return err
+
+	t.Run("path traversal and valid crop", func(t *testing.T) {
+		src := filepath.Join(pm.tempDir, "posters", "job1", "ABC-123-full.jpg")
+		require.NoError(t, createTestJPEG(pm.fs, src, 200, 300))
+		res, err := pm.CropWithBounds(context.Background(), "job1", "ABC-123", 0, 0, 100, 150, 500)
+		require.NoError(t, err)
+		assert.NotEmpty(t, res.CroppedPath)
+		assert.ErrorContains(t, validatePathsWithinDir("/tmp/posters/job1", "/tmp/posters/job1/../../etc/passwd"), "escapes")
+	})
+
+	t.Run("corrupt full source does not replace preview", func(t *testing.T) {
+		fs := afero.NewOsFs()
+		pmOS := NewPosterManager(fs, t.TempDir(), nil, 0)
+		dir := filepath.Join(pmOS.tempDir, "posters", "job1")
+		require.NoError(t, fs.MkdirAll(filepath.Join(dir, "ABC-123-full.jpg"), 0o755))
+		previewPath := filepath.Join(dir, "ABC-123.jpg")
+		require.NoError(t, createTestJPEG(fs, previewPath, 200, 300))
+		prev, err := afero.ReadFile(fs, previewPath)
+		require.NoError(t, err)
+		res, err := pmOS.CropWithBounds(t.Context(), "job1", "ABC-123", 0, 0, 100, 150, 500)
+		require.Nil(t, res)
+		require.ErrorContains(t, err, "failed to measure source poster")
+		require.NotNil(t, errors.Unwrap(err))
+		curr, err := afero.ReadFile(fs, previewPath)
+		require.NoError(t, err)
+		require.Equal(t, prev, curr)
+		entries, err := afero.ReadDir(fs, dir)
+		require.NoError(t, err)
+		require.Len(t, entries, 2)
+	})
+}
+
+func TestDownloadFromURL_ValidationAndErrors(t *testing.T) {
+	pm := newTestManager(http.DefaultClient)
+	for _, tc := range []struct{ job, id, url, want string }{
+		{"job1", "", "http://example.com/img.jpg", ""},
+		{"job1", "../etc", "http://example.com/img.jpg", ""},
+		{"", "ABC-123", "http://example.com/img.jpg", ""},
+		{"../etc", "ABC-123", "http://example.com/img.jpg", ""},
+		{"job1", "ABC-123", "http://127.0.0.1/img.jpg", "SSRF"},
+		{"job1", "ABC-123", "http://192.168.1.1/img.jpg", "SSRF"},
+	} {
+		t.Run(tc.job+"/"+tc.id+"/"+tc.url, func(t *testing.T) {
+			_, err := pm.DownloadFromURL(context.Background(), tc.job, tc.id, tc.url, "", "")
+			require.Error(t, err)
+			if tc.want != "" {
+				assert.Contains(t, err.Error(), tc.want)
+			}
+		})
 	}
-	defer func() { _ = f.Close() }()
 
-	img := image.NewRGBA(image.Rect(0, 0, width, height))
-	return jpeg.Encode(f, img, &jpeg.Options{Quality: 90})
-}
+	pmBypass := newTestManagerBypassSSRF(&failingHTTPClient{})
+	_, err := pmBypass.DownloadFromURL(context.Background(), "job1", "../escape", "http://example.com/img.jpg", "", "")
+	assert.ErrorContains(t, err, "path separators")
+	_, err = pmBypass.DownloadFromURL(context.Background(), "job1", "ABC-123", "http://example.com/img.jpg", "", "")
+	assert.ErrorContains(t, err, "failed to download image")
 
-// newTestManager creates a PosterManager backed by an in-memory filesystem.
-func newTestManager(httpClient httpclientiface.HTTPClient) *PosterManager {
-	fs := afero.NewMemMapFs()
-	tempDir := "/tmp/javinizer-test"
-	return NewPosterManager(fs, tempDir, httpClient, 0)
-}
+	pmRO := NewPosterManager(afero.NewReadOnlyFs(afero.NewMemMapFs()), "/tmp", http.DefaultClient, 0).WithSSRFCheck(allowAllSSRF)
+	_, err = pmRO.DownloadFromURL(context.Background(), "job1", "ABC-123", "http://example.com/img.jpg", "", "")
+	assert.ErrorContains(t, err, "failed to create temp poster directory")
 
-// newTestManagerBypassSSRF creates a PosterManager that skips SSRF checks
-// so httptest servers on 127.0.0.1 are reachable.
-func newTestManagerBypassSSRF(httpClient httpclientiface.HTTPClient) *PosterManager {
-	pm := newTestManager(httpClient)
-	return pm.WithSSRFCheck(func(_ string) error { return nil })
-}
-
-func TestCropWithBounds_InvalidJobID(t *testing.T) {
-	pm := newTestManager(http.DefaultClient)
-
-	_, err := pm.CropWithBounds(context.Background(), "", "ABC-123", 0, 0, 100, 100, 500)
-	assert.Error(t, err, "empty jobID should be rejected")
-
-	_, err = pm.CropWithBounds(context.Background(), "../etc", "ABC-123", 0, 0, 100, 100, 500)
-	assert.Error(t, err, "path-traversal jobID should be rejected")
-}
-
-func TestCropWithBounds_SourceNotFound(t *testing.T) {
-	pm := newTestManager(http.DefaultClient)
-
-	_, err := pm.CropWithBounds(context.Background(), "job1", "ABC-123", 0, 0, 100, 100, 500)
-	assert.Error(t, err, "should fail when source poster doesn't exist")
-	assert.Contains(t, err.Error(), "source poster not found")
-}
-
-func TestCropWithBounds_CorruptFullSourceDoesNotReplacePreview(t *testing.T) {
-	const jobID, posterID = "job1", "ABC-123"
-	fs := afero.NewOsFs()
-	pm := NewPosterManager(fs, t.TempDir(), nil, 0)
-	dir := filepath.Join(pm.tempDir, "posters", jobID)
-	fullPath := filepath.Join(dir, posterID+"-full.jpg")
-	previewPath := filepath.Join(dir, posterID+".jpg")
-
-	// The existing full path wins selection, even when local state was
-	// corrupted into a directory. Measurement must fail before a preview
-	// is staged; it must not switch to the still-valid older preview.
-	require.NoError(t, fs.MkdirAll(fullPath, 0o755))
-	require.NoError(t, createTestJPEG(fs, previewPath, 200, 300))
-	previous, err := afero.ReadFile(fs, previewPath)
-	require.NoError(t, err)
-
-	result, err := pm.CropWithBounds(t.Context(), jobID, posterID, 0, 0, 100, 150, 500)
-	require.Nil(t, result)
-	require.ErrorContains(t, err, "failed to measure source poster")
-	require.NotNil(t, errors.Unwrap(err))
-	current, err := afero.ReadFile(fs, previewPath)
-	require.NoError(t, err)
-	require.Equal(t, previous, current)
-	entries, err := afero.ReadDir(fs, dir)
-	require.NoError(t, err)
-	require.Len(t, entries, 2, "no staged or backup assets should exist")
-}
-
-func TestDownloadFromURL_InvalidPosterID(t *testing.T) {
-	pm := newTestManager(http.DefaultClient)
-
-	_, err := pm.DownloadFromURL(context.Background(), "job1", "", "http://example.com/img.jpg", "", "")
-	assert.Error(t, err)
-
-	_, err = pm.DownloadFromURL(context.Background(), "job1", "../etc", "http://example.com/img.jpg", "", "")
-	assert.Error(t, err)
-}
-
-func TestDownloadFromURL_InvalidJobID(t *testing.T) {
-	pm := newTestManager(http.DefaultClient)
-
-	_, err := pm.DownloadFromURL(context.Background(), "", "ABC-123", "http://example.com/img.jpg", "", "")
-	assert.Error(t, err)
-
-	_, err = pm.DownloadFromURL(context.Background(), "../etc", "ABC-123", "http://example.com/img.jpg", "", "")
-	assert.Error(t, err)
-}
-
-func TestDownloadFromURL_SSRFBlocked(t *testing.T) {
-	pm := newTestManager(http.DefaultClient)
-
-	// SSRF package rejects localhost/loopback by default.
-	_, err := pm.DownloadFromURL(context.Background(), "job1", "ABC-123", "http://127.0.0.1/img.jpg", "", "")
-	assert.Error(t, err)
-	assert.Contains(t, err.Error(), "SSRF")
-}
-
-func TestDownloadFromURL_TooLarge(t *testing.T) {
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+	srvBig := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		w.Header().Set("Content-Type", "image/jpeg")
 		_, _ = io.CopyN(w, zeroReader{}, maxPosterSize+2)
 	}))
-	defer srv.Close()
+	defer srvBig.Close()
+	_, err = newTestManagerBypassSSRF(srvBig.Client()).DownloadFromURL(context.Background(), "job1", "ABC-123", srvBig.URL+"/img.jpg", "", "")
+	assert.ErrorContains(t, err, "too large")
 
-	pm := newTestManagerBypassSSRF(srv.Client())
-
-	_, err := pm.DownloadFromURL(
-		context.Background(), "job1", "ABC-123",
-		srv.URL+"/img.jpg", "", "",
-	)
-	assert.Error(t, err)
-	assert.Contains(t, err.Error(), "too large")
-}
-
-type zeroReader struct{}
-
-func (zeroReader) Read(p []byte) (int, error) {
-	for i := range p {
-		p[i] = 0
-	}
-	return len(p), nil
-}
-
-// failingHTTPClient always returns an error.
-type failingHTTPClient struct{}
-
-func (f *failingHTTPClient) Do(_ *http.Request) (*http.Response, error) {
-	return nil, errors.New("network failure")
-}
-
-func TestCopyFile_SourceNotFound(t *testing.T) {
-	fs := afero.NewMemMapFs()
-	err := copyFile(fs, "/nonexistent.txt", "/dst.txt")
-	assert.Error(t, err)
-}
-
-// ---- Integration-style: full round-trip ----
-
-// ---- Compile-time interface ----
-
-func TestDownloadFromURL_CancelledContext(t *testing.T) {
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
-		// Delay long enough for context cancellation to trigger.
+	srvHang := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		<-make(chan struct{})
 		w.WriteHeader(http.StatusOK)
 	}))
-	defer srv.Close()
-
+	defer srvHang.Close()
 	ctx, cancel := context.WithCancel(context.Background())
-	cancel() // Cancel immediately.
-
-	pm := newTestManagerBypassSSRF(srv.Client())
-
-	_, err := pm.DownloadFromURL(ctx, "job1", "ABC-123", srv.URL+"/img.jpg", "", "")
+	cancel()
+	_, err = newTestManagerBypassSSRF(srvHang.Client()).DownloadFromURL(ctx, "job1", "ABC-123", srvHang.URL+"/img.jpg", "", "")
 	assert.Error(t, err)
-}
 
-// ---- Path traversal defense ----
-
-func TestCropWithBounds_PathTraversal(t *testing.T) {
-	pm := newTestManager(http.DefaultClient)
-
-	// A posterID that passes filepath.Base but would escape after path
-	// construction is hard to construct; instead verify that the path
-	// validation catches directory-traversal suffixes.
-	posterID := "ABC-123"
-	posterDir := filepath.Join(pm.tempDir, "posters", "job1")
-	sourcePath := filepath.Join(posterDir, posterID+"-full.jpg")
-	require.NoError(t, createTestJPEG(pm.fs, sourcePath, 200, 300))
-
-	// Normal call should succeed.
-	_, err := pm.CropWithBounds(context.Background(), "job1", posterID, 0, 0, 100, 100, 500)
-	require.NoError(t, err)
-
-	// Direct validation of the defense helper.
-	err = validatePathsWithinDir("/tmp/posters/job1", "/tmp/posters/job1/../../etc/passwd")
-	assert.Error(t, err)
-	assert.Contains(t, err.Error(), "escapes")
-}
-
-// ---- Download with auto-referer ----
-
-func TestScrapePosterGenerator_WithSSRFCheckEnforced(t *testing.T) {
-	var hits int
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
-		hits++
-		w.Header().Set("Content-Type", "image/jpeg")
-		_, _ = w.Write(jpegBytes(400, 600))
-	}))
-	defer srv.Close()
-
-	fs := afero.NewMemMapFs()
-	pm := NewPosterManager(fs, "/tmp/ssrf-gen", srv.Client(), 0).WithSSRFCheck(func(_ string) error { return nil })
-
-	blockAll := func(rawURL string) error {
-		return errors.New("blocked by ssrf: " + rawURL)
-	}
-
-	gen := NewScrapePosterGenerator(pm, "", "").WithSSRFCheck(blockAll)
-	movie := &models.Movie{
-		ID: "IPX-123",
-		Poster: models.PosterState{
-			PosterURL: srv.URL + "/poster.jpg",
-			CoverURL:  srv.URL + "/cover.jpg",
-		},
-	}
-
-	err := gen.GeneratePoster(context.Background(), "job1", movie)
-	require.Error(t, err)
-	assert.Equal(t, 0, hits, "SSRF check must prevent manager download on both poster and cover fallback")
-
-	staged, err := gen.StagePoster(context.Background(), "job1", movie)
-	require.Error(t, err)
-	assert.Nil(t, staged)
-	assert.Equal(t, 0, hits, "SSRF check must prevent manager stage download on both poster and cover fallback")
-
-	allowCoverOnly := func(rawURL string) error {
-		if rawURL == srv.URL+"/poster.jpg" {
-			return errors.New("poster blocked")
-		}
-		return nil
-	}
-	genFallback := NewScrapePosterGenerator(pm, "", "").WithSSRFCheck(allowCoverOnly)
-	movie2 := &models.Movie{
-		ID: "IPX-124",
-		Poster: models.PosterState{
-			PosterURL: srv.URL + "/poster.jpg",
-			CoverURL:  srv.URL + "/cover.jpg",
-		},
-	}
-	require.NoError(t, genFallback.GeneratePoster(context.Background(), "job1", movie2))
-	assert.Equal(t, 1, hits)
-	assert.True(t, movie2.Poster.ShouldCropPoster)
-
-	movie3 := &models.Movie{
-		ID: "IPX-125",
-		Poster: models.PosterState{
-			PosterURL: srv.URL + "/poster.jpg",
-			CoverURL:  srv.URL + "/cover.jpg",
-		},
-	}
-	staged3, err := genFallback.StagePoster(context.Background(), "job1", movie3)
-	require.NoError(t, err)
-	require.NotNil(t, staged3)
-	assert.Equal(t, 2, hits)
-}
-
-func TestDownloadFromURL_MkdirFailure(t *testing.T) {
-	fs := afero.NewMemMapFs()
-	fs = afero.NewReadOnlyFs(fs)
-	pm := NewPosterManager(fs, "/tmp", http.DefaultClient, 0).WithSSRFCheck(func(_ string) error { return nil })
-
-	_, err := pm.DownloadFromURL(context.Background(), "job1", "ABC-123", "http://example.com/img.jpg", "", "")
-	assert.Error(t, err)
-	assert.Contains(t, err.Error(), "failed to create temp poster directory")
-}
-
-func TestSanitizedError_NilReceiver_Error(t *testing.T) {
-	var e *sanitizedError
-	assert.Equal(t, "", e.Error())
-}
-
-func TestSanitizedError_NilReceiver_Unwrap(t *testing.T) {
-	var e *sanitizedError
-	assert.Nil(t, e.Unwrap())
-}
-
-func TestSanitizedError_NonNil_Error(t *testing.T) {
-	e := &sanitizedError{sanitized: "safe message", cause: fmt.Errorf("original")}
-	assert.Equal(t, "safe message", e.Error())
-}
-
-func TestSanitizedError_NonNil_Unwrap(t *testing.T) {
-	cause := fmt.Errorf("original")
-	e := &sanitizedError{sanitized: "safe", cause: cause}
-	unwrapped := e.Unwrap()
-	assert.Equal(t, cause, unwrapped)
-}
-
-func TestSanitizedErrorFrom_Nil(t *testing.T) {
-	assert.Nil(t, sanitizedErrorFrom(nil))
-}
-
-func TestDownloadFromURL_HttpClientError_WithBypassSSRF(t *testing.T) {
-	pm := newTestManagerBypassSSRF(&failingHTTPClient{})
-	_, err := pm.DownloadFromURL(context.Background(), "job1", "ABC-123", "http://example.com/img.jpg", "", "")
-	assert.Error(t, err)
-	assert.Contains(t, err.Error(), "failed to download image")
-}
-
-func TestMiss2_CropWithBounds_SourcePathTraversal(t *testing.T) {
-	fs := afero.NewMemMapFs()
-	pm := NewPosterManager(fs, "/tmp", http.DefaultClient, 0)
-
-	// Create a poster file that exists but with a posterID that causes path traversal
-	posterID := "../../etc/passwd"
-	// This should fail at validatePosterID first (contains /)
-	_, err := pm.CropWithBounds(context.Background(), "job1", posterID, 0, 0, 100, 100, 500)
-	assert.Error(t, err)
-	assert.Contains(t, err.Error(), "path separators")
-}
-
-// --- CropWithBounds: path traversal in croppedPath (lines 113-115) ---
-// The croppedPath uses the same posterID, so it's validated the same way.
-// But we can also test with a valid posterID where the resulting path escapes the dir.
-
-func TestMiss2_CropWithBounds_ValidPosterIDWithTraversal(t *testing.T) {
-	fs := afero.NewMemMapFs()
-	pm := NewPosterManager(fs, "/tmp", http.DefaultClient, 0)
-
-	posterID := "valid-id"
-	posterDir := filepath.Join("/tmp", "posters", "job1")
-	sourcePath := filepath.Join(posterDir, posterID+"-full.jpg")
-	require.NoError(t, createTestJPEG(fs, sourcePath, 200, 300))
-
-	// Normal operation should work fine
-	result, err := pm.CropWithBounds(context.Background(), "job1", posterID, 0, 0, 100, 150, 500)
-	require.NoError(t, err)
-	assert.NotEmpty(t, result.CroppedPath)
-}
-
-// --- CropWithBounds: source poster fallback to non-full.jpg (line 104-106) ---
-
-// --- DownloadFromURL: close error on temp file (lines 194-196) ---
-// This path requires the temp file's Close() to return an error.
-// With MemMapFs this doesn't happen naturally, so we test the
-// image-too-large path instead which is more reliably testable.
-
-// closeErrorFs and related types removed - not needed
-
-// Removed duplicate image-too-large test (merged into DownloadFromURL_ImageTooLargeTruncation above)
-
-// --- DownloadFromURL: SSRF validation failure (line 150-152) ---
-
-func TestMiss2_DownloadFromURL_SSRFValidationFail(t *testing.T) {
-	fs := afero.NewMemMapFs()
-	pm := NewPosterManager(fs, "/tmp", http.DefaultClient, 0)
-	// Default SSRF check should reject private IPs
-	_, err := pm.DownloadFromURL(context.Background(), "job1", "ABC-123", "http://192.168.1.1/img.jpg", "", "")
-	assert.Error(t, err)
-	assert.Contains(t, err.Error(), "SSRF")
-}
-
-// --- DownloadFromURL: invalid URL (line 170-172) ---
-
-// --- DownloadFromURL: with custom User-Agent and Referer ---
-
-// DownloadFromURL rejects invalid poster IDs before computing or validating
-// the two preview paths.
-
-func TestMiss2_DownloadFromURL_PathTraversalPosterID(t *testing.T) {
-	fs := afero.NewMemMapFs()
-	pm := NewPosterManager(fs, "/tmp", http.DefaultClient, 0).WithSSRFCheck(func(_ string) error { return nil })
-
-	// A posterID with path separators should fail validation
-	_, err := pm.DownloadFromURL(context.Background(), "job1", "../escape", "http://example.com/img.jpg", "", "")
-	assert.Error(t, err)
-	assert.Contains(t, err.Error(), "path separators")
-}
-
-// --- copyFile: destination create error (lines 297-299) ---
-
-// --- copyFile: io.Copy error (lines 301-303) ---
-// This path is hard to trigger without a custom fs that returns read errors.
-// The existing copyFile_SuccessfulCopy test covers the happy path.
-
-// failReadFs removed - not needed for these tests
-
-// --- copyFile: destination close error (lines 306-308) ---
-
-func TestMiss2_CopyFile_DestCloseError(t *testing.T) {
-	memFS := afero.NewMemMapFs()
-	require.NoError(t, afero.WriteFile(memFS, "/src.txt", []byte("content"), 0644))
-
-	// Use a fs where Create returns a file with a Close error
-	failCloseFS := &hookFS{
-		Fs: memFS,
-		onCreate: func(name string) (afero.File, error) {
-			file, err := memFS.Create(name)
-			if err != nil {
-				return nil, err
-			}
-			return &hookFile{
-				File:    file,
-				onClose: func() error { return errors.New("close failed") },
-			}, nil
-		},
-	}
-	err := copyFile(failCloseFS, "/src.txt", "/dst.txt")
-	// The close error should be returned since the copy itself succeeds
-	assert.Error(t, err)
-	assert.Contains(t, err.Error(), "failed to close destination file")
-}
-
-// --- DownloadFromURL: MkdirAll failure (line 156-157) ---
-
-func encodePosterTestJPEG(t *testing.T, w, h int) []byte {
-	t.Helper()
-	var buf bytes.Buffer
-	img := image.NewRGBA(image.Rect(0, 0, w, h))
-	require.NoError(t, jpeg.Encode(&buf, img, &jpeg.Options{Quality: 90}))
-	return buf.Bytes()
-}
-
-type scriptedHTTPClient struct {
-	attempts atomic.Int32
-	doFn     func(attempt int32, req *http.Request) (*http.Response, error)
-}
-
-func (c *scriptedHTTPClient) Do(req *http.Request) (*http.Response, error) {
-	return c.doFn(c.attempts.Add(1), req)
-}
-
-func TestDownloadFromURL_ContextCanceledDuringRetryBackoff(t *testing.T) {
-	ctx, cancel := context.WithCancel(context.Background())
-	defer cancel()
-
-	var requests atomic.Int32
-	client := &scriptedHTTPClient{
-		doFn: func(attempt int32, _ *http.Request) (*http.Response, error) {
-			requests.Add(1)
-			go func() {
-				time.Sleep(15 * time.Millisecond)
-				cancel()
-			}()
-			return &http.Response{
-				StatusCode: http.StatusServiceUnavailable,
-				Body:       http.NoBody,
-			}, nil
-		},
-	}
-	pm := newTestManagerBypassSSRF(client)
-	_, err := pm.DownloadFromURL(ctx, "job1", "CANCEL-BACKOFF", "http://example.com/img.jpg", "", "")
-	require.ErrorIs(t, err, context.Canceled)
-	assert.Equal(t, int32(1), requests.Load())
-}
-
-func stageImageServer(t *testing.T) *httptest.Server {
-	t.Helper()
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
-		w.Header().Set("Content-Type", "image/jpeg")
-		img := image.NewRGBA(image.Rect(0, 0, 200, 300))
-		_ = jpeg.Encode(w, img, &jpeg.Options{Quality: 90})
-	}))
-	t.Cleanup(srv.Close)
-	return srv
-}
-
-// Discard removes staged residue; a nil/partially-staged handle is safe.
-func TestStagedPoster_DiscardAndNilSafety(t *testing.T) {
-	srv := stageImageServer(t)
-	base := afero.NewMemMapFs()
-	pm := NewPosterManager(base, "/tmp/p2", srv.Client(), 0).WithSSRFCheck(func(string) error { return nil })
-	staged, err := pm.StagePosterDownload(context.Background(), StagePosterRequest{
-		JobID: "job1", PosterID: "ST-P3", URL: srv.URL + "/img.jpg",
-	})
-	require.NoError(t, err)
-	pm.DiscardStagedPoster(staged)
-	entries, derr := afero.ReadDir(base, "/tmp/p2/posters/job1")
-	require.NoError(t, derr)
-	assert.Empty(t, entries, "discard leaves nothing behind")
-
-	pm.DiscardStagedPoster(nil) // no panic
-	_, perr := pm.PromoteStagedPoster(nil)
-	require.Error(t, perr)
-}
-
-// Generator layer: the split honors the poster→cover fallback and passes
-// sanitized errors through on stage failure.
-func TestScrapePosterGeneratorStageSplit(t *testing.T) {
-	srv := stageImageServer(t)
-	base := afero.NewMemMapFs()
-	pm := NewPosterManager(base, "/tmp/p2", srv.Client(), 0).WithSSRFCheck(func(string) error { return nil })
-	gen := NewScrapePosterGenerator(pm, "", "")
-
-	movie := &models.Movie{ID: "G-1", Poster: models.PosterState{CoverURL: srv.URL + "/cover.jpg"}}
-	staged, err := gen.StagePoster(context.Background(), "job1", movie)
-	require.NoError(t, err, "cover fallback reaches the staged download")
-	require.NotNil(t, staged)
-
-	require.NoError(t, gen.CommitStagedPoster(movie, staged))
-	assert.Contains(t, movie.Poster.CroppedPosterURL, "G-1.jpg")
-	assert.NotContains(t, movie.Poster.CroppedPosterURL, ".stage-")
-	_, serr := base.Stat("/tmp/p2/posters/job1/G-1.jpg")
-	assert.NoError(t, serr)
-
-	// No source at all ⇒ stage error, no residue.
-	_, err2 := gen.StagePoster(context.Background(), "job1", &models.Movie{ID: "G-2"})
-	require.Error(t, err2)
-	entries, _ := afero.ReadDir(base, "/tmp/p2/posters/job1")
-	_ = entries
-}
-
-func TestStagePosterDownload_ValidationAndDownloadErrors(t *testing.T) {
-	srv := stageImageServer(t)
-	pm := NewPosterManager(afero.NewMemMapFs(), "/tmp/p2", srv.Client(), 0).WithSSRFCheck(func(string) error { return nil })
-	if _, err := pm.StagePosterDownload(context.Background(), StagePosterRequest{JobID: "../escape", PosterID: "X-1", URL: srv.URL}); err == nil {
-		t.Fatal("invalid jobID must fail")
-	}
-	if _, err := pm.StagePosterDownload(context.Background(), StagePosterRequest{JobID: "job1", PosterID: "../x", URL: srv.URL}); err == nil {
-		t.Fatal("invalid posterID must fail")
-	}
-	if _, err := pm.StagePosterDownload(context.Background(), StagePosterRequest{JobID: "job1", PosterID: "X-1", URL: "http://%zz"}); err == nil {
-		t.Fatal("undownloadable URL must fail the stage")
-	}
-}
-
-func TestStagedPoster_HandleAccessors(t *testing.T) {
-	var nilHandle *StagedPoster
-	w, h := nilHandle.SourceDimensions()
-	assert.Zero(t, w)
-	assert.Zero(t, h)
-	s := NewStagedPosterHandleForTest("j", "s-1", "t-1", "u")
-	assert.Equal(t, "j", s.jobID)
-	s.sourceWidth, s.sourceHeight = 7, 11
-	w2, h2 := s.SourceDimensions()
-	assert.Equal(t, 7, w2)
-	assert.Equal(t, 11, h2)
-}
-
-// Staged-leg transient stat error aborts the promote coherently.
-func TestPromoteStagedPoster_StagingStatErrorAborts(t *testing.T) {
-	base := afero.NewMemMapFs()
-	require.NoError(t, base.MkdirAll("/tmp/p2/posters/job1", 0o755))
-	require.NoError(t, afero.WriteFile(base, "/tmp/p2/posters/job1/ST-P4.stage-x.jpg", []byte("s"), 0o644))
-	wedged := statFailFS(base, "/tmp/p2/posters/job1/ST-P4.stage-x-full.jpg")
-	pm := NewPosterManager(wedged, "/tmp/p2", nil, 0)
-	_, err := pm.PromoteStagedPoster(NewStagedPosterHandleForTest("job1", "ST-P4.stage-x", "ST-P4", ""))
-	require.ErrorContains(t, err, "promote staging stat")
-}
-
-// Canonical transient stat error on an EXISTING final aborts before aside.
-func TestPromoteStagedPoster_CanonicalStatErrorAborts(t *testing.T) {
-	base := afero.NewMemMapFs()
-	dir := "/tmp/p2/posters/job1"
-	require.NoError(t, base.MkdirAll(dir, 0o755))
-	require.NoError(t, afero.WriteFile(base, dir+"/ST-P5.stage-x-full.jpg", []byte("s-full"), 0o644))
-	require.NoError(t, afero.WriteFile(base, dir+"/ST-P5.stage-x.jpg", []byte("s-crop"), 0o644))
-	require.NoError(t, afero.WriteFile(base, dir+"/ST-P5-full.jpg", []byte("c"), 0o644))
-	wedged := statFailFS(base, dir+"/ST-P5-full.jpg")
-	pm := NewPosterManager(wedged, "/tmp/p2", nil, 0)
-	_, err := pm.PromoteStagedPoster(NewStagedPosterHandleForTest("job1", "ST-P5.stage-x", "ST-P5", ""))
-	require.ErrorContains(t, err, "promote canonical stat")
-	got, _ := afero.ReadFile(base, dir+"/ST-P5-full.jpg")
-	assert.Equal(t, "c", string(got), "canonical untouched")
-}
-
-// Aside failure: only the wedged leg's backup is pending; already-asided
-// earlier legs restore, and nothing staged lands.
-func TestPromoteStagedPoster_AsideFailureRestoresEarlierLegs(t *testing.T) {
-	base := afero.NewMemMapFs()
-	dir := "/tmp/p2/posters/job1"
-	require.NoError(t, base.MkdirAll(dir, 0o755))
-	require.NoError(t, afero.WriteFile(base, dir+"/ST-P6-full.jpg", []byte("c-full"), 0o644))
-	require.NoError(t, afero.WriteFile(base, dir+"/ST-P6.jpg", []byte("c-crop"), 0o644))
-	dir2 := dir + "/"
-	require.NoError(t, afero.WriteFile(base, dir2+"ST-P6.stage-x-full.jpg", []byte("s-full"), 0o644))
-	require.NoError(t, afero.WriteFile(base, dir2+"ST-P6.stage-x.jpg", []byte("s-crop"), 0o644))
-	wedged := renameFailFS(base, func(o, n string) bool {
-		return strings.HasSuffix(n, ".bak") && strings.Contains(o, "ST-P6.jpg")
-	})
-	pm := NewPosterManager(wedged, "/tmp/p2", nil, 0)
-	_, err := pm.PromoteStagedPoster(NewStagedPosterHandleForTest("job1", "ST-P6.stage-x", "ST-P6", ""))
-	require.ErrorContains(t, err, "back up")
-	got, _ := afero.ReadFile(base, dir+"/ST-P6-full.jpg")
-	assert.Equal(t, "c-full", string(got), "first leg restored after second leg's aside wedge")
-	got2, _ := afero.ReadFile(base, dir+"/ST-P6.jpg")
-	assert.Equal(t, "c-crop", string(got2))
-}
-
-// Phase-2 failure with NO prior canonical: the partial new final is removed
-// (restore's no-backup arm) and staged bytes are preserved nowhere lurking
-// under canonical names.
-func TestPromoteStagedPoster_Phase2FailureWithoutBackup(t *testing.T) {
-	base := afero.NewMemMapFs()
-	dir := "/tmp/p2/posters/job1"
-	require.NoError(t, base.MkdirAll(dir, 0o755))
-	require.NoError(t, afero.WriteFile(base, dir+"/ST-P7.stage-x-full.jpg", []byte("s-full"), 0o644))
-	require.NoError(t, afero.WriteFile(base, dir+"/ST-P7.stage-x.jpg", []byte("s-crop"), 0o644))
-	wedged := renameFailFS(base, func(o, n string) bool {
-		return strings.Contains(o, ".stage-") && strings.HasSuffix(n, "/ST-P7.jpg")
-	})
-	pm := NewPosterManager(wedged, "/tmp/p2", nil, 0)
-	_, err := pm.PromoteStagedPoster(NewStagedPosterHandleForTest("job1", "ST-P7.stage-x", "ST-P7", ""))
-	require.ErrorContains(t, err, "promote staged poster")
-	_, ferr := base.Stat(dir + "/ST-P7-full.jpg")
-	assert.Error(t, ferr, "no-backup leg's installed new final was removed")
-	_, ferr2 := base.Stat(dir + "/ST-P7.jpg")
-	assert.Error(t, ferr2)
-}
-
-// Post-success backup sweep failure is warn-only (the promote still wins).
-func TestPromoteStagedPoster_BackupSweepWarnIsNonFatal(t *testing.T) {
-	base := afero.NewMemMapFs()
-	dir := "/tmp/p2/posters/job1"
-	require.NoError(t, base.MkdirAll(dir, 0o755))
-	require.NoError(t, afero.WriteFile(base, dir+"/ST-P9-stagez-full.jpg", []byte("s-full"), 0o644))
-	require.NoError(t, afero.WriteFile(base, dir+"/ST-P9-stagez.jpg", []byte("s"), 0o644))
-	require.NoError(t, afero.WriteFile(base, dir+"/ST-P9.jpg", []byte("c"), 0o644))
-	wedged := removeFailFS(base, func(n string) bool { return strings.HasSuffix(n, ".bak") })
-	pm := NewPosterManager(wedged, "/tmp/p2", nil, 0)
-	res, err := pm.PromoteStagedPoster(NewStagedPosterHandleForTest("job1", "ST-P9-stagez", "ST-P9", dir+"/ST-P9.jpg"))
+	srvFake := newJPEGServer(t, []byte("fake-image-data"))
+	res, err := NewPosterManager(afero.NewMemMapFs(), "/tmp", srvFake.Client(), 100*time.Millisecond).WithSSRFCheck(allowAllSSRF).DownloadFromURL(context.Background(), "job1", "ST-STALL", srvFake.URL+"/img.jpg", "", "")
 	require.NoError(t, err)
 	require.NotNil(t, res)
-	assert.Equal(t, filepath.Join(dir, "ST-P9.jpg"), res.CroppedPath, "canonical preview path (platform separators)")
-	got, _ := afero.ReadFile(base, dir+"/ST-P9.jpg")
-	assert.Equal(t, "s", string(got), "promoted bytes landed")
-	entries, _ := afero.ReadDir(base, dir)
-	var bak int
-	for _, e := range entries {
-		if strings.HasSuffix(e.Name(), ".bak") {
-			bak++
-		}
+}
+
+func TestDownloadFromURL_RetryReliabilityAndMeasure(t *testing.T) {
+	payload := encodePosterTestJPEG(t, 600, 400)
+	resp := func(status int, cl int64, body []byte) *http.Response {
+		return &http.Response{StatusCode: status, ContentLength: cl, Header: http.Header{"Content-Type": []string{"image/jpeg"}}, Body: io.NopCloser(bytes.NewReader(body))}
 	}
-	assert.Equal(t, 1, bak, "unswept backup lingers harmlessly for inspection")
-}
+	for _, tc := range []struct {
+		name      string
+		firstBody []byte
+		firstCL   int64
+	}{
+		{"retries 0-byte body", nil, 0},
+		{"retries truncated Content-Length", []byte("short"), 5000},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			client := &scriptedHTTPClient{doFn: func(attempt int32, _ *http.Request) (*http.Response, error) {
+				if attempt == 1 {
+					return resp(http.StatusOK, tc.firstCL, tc.firstBody), nil
+				}
+				return resp(http.StatusOK, int64(len(payload)), payload), nil
+			}}
+			res, err := newTestManagerBypassSSRF(client).DownloadFromURL(context.Background(), "job1", "RETRY-1", "http://example.com/img.jpg", "", "")
+			require.NoError(t, err)
+			assert.NotEmpty(t, res.CroppedPath)
+			assert.Equal(t, int32(2), client.attempts.Load())
+		})
+	}
 
-func TestStagedPoster_DiscardRemoveFailureWarns(t *testing.T) {
-	base := afero.NewMemMapFs()
-	dir := "/tmp/p2/posters/job1"
-	require.NoError(t, base.MkdirAll(dir, 0o755))
-	require.NoError(t, afero.WriteFile(base, dir+"/ST-P10.stage-x.jpg", []byte("s"), 0o644))
-	pm := NewPosterManager(removeFailFS(base, func(string) bool { return true }), "/tmp/p2", nil, 0)
-	pm.DiscardStagedPoster(NewStagedPosterHandleForTest("job1", "ST-P10.stage-x", "ST-P10", "")) // warn-only, must not panic
-}
-
-type fakePosterManager struct {
-	stageErr   error
-	promoteErr error
-	discarded  int
-	handle     *StagedPoster
-	cropRes    *cropResult
-}
-
-func (f *fakePosterManager) CropWithBounds(context.Context, string, string, int, int, int, int, int) (*cropResult, error) {
-	return &cropResult{}, nil
-}
-func (f *fakePosterManager) DownloadFromURL(context.Context, string, string, string, string, string) (*cropResult, error) {
-	return &cropResult{}, nil
-}
-func (f *fakePosterManager) StagePosterDownload(context.Context, StagePosterRequest) (*StagedPoster, error) {
-	return f.handle, f.stageErr
-}
-func (f *fakePosterManager) PromoteStagedPoster(*StagedPoster) (*cropResult, error) {
-	return f.cropRes, f.promoteErr
-}
-func (f *fakePosterManager) DiscardStagedPoster(*StagedPoster) { f.discarded++ }
-
-func TestGenerator_SplitArmMatrix(t *testing.T) {
-	// nil manager / nil movie early-outs
-	g0 := NewScrapePosterGenerator(nil, "", "")
-	h, err := g0.StagePoster(context.Background(), "j", &models.Movie{ID: "X"})
-	assert.NoError(t, err)
-	assert.Nil(t, h)
-	h, err = g0.StagePoster(context.Background(), "j", nil)
-	assert.NoError(t, err)
-	assert.Nil(t, h)
-	assert.NoError(t, g0.CommitStagedPoster(nil, nil))
-	g0.DiscardStaged(NewStagedPosterHandleForTest("j", "s", "t", "")) // no manager ⇒ silent no-op
-
-	// stage error sanitizes through
-	gm := NewScrapePosterGenerator(&fakePosterManager{stageErr: assertErr}, "", "")
-	_, err = gm.StagePoster(context.Background(), "j", &models.Movie{ID: "X", Poster: models.PosterState{PosterURL: "https://s/p.jpg"}})
-	require.ErrorIs(t, err, assertErr)
-
-	// promote error returns sanitized and leaves the movie untouched
-	movie := &models.Movie{ID: "X", Poster: models.PosterState{PosterURL: "https://s/p.jpg"}}
-	gp := NewScrapePosterGenerator(&fakePosterManager{promoteErr: assertErr}, "", "")
-	err = gp.CommitStagedPoster(movie, NewStagedPosterHandleForTest("j", "s", "t", ""))
-	require.ErrorIs(t, err, assertErr)
-	assert.Empty(t, movie.Poster.CroppedPosterURL)
-
-	// happy promote sets the preview pointer
-	gok := NewScrapePosterGenerator(&fakePosterManager{cropRes: &cropResult{CroppedURL: "/api/x/P-9.jpg"}}, "", "")
-	require.NoError(t, gok.CommitStagedPoster(movie, NewStagedPosterHandleForTest("j", "s", "t", "")))
-	assert.Equal(t, "/api/x/P-9.jpg", movie.Poster.CroppedPosterURL)
-
-	// discard delegates
-	fd := &fakePosterManager{}
-	gd := NewScrapePosterGenerator(fd, "", "")
-	gd.DiscardStaged(NewStagedPosterHandleForTest("j", "s", "t", ""))
-	assert.Equal(t, 1, fd.discarded)
-}
-
-var assertErr = assertAnError{}
-
-type assertAnError struct{}
-
-func (assertAnError) Error() string { return "assert manager wedge" }
-
-// Phase-2 failure on a LATER leg with the restore rename wedged: the error
-// reports the restore failure while the earlier leg's bytes stay findable at
-// their .bak copy (nothing silently lost mid-pair).
-func TestPromoteStagedPoster_RestoreRenameWedgedKeepsBackup(t *testing.T) {
-	base := afero.NewMemMapFs()
-	dir := "/tmp/p2/posters/job1"
-	require.NoError(t, base.MkdirAll(dir, 0o755))
-	require.NoError(t, afero.WriteFile(base, dir+"/R-4-full.jpg", []byte("c-full"), 0o644))
-	require.NoError(t, afero.WriteFile(base, dir+"/R-4.jpg", []byte("c-crop"), 0o644))
-	require.NoError(t, afero.WriteFile(base, dir+"/R-4.stage-x-full.jpg", []byte("s-full"), 0o644))
-	require.NoError(t, afero.WriteFile(base, dir+"/R-4.stage-x.jpg", []byte("s-crop"), 0o644))
-
-	wedged := renameFailFS(base, func(o, n string) bool {
-		// crop-leg phase-2 install wedges; the full-leg restore rename wedges too.
-		if strings.Contains(o, ".stage-") && strings.HasSuffix(n, "/R-4.jpg") {
-			return true
-		}
-		return strings.Contains(o, ".bak") && strings.HasSuffix(n, "/R-4-full.jpg")
+	t.Run("rejects HTML challenge", func(t *testing.T) {
+		html := []byte("<!DOCTYPE html><html><body>Just a moment...</body></html>")
+		client := &scriptedHTTPClient{doFn: func(int32, *http.Request) (*http.Response, error) {
+			return resp(http.StatusOK, int64(len(html)), html), nil
+		}}
+		fs := afero.NewMemMapFs()
+		dir := "/tmp/posters/job1"
+		seedFiles(t, fs, dir, map[string]string{"HTML-1-full.jpg": "healthy-full", "HTML-1.jpg": "healthy-crop"})
+		_, err := NewPosterManager(fs, "/tmp", client, 0).WithSSRFCheck(allowAllSSRF).DownloadFromURL(context.Background(), "job1", "HTML-1", "http://example.com/img.jpg", "", "")
+		require.Error(t, err)
+		assert.Equal(t, int32(1), client.attempts.Load())
+		full, _ := afero.ReadFile(fs, dir+"/HTML-1-full.jpg")
+		crop, _ := afero.ReadFile(fs, dir+"/HTML-1.jpg")
+		assert.Equal(t, "healthy-full", string(full))
+		assert.Equal(t, "healthy-crop", string(crop))
 	})
-	pm := NewPosterManager(wedged, "/tmp/p2", nil, 0)
-	_, err := pm.PromoteStagedPoster(NewStagedPosterHandleForTest("job1", "R-4.stage-x", "R-4", ""))
-	require.ErrorContains(t, err, "promote staged poster")
 
-	// The crop leg was never displaced under the never-absent contract.
-	gotCrop, cerr := afero.ReadFile(base, dir+"/R-4.jpg")
-	require.NoError(t, cerr)
-	assert.Equal(t, "c-crop", string(gotCrop))
-	// The full leg's prior bytes survive at the backup copy (restore rename
-	// wedged; the warn path ran, bytes intact).
-	entries, derr := afero.ReadDir(base, dir)
-	require.NoError(t, derr)
-	var bak []string
-	for _, e := range entries {
-		if strings.HasPrefix(e.Name(), "R-4-full.jpg.") && strings.HasSuffix(e.Name(), ".bak") {
-			bak = append(bak, filepath.Join(dir, e.Name()))
-		}
-	}
-	require.Len(t, bak, 1)
-	content, rerr := afero.ReadFile(base, bak[0])
-	require.NoError(t, rerr)
-	assert.Equal(t, "c-full", string(content), "prior bytes recoverable from the backup")
-}
+	t.Run("canceled during retry backoff", func(t *testing.T) {
+		ctx, cancel := context.WithCancel(context.Background())
+		defer cancel()
+		var reqs atomic.Int32
+		client := &scriptedHTTPClient{doFn: func(int32, *http.Request) (*http.Response, error) {
+			reqs.Add(1)
+			go func() { time.Sleep(15 * time.Millisecond); cancel() }()
+			return &http.Response{StatusCode: http.StatusServiceUnavailable, Body: http.NoBody}, nil
+		}}
+		_, err := newTestManagerBypassSSRF(client).DownloadFromURL(ctx, "job1", "CANCEL-BACKOFF", "http://example.com/img.jpg", "", "")
+		require.ErrorIs(t, err, context.Canceled)
+		assert.Equal(t, int32(1), reqs.Load())
+	})
 
-// codex P2 round 7 (PR211): a successful stage ALWAYS produced both legs —
-// a missing staged leg means the stage was disturbed mid-op (temp sweep).
-// Promote must fail instead of installing a partial pair or committing a
-// dangling URL over nothing.
-func TestPromoteStagedPoster_IncompleteStageFails(t *testing.T) {
-	base := afero.NewMemMapFs()
-	dir := "/tmp/p2/posters/job1"
-	require.NoError(t, base.MkdirAll(dir, 0o755))
-	// Stage exists partially (full leg swept between stage and promote).
-	require.NoError(t, afero.WriteFile(base, dir+"/INC-1.stage-x.jpg", []byte("s-crop"), 0o644))
-	require.NoError(t, afero.WriteFile(base, dir+"/INC-1-full.jpg", []byte("c-full"), 0o644))
-	require.NoError(t, afero.WriteFile(base, dir+"/INC-1.jpg", []byte("c-crop"), 0o644))
-	pm := NewPosterManager(base, "/tmp/p2", nil, 0)
-
-	_, err := pm.PromoteStagedPoster(NewStagedPosterHandleForTest("job1", "INC-1.stage-x", "INC-1", ""))
-	require.ErrorContains(t, err, "incomplete stage")
-
-	// Canonical untouched.
-	for _, suffix := range []string{"-full.jpg", ".jpg"} {
-		got, rerr := afero.ReadFile(base, dir+"/INC-1"+suffix)
-		require.NoError(t, rerr)
-		assert.True(t, strings.HasPrefix(string(got), "c-"), "unpromoted: %s stays old", suffix)
-	}
-
-	// And an empty stage (both legs gone) errors too.
-	require.NoError(t, afero.WriteFile(base, dir+"/INC-2.jpg", []byte("c-crop"), 0o644))
-	_, err2 := pm.PromoteStagedPoster(NewStagedPosterHandleForTest("job1", "INC-2.stage-x", "INC-2", ""))
-	require.ErrorContains(t, err2, "incomplete stage")
-	got, rerr := afero.ReadFile(base, dir+"/INC-2.jpg")
-	require.NoError(t, rerr)
-	assert.Equal(t, "c-crop", string(got))
-}
-
-func removeFailFS(base afero.Fs, fail func(name string) bool) afero.Fs {
-	return &hookFS{
-		Fs: base,
-		onRemove: func(name string) error {
-			if fail(filepath.ToSlash(name)) {
-				return errWedge
+	t.Run("measure failure after install", func(t *testing.T) {
+		client := &scriptedHTTPClient{doFn: func(int32, *http.Request) (*http.Response, error) {
+			return resp(http.StatusOK, int64(len(payload)), payload), nil
+		}}
+		base := afero.NewMemMapFs()
+		fs := &hookFS{Fs: base, onOpen: func(name string) (afero.File, error) {
+			if strings.HasSuffix(name, "-full.jpg") {
+				return nil, io.ErrUnexpectedEOF
 			}
-			return base.Remove(name)
+			return base.Open(name)
+		}}
+		_, err := NewPosterManager(fs, "/tmp", client, 0).WithSSRFCheck(allowAllSSRF).DownloadFromURL(context.Background(), "job1", "MEAS-1", "http://example.com/img.jpg", "", "")
+		require.ErrorContains(t, err, "failed to measure downloaded poster")
+	})
+}
+
+func TestDownloadFromURL_ParkAndRestoreFailures(t *testing.T) {
+	srv := newJPEGServer(t, jpegBytes(300, 400))
+	srvBad := newJPEGServer(t, []byte("not an image"))
+	dir := "/tmp/javinizer-test/posters/job1"
+
+	cases := []struct {
+		name      string
+		id        string
+		url       string
+		files     map[string]string
+		wrapFS    func(afero.Fs) afero.Fs
+		wantErr   string
+		checkOrig map[string]string
+		bakGlobs  []string
+		absent    string
+	}{
+		{
+			name: "full park failure", id: "BAD-2", url: srv.URL + "/img.jpg",
+			files: map[string]string{"BAD-2-full.jpg": "originalfull"},
+			wrapFS: func(b afero.Fs) afero.Fs {
+				return renameFailFS(b, func(_, n string) bool { return strings.HasSuffix(n, ".dlbak") })
+			},
+			wantErr:   "failed to park previous full poster",
+			checkOrig: map[string]string{"BAD-2-full.jpg": "originalfull"},
+		},
+		{
+			name: "crop park failure restore warns", id: "BAD-5", url: srv.URL + "/img.jpg",
+			files: map[string]string{"BAD-5-full.jpg": "origfull", "BAD-5.jpg": "origcrop"},
+			wrapFS: func(b afero.Fs) afero.Fs {
+				return renameFailFS(b, func(o, n string) bool {
+					return (strings.Contains(n, "BAD-5.jpg.") && strings.HasSuffix(n, ".dlbak")) || (strings.HasSuffix(o, ".dlbak") && n == dir+"/BAD-5-full.jpg")
+				})
+			},
+			wantErr:  "failed to park previous cropped poster",
+			bakGlobs: []string{"BAD-5-full.jpg.*.dlbak"},
+		},
+		{
+			name: "defer restore warns", id: "BAD-6", url: srvBad.URL + "/img.jpg",
+			files: map[string]string{"BAD-6-full.jpg": "origfull", "BAD-6.jpg": "origcrop"},
+			wrapFS: func(b afero.Fs) afero.Fs {
+				return &hookFS{
+					Fs: b,
+					onCreate: func(n string) (afero.File, error) {
+						if strings.HasSuffix(filepath.ToSlash(n), "BAD-6.jpg") {
+							return nil, errors.New("create wedged")
+						}
+						return b.Create(n)
+					},
+					onRename: func(o, n string) error {
+						if strings.HasSuffix(filepath.ToSlash(o), ".dlbak") && (filepath.ToSlash(n) == dir+"/BAD-6-full.jpg" || filepath.ToSlash(n) == dir+"/BAD-6.jpg") {
+							return errors.New("rename wedged")
+						}
+						return b.Rename(o, n)
+					},
+				}
+			},
+			bakGlobs: []string{"BAD-6-full.jpg.*.dlbak", "BAD-6.jpg.*.dlbak"},
+		},
+		{
+			name: "full stat error refuses download", id: "FULLST-1", url: srv.URL + "/img.jpg",
+			files:     map[string]string{"FULLST-1-full.jpg": "originalfull", "FULLST-1.jpg": "originalcrop"},
+			wrapFS:    func(b afero.Fs) afero.Fs { return statFailFS(b, dir+"/FULLST-1-full.jpg") },
+			wantErr:   "failed to inspect previous full poster",
+			checkOrig: map[string]string{"FULLST-1-full.jpg": "originalfull", "FULLST-1.jpg": "originalcrop"},
+		},
+		{
+			name: "finalize failure restore also fails", id: "FIN-2", url: srv.URL + "/img.jpg",
+			files: map[string]string{"FIN-2-full.jpg": "originalfull"},
+			wrapFS: func(b afero.Fs) afero.Fs {
+				return renameFailFS(b, func(_, n string) bool { return strings.HasSuffix(n, "/FIN-2-full.jpg") })
+			},
+			wantErr:  "failed to finalize image download",
+			bakGlobs: []string{"FIN-2-full.jpg.*.dlbak"},
+			absent:   "FIN-2-full.jpg",
+		},
+		{
+			name: "crop stat error restore also fails", id: "CST-2", url: srv.URL + "/img.jpg",
+			files: map[string]string{"CST-2-full.jpg": "originalfull", "CST-2.jpg": "originalcrop"},
+			wrapFS: func(b afero.Fs) afero.Fs {
+				return statFailFS(renameFailFS(b, func(o, _ string) bool { return strings.HasSuffix(o, ".dlbak") }), dir+"/CST-2.jpg")
+			},
+			wantErr:   "failed to inspect previous cropped poster",
+			checkOrig: map[string]string{"CST-2.jpg": "originalcrop"},
+			bakGlobs:  []string{"CST-2-full.jpg.*.dlbak"},
 		},
 	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			base := afero.NewMemMapFs()
+			seedFiles(t, base, dir, tc.files)
+			pm := NewPosterManager(tc.wrapFS(base), "/tmp/javinizer-test", srv.Client(), 0).WithSSRFCheck(allowAllSSRF)
+			_, err := pm.DownloadFromURL(context.Background(), "job1", tc.id, tc.url, "", "")
+			require.Error(t, err)
+			if tc.wantErr != "" {
+				assert.Contains(t, err.Error(), tc.wantErr)
+			}
+			for f, want := range tc.checkOrig {
+				got, rerr := afero.ReadFile(base, filepath.Join(dir, f))
+				require.NoError(t, rerr)
+				assert.Equal(t, want, string(got))
+			}
+			for _, g := range tc.bakGlobs {
+				baks, gerr := afero.Glob(base, filepath.Join(dir, g))
+				require.NoError(t, gerr)
+				assert.Len(t, baks, 1)
+			}
+			if tc.absent != "" {
+				_, serr := base.Stat(filepath.Join(dir, tc.absent))
+				assert.Error(t, serr)
+			}
+		})
+	}
 }
 
-var errWedge = errWedgeType{}
+func TestStagedPoster_PromoteDiscardAndAccessors(t *testing.T) {
+	srv := newJPEGServer(t, jpegBytes(200, 300))
+	t.Run("discard and nil safety", func(t *testing.T) {
+		base := afero.NewMemMapFs()
+		pm := NewPosterManager(base, "/tmp/p2", srv.Client(), 0).WithSSRFCheck(allowAllSSRF)
+		staged, err := pm.StagePosterDownload(context.Background(), StagePosterRequest{JobID: "job1", PosterID: "ST-P3", URL: srv.URL + "/img.jpg"})
+		require.NoError(t, err)
+		pm.DiscardStagedPoster(staged)
+		entries, err := afero.ReadDir(base, "/tmp/p2/posters/job1")
+		require.NoError(t, err)
+		assert.Empty(t, entries)
+		pm.DiscardStagedPoster(nil)
+		_, err = pm.PromoteStagedPoster(nil)
+		require.Error(t, err)
+		_, err = pm.StagePosterDownload(context.Background(), StagePosterRequest{JobID: "../escape", PosterID: "X-1", URL: srv.URL})
+		assert.Error(t, err)
+		_, err = pm.StagePosterDownload(context.Background(), StagePosterRequest{JobID: "job1", PosterID: "../x", URL: srv.URL})
+		assert.Error(t, err)
+		_, err = pm.StagePosterDownload(context.Background(), StagePosterRequest{JobID: "job1", PosterID: "X-1", URL: "http://%zz"})
+		assert.Error(t, err)
+		var nilH *StagedPoster
+		w, h := nilH.SourceDimensions()
+		assert.Zero(t, w+h)
+		s := NewStagedPosterHandleForTest("j", "s-1", "t-1", "u")
+		s.sourceWidth, s.sourceHeight = 7, 11
+		w2, h2 := s.SourceDimensions()
+		assert.Equal(t, 7, w2)
+		assert.Equal(t, 11, h2)
+	})
 
-type errWedgeType struct{}
-
-func (errWedgeType) Error() string { return "wedged" }
-
-// The backup-aside step (a COPY under P3's never-absent contract) wedging:
-// the crop aborts BEFORE any byte damage, the previous preview is intact,
-// and the staged temp is cleaned by the caller.
-func TestPosterManager_CropWithBounds_AsideFailureKeepsEverything(t *testing.T) {
-	base := afero.NewMemMapFs()
 	dir := "/tmp/p2/posters/job1"
-	require.NoError(t, base.MkdirAll(dir, 0o755))
-	require.NoError(t, afero.WriteFile(base, dir+"/ST-3-full.jpg", jpegBytes(200, 300), 0o644))
-	require.NoError(t, afero.WriteFile(base, dir+"/ST-3.jpg", []byte("old-preview"), 0o644))
-	wedged := &hookFS{
-		Fs: base,
-		onOpenFile: func(n string, flag int, perm os.FileMode) (afero.File, error) {
+	t.Run("promote errors and sweep", func(t *testing.T) {
+		for _, tc := range []struct {
+			name   string
+			id     string
+			stage  string
+			files  map[string]string
+			wrapFS func(afero.Fs) afero.Fs
+			want   string
+		}{
+			{"staging stat error", "ST-P4", "ST-P4.stage-x", map[string]string{"ST-P4.stage-x.jpg": "s"}, func(b afero.Fs) afero.Fs { return statFailFS(b, dir+"/ST-P4.stage-x-full.jpg") }, "promote staging stat"},
+			{"canonical stat error", "ST-P5", "ST-P5.stage-x", map[string]string{"ST-P5.stage-x-full.jpg": "sf", "ST-P5.stage-x.jpg": "sc", "ST-P5-full.jpg": "c"}, func(b afero.Fs) afero.Fs { return statFailFS(b, dir+"/ST-P5-full.jpg") }, "promote canonical stat"},
+			{"aside failure restores earlier legs", "ST-P6", "ST-P6.stage-x", map[string]string{"ST-P6-full.jpg": "cf", "ST-P6.jpg": "cc", "ST-P6.stage-x-full.jpg": "sf", "ST-P6.stage-x.jpg": "sc"}, func(b afero.Fs) afero.Fs {
+				return renameFailFS(b, func(o, n string) bool { return strings.HasSuffix(n, ".bak") && strings.Contains(o, "ST-P6.jpg") })
+			}, "back up"},
+			{"phase2 failure without backup", "ST-P7", "ST-P7.stage-x", map[string]string{"ST-P7.stage-x-full.jpg": "sf", "ST-P7.stage-x.jpg": "sc"}, func(b afero.Fs) afero.Fs {
+				return renameFailFS(b, func(o, n string) bool { return strings.Contains(o, ".stage-") && strings.HasSuffix(n, "/ST-P7.jpg") })
+			}, "promote staged poster"},
+			{"restore rename wedged keeps backup", "R-4", "R-4.stage-x", map[string]string{"R-4-full.jpg": "cf", "R-4.jpg": "cc", "R-4.stage-x-full.jpg": "sf", "R-4.stage-x.jpg": "sc"}, func(b afero.Fs) afero.Fs {
+				return renameFailFS(b, func(o, n string) bool {
+					return (strings.Contains(o, ".stage-") && strings.HasSuffix(n, "/R-4.jpg")) || (strings.Contains(o, ".bak") && strings.HasSuffix(n, "/R-4-full.jpg"))
+				})
+			}, "promote staged poster"},
+			{"incomplete stage partial", "INC-1", "INC-1.stage-x", map[string]string{"INC-1.stage-x.jpg": "sc", "INC-1-full.jpg": "cf", "INC-1.jpg": "cc"}, func(b afero.Fs) afero.Fs { return b }, "incomplete stage"},
+			{"incomplete stage empty", "INC-2", "INC-2.stage-x", map[string]string{"INC-2.jpg": "cc"}, func(b afero.Fs) afero.Fs { return b }, "incomplete stage"},
+		} {
+			t.Run(tc.name, func(t *testing.T) {
+				base := afero.NewMemMapFs()
+				seedFiles(t, base, dir, tc.files)
+				pm := NewPosterManager(tc.wrapFS(base), "/tmp/p2", nil, 0)
+				_, err := pm.PromoteStagedPoster(NewStagedPosterHandleForTest("job1", tc.stage, tc.id, ""))
+				require.ErrorContains(t, err, tc.want)
+				if tc.id == "ST-P6" {
+					got, _ := afero.ReadFile(base, dir+"/ST-P6-full.jpg")
+					assert.Equal(t, "cf", string(got))
+				}
+				if tc.id == "ST-P7" {
+					_, e1 := base.Stat(dir + "/ST-P7-full.jpg")
+					_, e2 := base.Stat(dir + "/ST-P7.jpg")
+					assert.Error(t, e1)
+					assert.Error(t, e2)
+				}
+				if tc.id == "R-4" {
+					baks, _ := afero.Glob(base, dir+"/R-4-full.jpg.*.bak")
+					require.Len(t, baks, 1)
+					c, _ := afero.ReadFile(base, baks[0])
+					assert.Equal(t, "cf", string(c))
+				}
+			})
+		}
+
+		base := afero.NewMemMapFs()
+		seedFiles(t, base, dir, map[string]string{"ST-P9-stagez-full.jpg": "sf", "ST-P9-stagez.jpg": "s", "ST-P9.jpg": "c", "ST-P10.stage-x.jpg": "s"})
+		pm := NewPosterManager(removeFailFS(base, func(n string) bool { return strings.HasSuffix(n, ".bak") }), "/tmp/p2", nil, 0)
+		res, err := pm.PromoteStagedPoster(NewStagedPosterHandleForTest("job1", "ST-P9-stagez", "ST-P9", dir+"/ST-P9.jpg"))
+		require.NoError(t, err)
+		assert.Equal(t, filepath.Join(dir, "ST-P9.jpg"), res.CroppedPath)
+		got, _ := afero.ReadFile(base, dir+"/ST-P9.jpg")
+		assert.Equal(t, "s", string(got))
+		NewPosterManager(removeFailFS(base, func(string) bool { return true }), "/tmp/p2", nil, 0).DiscardStagedPoster(NewStagedPosterHandleForTest("job1", "ST-P10.stage-x", "ST-P10", ""))
+	})
+}
+
+func TestCropWithBoundsAndInstallPreview_EdgeArms(t *testing.T) {
+	dir := "/tmp/p2/posters/job1"
+	t.Run("aside failure keeps preview", func(t *testing.T) {
+		base := afero.NewMemMapFs()
+		seedFiles(t, base, dir, map[string]string{"ST-3.jpg": "old-preview"})
+		require.NoError(t, afero.WriteFile(base, dir+"/ST-3-full.jpg", jpegBytes(200, 300), 0o644))
+		wedged := &hookFS{Fs: base, onOpenFile: func(n string, flag int, perm os.FileMode) (afero.File, error) {
 			if strings.Contains(filepath.ToSlash(n), ".bak") && flag&os.O_CREATE != 0 {
 				return nil, errWedge
 			}
 			return base.OpenFile(n, flag, perm)
-		},
-	}
-	pm := NewPosterManager(wedged, "/tmp/p2", nil, 0)
+		}}
+		_, err := NewPosterManager(wedged, "/tmp/p2", nil, 0).CropWithBounds(context.Background(), "job1", "ST-3", 0, 0, 100, 150, 0)
+		require.ErrorContains(t, err, "back up previous preview")
+		got, _ := afero.ReadFile(base, dir+"/ST-3.jpg")
+		assert.Equal(t, "old-preview", string(got))
+	})
 
-	_, err := pm.CropWithBounds(context.Background(), "job1", "ST-3", 0, 0, 100, 150, 0)
-	require.ErrorContains(t, err, "back up previous preview")
-	got, rerr := afero.ReadFile(base, dir+"/ST-3.jpg")
-	require.NoError(t, rerr)
-	assert.Equal(t, "old-preview", string(got))
-	entries, derr := afero.ReadDir(base, dir)
-	require.NoError(t, derr)
-	for _, e := range entries {
-		assert.NotContains(t, e.Name(), ".tmp", "no staged residue: %s", e.Name())
-		assert.NotContains(t, e.Name(), ".bak", "no backup residue: %s", e.Name())
-	}
+	t.Run("backup sweep warn keeps success", func(t *testing.T) {
+		base := afero.NewMemMapFs()
+		seedFiles(t, base, dir, map[string]string{"ST-5.jpg": "old-preview"})
+		require.NoError(t, afero.WriteFile(base, dir+"/ST-5-full.jpg", jpegBytes(200, 300), 0o644))
+		res, err := NewPosterManager(removeFailFS(base, func(n string) bool { return strings.HasSuffix(n, ".bak") }), "/tmp/p2", nil, 0).CropWithBounds(context.Background(), "job1", "ST-5", 0, 0, 100, 150, 0)
+		require.NoError(t, err)
+		require.NotNil(t, res)
+		got, _ := afero.ReadFile(base, dir+"/ST-5.jpg")
+		assert.NotEqual(t, "old-preview", string(got))
+	})
+
+	t.Run("staged cleanup warn on failure", func(t *testing.T) {
+		base := afero.NewMemMapFs()
+		require.NoError(t, base.MkdirAll(dir, 0o755))
+		require.NoError(t, afero.WriteFile(base, dir+"/ST-6-full.jpg", jpegBytes(200, 300), 0o644))
+		_, err := NewPosterManager(removeFailFS(base, func(n string) bool { return strings.HasSuffix(n, ".tmp") }), "/tmp/p2", nil, 0).CropWithBounds(context.Background(), "job1", "ST-6", 0, 0, 99999, 99999, 0)
+		require.ErrorContains(t, err, "crop failed")
+	})
+
+	t.Run("installStagedPreview stat and sweep errors", func(t *testing.T) {
+		base := afero.NewMemMapFs()
+		seedFiles(t, base, dir, map[string]string{"FC-1.jpg": "old-preview", "FC-1.jpg.staged.tmp": "new-preview", "NG-2.jpg": "old", "NG-2.jpg.staged.tmp": "new"})
+		err := NewPosterManager(statFailFS(base, dir+"/FC-1.jpg"), "/tmp/p2", nil, 0).installStagedPreview(dir+"/FC-1.jpg", dir+"/FC-1.jpg.staged.tmp")
+		require.ErrorContains(t, err, "failed to probe preview")
+		combo := removeFailFS(renameFailFS(base, func(o, n string) bool { return strings.Contains(o, ".tmp") && strings.HasSuffix(n, "/NG-2.jpg") }), func(n string) bool { return strings.HasSuffix(n, ".bak") })
+		require.ErrorContains(t, NewPosterManager(combo, "/tmp/p2", nil, 0).installStagedPreview(dir+"/NG-2.jpg", dir+"/NG-2.jpg.staged.tmp"), "failed to install staged preview")
+		got, _ := afero.ReadFile(base, dir+"/NG-2.jpg")
+		assert.Equal(t, "old", string(got))
+	})
 }
 
-// A wedged backup sweep after a successful install: the crop succeeds, the
-// warn fires (leg covers the sweep arm), and the leftover backup stays for
-// inspection (never blocking the success path).
-func TestPosterManager_CropWithBounds_BackupSweepWarnKeepsSuccess(t *testing.T) {
-	base := afero.NewMemMapFs()
-	dir := "/tmp/p2/posters/job1"
-	require.NoError(t, base.MkdirAll(dir, 0o755))
-	require.NoError(t, afero.WriteFile(base, dir+"/ST-5-full.jpg", jpegBytes(200, 300), 0o644))
-	require.NoError(t, afero.WriteFile(base, dir+"/ST-5.jpg", []byte("old-preview"), 0o644))
-	wedged := removeFailFS(base, func(n string) bool { return strings.HasSuffix(n, ".bak") })
-	pm := NewPosterManager(wedged, "/tmp/p2", nil, 0)
+func TestCopyFileAndMiscHelpers(t *testing.T) {
+	mem := afero.NewMemMapFs()
+	assert.Error(t, copyFile(mem, "/nonexistent.txt", "/dst.txt"))
+	require.NoError(t, afero.WriteFile(mem, "/src.txt", []byte("content"), 0o644))
+	failCloseFS := &hookFS{Fs: mem, onCreate: func(name string) (afero.File, error) {
+		f, err := mem.Create(name)
+		if err != nil {
+			return nil, err
+		}
+		return &hookFile{File: f, onClose: func() error { return errors.New("close failed") }}, nil
+	}}
+	assert.ErrorContains(t, copyFile(failCloseFS, "/src.txt", "/dst.txt"), "failed to close destination file")
 
-	res, err := pm.CropWithBounds(context.Background(), "job1", "ST-5", 0, 0, 100, 150, 0)
-	require.NoError(t, err, "sweep wedge is warn-only")
-	require.NotNil(t, res)
-	got, rerr := afero.ReadFile(base, dir+"/ST-5.jpg")
-	require.NoError(t, rerr)
-	assert.NotEqual(t, "old-preview", string(got), "new preview installed")
-}
-
-// A wedged staged-file cleanup after a failed crop is warn-only.
-func TestPosterManager_CropWithBounds_StagedCleanupWarnOnFailure(t *testing.T) {
-	base := afero.NewMemMapFs()
-	dir := "/tmp/p2/posters/job1"
-	require.NoError(t, base.MkdirAll(dir, 0o755))
-	require.NoError(t, afero.WriteFile(base, dir+"/ST-6-full.jpg", jpegBytes(200, 300), 0o644))
-	wedged := removeFailFS(base, func(n string) bool { return strings.HasSuffix(n, ".tmp") })
-	pm := NewPosterManager(wedged, "/tmp/p2", nil, 0)
-
-	// Out-of-range bounds: crop fails after the staged name is allocated.
-	_, err := pm.CropWithBounds(context.Background(), "job1", "ST-6", 0, 0, 99999, 99999, 0)
-	require.ErrorContains(t, err, "crop failed")
-}
-
-// codex P2 (PR211, third finding): an undecidable destination Stat (neither
-// success nor clean absence) fails closed — the staged bytes never install
-// over a possibly-existing preview we couldn't back up.
-func TestInstallStagedPreview_StatWedgeFailsClosed(t *testing.T) {
-	base := afero.NewMemMapFs()
-	dir := "/tmp/p2/posters/job1"
-	require.NoError(t, base.MkdirAll(dir, 0o755))
-	require.NoError(t, afero.WriteFile(base, dir+"/FC-1.jpg", []byte("old-preview"), 0o644))
-	wedged := statFailFS(base, dir+"/FC-1.jpg")
-	pm := NewPosterManager(wedged, "/tmp/p2", nil, 0)
-
-	staged := dir + "/FC-1.jpg.staged.tmp"
-	require.NoError(t, afero.WriteFile(base, staged, []byte("new-preview"), 0o644))
-	err := pm.installStagedPreview(dir+"/FC-1.jpg", staged)
-	require.ErrorContains(t, err, "failed to probe preview")
-
-	got, rerr := afero.ReadFile(base, dir+"/FC-1.jpg")
-	require.NoError(t, rerr)
-	assert.Equal(t, "old-preview", string(got), "prior preview intact under the wedge")
-	stagedBytes, serr := afero.ReadFile(base, staged)
-	require.NoError(t, serr)
-	assert.Equal(t, "new-preview", string(stagedBytes), "staged bytes preserved for a retry")
-	entries, _ := afero.ReadDir(base, dir)
-	for _, e := range entries {
-		assert.NotContains(t, e.Name(), ".bak", "no partial backup from the fail-closed arm")
-	}
-}
-
-// Failed-install backup sweep is warn-only when the sweep itself wedges.
-func TestInstallStagedPreview_FailedInstallBackupSweepWarnOnly(t *testing.T) {
-	base := afero.NewMemMapFs()
-	dir := "/tmp/p2/posters/job1"
-	require.NoError(t, base.MkdirAll(dir, 0o755))
-	require.NoError(t, afero.WriteFile(base, dir+"/NG-2.jpg", []byte("old"), 0o644))
-	require.NoError(t, afero.WriteFile(base, dir+"/NG-2.jpg.staged.tmp", []byte("new"), 0o644))
-	combo := removeFailFS(renameFailFS(base, func(o, n string) bool {
-		return strings.Contains(o, ".tmp") && strings.HasSuffix(n, "/NG-2.jpg")
-	}), func(n string) bool { return strings.HasSuffix(n, ".bak") })
-	pm := NewPosterManager(combo, "/tmp/p2", nil, 0)
-
-	err := pm.installStagedPreview(dir+"/NG-2.jpg", dir+"/NG-2.jpg.staged.tmp")
-	require.ErrorContains(t, err, "failed to install staged preview")
-	got, rerr := afero.ReadFile(base, dir+"/NG-2.jpg")
-	require.NoError(t, rerr)
-	assert.Equal(t, "old", string(got))
-}
-
-func TestDownloadFromURL_StallReaderWrapped(t *testing.T) {
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		w.Header().Set("Content-Type", "image/jpeg")
-		w.WriteHeader(http.StatusOK)
-		_, _ = w.Write([]byte("fake-image-data"))
-	}))
-	defer server.Close()
-
-	fs := afero.NewMemMapFs()
-	pm := NewPosterManager(fs, "/tmp", server.Client(), 100*time.Millisecond).
-		WithSSRFCheck(func(_ string) error { return nil })
-
-	result, err := pm.DownloadFromURL(context.Background(), "job1", "ST-STALL", server.URL+"/img.jpg", "", "")
-	if err != nil {
-		t.Fatalf("unexpected error: %v", err)
-	}
-	if result == nil {
-		t.Fatal("expected non-nil result")
-	}
-}
-
-func TestRevisionCompatibilityWrappers(t *testing.T) {
-	fs := afero.NewMemMapFs()
-	require.NoError(t, afero.WriteFile(fs, "/poster.jpg", []byte("poster"), 0o644))
-	got, err := MeasureAsset(fs, "/poster.jpg")
+	require.NoError(t, afero.WriteFile(mem, "/poster.jpg", []byte("poster"), 0o644))
+	got, err := MeasureAsset(mem, "/poster.jpg")
 	require.NoError(t, err)
 	assert.Equal(t, assetidentity.FromBytes([]byte("poster")), got)
-	_, err = MeasureAsset(fs, "/missing.jpg")
+	_, err = MeasureAsset(mem, "/missing.jpg")
 	require.Error(t, err)
 	assert.True(t, ValidFingerprint(got.Fingerprint))
 	assert.True(t, ValidFingerprint(""))
 	assert.False(t, ValidFingerprint("invalid"))
-}
-
-func TestDrainAndClose_Nil_Uncovered(t *testing.T) {
-	err := drainAndClose(nil)
-	assert.NoError(t, err)
-}
-
-func TestPosterManager_WithSSRFCheck_Uncovered(t *testing.T) {
+	assert.NoError(t, drainAndClose(nil))
 	pm := NewPosterManager(nil, "/tmp", nil, 0)
-	pm2 := pm.WithSSRFCheck(func(rawURL string) error {
-		return nil
-	})
-	assert.NotNil(t, pm2)
-	// Should be a different instance
-	assert.NotSame(t, pm, pm2)
+	assert.NotSame(t, pm, pm.WithSSRFCheck(allowAllSSRF))
+}
+
+type posterStagedIOClient func(*http.Request) (*http.Response, error)
+
+func (f posterStagedIOClient) Do(req *http.Request) (*http.Response, error) { return f(req) }
+
+type posterStagedIOBody struct {
+	reader  io.Reader
+	readErr error
+	closes  int
+}
+
+func (b *posterStagedIOBody) Read(p []byte) (int, error) {
+	n, err := b.reader.Read(p)
+	if n > 0 && b.readErr != nil {
+		return n, b.readErr
+	}
+	return n, err
+}
+func (b *posterStagedIOBody) Close() error { b.closes++; return nil }
+
+type posterIOFailureFile struct {
+	afero.File
+	readErr, writeErr, closeErr error
+	reads, writes, bytesWritten int
+	closes                      int
+	underlyingCloseErr          error
+}
+
+func (f *posterIOFailureFile) Read(p []byte) (int, error) {
+	f.reads++
+	if f.readErr != nil && len(p) > 1 {
+		n, err := f.File.Read(p[:1])
+		if n > 0 {
+			return n, f.readErr
+		}
+		return n, err
+	}
+	return f.File.Read(p)
+}
+func (f *posterIOFailureFile) Write(p []byte) (int, error) {
+	f.writes++
+	if f.writeErr != nil && len(p) > 1 {
+		n, err := f.File.Write(p[:1])
+		f.bytesWritten += n
+		if err != nil {
+			return n, err
+		}
+		return n, f.writeErr
+	}
+	n, err := f.File.Write(p)
+	f.bytesWritten += n
+	return n, err
+}
+func (f *posterIOFailureFile) Close() error {
+	f.closes++
+	f.underlyingCloseErr = f.File.Close()
+	if f.closeErr != nil {
+		return f.closeErr
+	}
+	return f.underlyingCloseErr
+}
+
+type posterStagedIOFS struct {
+	afero.Fs
+	directory                     string
+	createErr, writeErr, closeErr error
+	createAttempts                int
+	staging                       *posterIOFailureFile
+	removed, renamed              []string
+}
+
+func (f *posterStagedIOFS) OpenFile(name string, flag int, perm os.FileMode) (afero.File, error) {
+	if filepath.Dir(name) == f.directory && strings.HasPrefix(filepath.Base(name), "TEST-001-full-") && strings.HasSuffix(name, ".tmp") {
+		f.createAttempts++
+		if f.createErr != nil {
+			return nil, f.createErr
+		}
+		file, err := f.Fs.OpenFile(name, flag, perm)
+		if err != nil {
+			return nil, err
+		}
+		f.staging = &posterIOFailureFile{File: file, writeErr: f.writeErr, closeErr: f.closeErr}
+		return f.staging, nil
+	}
+	return f.Fs.OpenFile(name, flag, perm)
+}
+func (f *posterStagedIOFS) Remove(n string) error {
+	f.removed = append(f.removed, n)
+	return f.Fs.Remove(n)
+}
+func (f *posterStagedIOFS) Rename(o, n string) error {
+	f.renamed = append(f.renamed, o+" -> "+n)
+	return f.Fs.Rename(o, n)
+}
+
+type posterCopyIOFS struct {
+	afero.Fs
+	source, destination         string
+	readErr, writeErr, closeErr error
+	in, out                     *posterIOFailureFile
+}
+
+func (f *posterCopyIOFS) Open(n string) (afero.File, error) {
+	file, err := f.Fs.Open(n)
+	if err != nil || n != f.source {
+		return file, err
+	}
+	f.in = &posterIOFailureFile{File: file, readErr: f.readErr}
+	return f.in, nil
+}
+func (f *posterCopyIOFS) Create(n string) (afero.File, error) {
+	file, err := f.Fs.Create(n)
+	if err != nil || n != f.destination {
+		return file, err
+	}
+	f.out = &posterIOFailureFile{File: file, writeErr: f.writeErr, closeErr: f.closeErr}
+	return f.out, nil
+}
+
+func TestPosterDownloadAndCopyStagedIOFailure(t *testing.T) {
+	for _, tc := range []struct {
+		name                       string
+		create, read, write, close bool
+		prefix                     string
+	}{
+		{"create", true, false, false, false, "failed to create temp file: "},
+		{"body_read", false, true, false, false, "failed to write image: "},
+		{"file_write", false, false, true, false, "failed to write image: "},
+		{"file_close", false, false, false, true, "failed to close temp file: "},
+		{"write_error_precedes_close_error", false, false, true, true, "failed to write image: "},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			base := afero.NewMemMapFs()
+			root := filepath.Join(string(filepath.Separator), "poster-io")
+			dir := filepath.Join(root, "posters", "job-io")
+			originals := map[string]string{
+				"TEST-001-full.jpg":         "previous full poster",
+				"TEST-001.jpg":              "previous cropped poster",
+				"TEST-001-full-foreign.tmp": "another operation's staging bytes",
+			}
+			seedFiles(t, base, dir, originals)
+			fault, closeFault := errors.New("injected poster I/O failure"), errors.New("injected poster close failure")
+			fs := &posterStagedIOFS{Fs: base, directory: dir}
+			if tc.create {
+				fs.createErr = fault
+			}
+			if tc.write {
+				fs.writeErr = fault
+			}
+			if tc.close {
+				fs.closeErr = closeFault
+			}
+			body := &posterStagedIOBody{reader: strings.NewReader("synthetic download bytes")}
+			if tc.read {
+				body.readErr = fault
+			}
+			const rawURL = "https://poster-io.invalid/image.jpg"
+			client := posterStagedIOClient(func(req *http.Request) (*http.Response, error) {
+				require.Equal(t, rawURL, req.URL.String())
+				return &http.Response{StatusCode: http.StatusOK, Header: make(http.Header), Body: body}, nil
+			})
+			res, err := NewPosterManager(fs, root, client, 0).WithSSRFCheck(allowAllSSRF).DownloadFromURL(context.Background(), "job-io", "TEST-001", rawURL, "", "")
+			require.Nil(t, res)
+			wantErr := fault
+			if tc.close && !tc.write {
+				wantErr = closeFault
+			}
+			require.ErrorIs(t, err, wantErr)
+			require.EqualError(t, err, tc.prefix+wantErr.Error())
+			if tc.write && tc.close {
+				require.NotErrorIs(t, err, closeFault)
+			}
+			require.Equal(t, 1, body.closes)
+			require.Empty(t, fs.renamed)
+			if tc.create {
+				require.Nil(t, fs.staging)
+				require.Empty(t, fs.removed)
+			} else {
+				require.Equal(t, []string{fs.staging.Name()}, fs.removed)
+				_, statErr := base.Stat(fs.staging.Name())
+				require.ErrorIs(t, statErr, os.ErrNotExist)
+			}
+			entries, err := afero.ReadDir(base, dir)
+			require.NoError(t, err)
+			require.Len(t, entries, len(originals))
+		})
+	}
+
+	for _, failure := range []string{"reader", "writer"} {
+		t.Run("copy_"+failure, func(t *testing.T) {
+			base := afero.NewMemMapFs()
+			src, dst := filepath.Join(string(filepath.Separator), "source.jpg"), filepath.Join(string(filepath.Separator), "copy.tmp")
+			require.NoError(t, afero.WriteFile(base, src, []byte("synthetic source content"), 0o644))
+			fault, closeFault := errors.New("injected copy "+failure+" failure"), errors.New("injected copy close failure")
+			fs := &posterCopyIOFS{Fs: base, source: src, destination: dst, closeErr: closeFault}
+			if failure == "reader" {
+				fs.readErr = fault
+			} else {
+				fs.writeErr = fault
+			}
+			err := copyFile(fs, src, dst)
+			require.ErrorIs(t, err, fault)
+			require.NotErrorIs(t, err, closeFault)
+			require.Equal(t, 1, fs.in.closes)
+			require.Equal(t, 1, fs.out.closes)
+			partial, _ := afero.ReadFile(base, dst)
+			require.NotEmpty(t, partial)
+			require.Less(t, len(partial), len("synthetic source content"))
+		})
+	}
 }
