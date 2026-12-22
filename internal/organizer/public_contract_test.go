@@ -32,6 +32,7 @@ func TestOrganizeCarriedWaiterPreservesPromotedWinner(t *testing.T) {
 					require.NoError(t, os.WriteFile(p, []byte(bytes[p]), 0o600))
 					info, err := os.Stat(p)
 					require.NoError(t, err)
+					_ = os.SameFile(info, info)
 					before[p] = info
 				}
 				assertSame := func(p, dst string) {
