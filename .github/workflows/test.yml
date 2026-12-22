@@ -87,7 +87,7 @@ jobs:
         flags = {k: False for k in keys}
         for path in files:
             if match_any(path, ("internal/", "cmd/", "scripts/", "configs/", "test/", "testdata/"),
-                         shared_ci | {"go.mod", "go.sum", ".golangci.yml", ".mockery.yaml"}, (".go",)):
+                         shared_ci | {"go.mod", "go.sum", ".golangci.yml"}, (".go",)):
                 flags["go"] = True
             if match_any(
                 path,
@@ -1573,10 +1573,6 @@ jobs:
           git status docs/swagger/
           exit 1
         fi
-      shell: bash
-
-    - name: Verify mockery mocks are up to date
-      run: make check-mocks
       shell: bash
 
     - name: Verify binary

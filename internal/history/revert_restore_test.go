@@ -13,11 +13,9 @@ import (
 
 	"github.com/javinizer/javinizer-go/internal/database"
 	"github.com/javinizer/javinizer-go/internal/fsutil"
-	"github.com/javinizer/javinizer-go/internal/mocks"
 	"github.com/javinizer/javinizer-go/internal/models"
 	"github.com/spf13/afero"
 	"github.com/stretchr/testify/assert"
-	"github.com/stretchr/testify/mock"
 	"github.com/stretchr/testify/require"
 )
 
@@ -56,11 +54,19 @@ func TestRevertPrimaryFileFS_CaseOnlyRenameAndDanglingSymlink(t *testing.T) {
 		mustWriteFile(t, fs, newPath, "video", 0o644)
 		require.NoError(t, os.MkdirAll(filepath.Dir(origPath), 0o755))
 		require.NoError(t, os.Symlink(filepath.Join(dir, "missing-target"), origPath))
-		repo := mocks.NewMockBatchFileOperationRepositoryInterface(t)
-		repo.EXPECT().UpdateRevertStatus(mock.Anything, uint(1), models.RevertStatusFailed).Return(nil)
+		var statusCalls int
+		repo := &stubOpRepo{
+			updateRevertStatus: func(_ context.Context, id uint, status models.RevertStatusEnum) error {
+				statusCalls++
+				assert.Equal(t, uint(1), id)
+				assert.Equal(t, models.RevertStatusFailed, status)
+				return nil
+			},
+		}
 		op := &models.BatchFileOperation{ID: 1, MovieID: "ABC-123", OriginalPath: origPath, NewPath: newPath, OperationType: models.OperationTypeMove, RevertStatus: models.RevertStatusApplied}
 		res, err := revertPrimaryFileFS(ctx, fs, repo, op, func(string, string) {})
 		require.NoError(t, err)
+		assert.Equal(t, 1, statusCalls)
 		assert.Equal(t, models.RevertReasonDestinationConflict, res.Reason)
 		linkInfo, err := os.Lstat(origPath)
 		require.NoError(t, err)
@@ -103,12 +109,20 @@ func TestRevertPrimaryFileFS_CaseOnlyRenameAndDanglingSymlink(t *testing.T) {
 					return base.Rename(oldname, newname)
 				}}
 			}
-			repo := mocks.NewMockBatchFileOperationRepositoryInterface(t)
-			repo.EXPECT().UpdateRevertStatus(mock.Anything, tc.id, models.RevertStatusFailed).Return(nil)
+			var statusCalls int
+			repo := &stubOpRepo{
+				updateRevertStatus: func(_ context.Context, id uint, status models.RevertStatusEnum) error {
+					statusCalls++
+					assert.Equal(t, tc.id, id)
+					assert.Equal(t, models.RevertStatusFailed, status)
+					return nil
+				},
+			}
 			op := baseOp
 			op.ID = tc.id
 			res, err := revertPrimaryFileFS(ctx, fs, repo, &op, func(string, string) {})
 			require.NoError(t, err)
+			assert.Equal(t, 1, statusCalls)
 			assert.Equal(t, tc.want, res.Reason)
 			if tc.kind != "rename" {
 				statOrMissing(t, base, filepath.Join(curDir, "organized.mkv"), true)

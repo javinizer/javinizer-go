@@ -17,10 +17,8 @@ import (
 	"github.com/javinizer/javinizer-go/internal/config"
 	"github.com/javinizer/javinizer-go/internal/database"
 	"github.com/javinizer/javinizer-go/internal/fsutil"
-	"github.com/javinizer/javinizer-go/internal/mocks"
 	"github.com/javinizer/javinizer-go/internal/models"
 	"github.com/spf13/afero"
-	"github.com/stretchr/testify/mock"
 	"github.com/stretchr/testify/require"
 )
 
@@ -66,13 +64,24 @@ func TestSuccessfulCleanupUsesFreshBackupCandidates(t *testing.T) {
 }
 
 func TestPruneAdmissionMissingRecordRetainsBackup(t *testing.T) {
-	repo := mocks.NewMockBatchFileOperationRepositoryInterface(t)
-	repo.On("FindByID", mock.Anything, uint(42)).Return((*models.BatchFileOperation)(nil), nil).Once()
+	var findCalls, txCalls int
+	repo := &stubOpRepo{
+		findByID: func(_ context.Context, id uint) (*models.BatchFileOperation, error) {
+			findCalls++
+			require.Equal(t, uint(42), id)
+			return nil, nil
+		},
+		updateJournalInTx: func(context.Context, uint, database.JournalUpdateFn) error {
+			txCalls++
+			return nil
+		},
+	}
 	fs, backup := afero.NewMemMapFs(), "/library/poster.jpg.dlbak.0123456789abcdef"
 	require.NoError(t, afero.WriteFile(fs, backup, []byte("recoverable original"), 0600))
 	require.EqualError(t, NewReplacementSweeper(fs, repo).markPruneCleanupPending(t.Context(), 42, models.ReplacementEntry{Destination: "/library/poster.jpg", Backup: backup}), "operation 42 missing during prune admission")
 	require.Equal(t, "recoverable original", p3ReadFile(t, fs, backup))
-	repo.AssertNotCalled(t, "UpdateJournalInTx", mock.Anything, mock.Anything, mock.Anything)
+	require.Equal(t, 1, findCalls)
+	require.Zero(t, txCalls)
 }
 
 func TestW11RestoreOSPath_SeamLegs(t *testing.T) {

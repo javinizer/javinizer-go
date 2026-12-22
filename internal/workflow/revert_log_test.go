@@ -16,14 +16,12 @@ import (
 
 	"github.com/spf13/afero"
 	"github.com/stretchr/testify/assert"
-	"github.com/stretchr/testify/mock"
 	"github.com/stretchr/testify/require"
 
 	"github.com/javinizer/javinizer-go/internal/config"
 	"github.com/javinizer/javinizer-go/internal/database"
 	"github.com/javinizer/javinizer-go/internal/downloader"
 	"github.com/javinizer/javinizer-go/internal/history"
-	"github.com/javinizer/javinizer-go/internal/mocks"
 	"github.com/javinizer/javinizer-go/internal/models"
 	"github.com/javinizer/javinizer-go/internal/nfo"
 	"github.com/javinizer/javinizer-go/internal/operationmode"
@@ -171,48 +169,67 @@ func TestRevertLogCompletionAndMergeSemantics(t *testing.T) {
 	rec, gf := g4OpRow(t, repo, opID), p3Ledger(t, repo, opID)
 	require.True(t, rec.RevertStatus == models.RevertStatusApplied && rec.NewPath == "/dst/w9/W9.mp4" && len(gf.Replacements) == 1 && len(gf.Delete) > 0 && assert.Contains(t, gf.Roots, "/dst/seed") && assert.Contains(t, gf.Roots, "/dst/leaf-a") && assert.Contains(t, gf.Roots, "/dst/leaf-b"))
 
-	mr := mocks.NewMockBatchFileOperationRepositoryInterface(t)
 	saved := models.BatchFileOperation{ID: 21, RevertStatus: models.RevertStatusApplied}
-	mr.On("FindByID", mock.Anything, uint(21)).Return(&models.BatchFileOperation{ID: 21, BatchJobID: "j", MovieID: "W25X", RevertStatus: models.RevertStatusApplied}, nil)
-	mr.On("UpdateJournalInTx", mock.Anything, uint(21), mock.Anything).Return(func(c context.Context, _ uint, fn database.JournalUpdateFn) error {
-		w := saved
-		next, p, err := fn(&w)
-		if err != nil {
-			return err
-		}
-		cols := g4Ok(database.ResolveJournalCompletionColumns(c))
-		if cols != nil {
-			w.NewPath, w.InPlaceRenamed, w.OriginalDirPath = cols.NewPath, cols.InPlaceRenamed, cols.OriginalDirPath
-			if cols.RevertStatus != "" {
-				w.RevertStatus = cols.RevertStatus
+	mr := &hookJournalRepo{
+		onFindByID: func(_ context.Context, id uint) (*models.BatchFileOperation, error) {
+			require.Equal(t, uint(21), id)
+			return &models.BatchFileOperation{ID: 21, BatchJobID: "j", MovieID: "W25X", RevertStatus: models.RevertStatusApplied}, nil
+		},
+		onUpdateJournalInTx: func(c context.Context, id uint, fn database.JournalUpdateFn) error {
+			require.Equal(t, uint(21), id)
+			w := saved
+			next, p, err := fn(&w)
+			if err != nil {
+				return err
 			}
-			if cols.FoundNFOPath != "" {
-				w.NFOPath = cols.FoundNFOPath
-			} else if w.NFOPath == "" {
-				w.NFOPath = cols.NFOPath
+			cols := g4Ok(database.ResolveJournalCompletionColumns(c))
+			if cols != nil {
+				w.NewPath, w.InPlaceRenamed, w.OriginalDirPath = cols.NewPath, cols.InPlaceRenamed, cols.OriginalDirPath
+				if cols.RevertStatus != "" {
+					w.RevertStatus = cols.RevertStatus
+				}
+				if cols.FoundNFOPath != "" {
+					w.NFOPath = cols.FoundNFOPath
+				} else if w.NFOPath == "" {
+					w.NFOPath = cols.NFOPath
+				}
 			}
-		}
-		if p {
-			w.GeneratedFiles = models.MarshalLedgerJSON(next)
-		}
-		saved = w
-		return nil
-	})
+			if p {
+				w.GeneratedFiles = models.MarshalLedgerJSON(next)
+			}
+			saved = w
+			return nil
+		},
+	}
 	require.NoError(t, NewDBRevertLog(mr, nil, "j", nil, nil, nil).CompleteFailed(ctx, "21", &ApplyResult{Movie: &models.Movie{ID: "W25X"}, FoundNFOPath: "/found/w.nfo", OrganizeResult: &organizer.OrganizeResult{NewPath: "/dst/w.mp4", FolderPath: "/dst/w", OldDirectoryPath: "/old/w"}}))
 	assert.True(t, saved.NFOPath == "/found/w.nfo" && saved.OriginalDirPath == "/old/w")
 
 	for _, res := range []*ApplyResult{nil, {NFOPath: "/lib/m.nfo"}} {
-		r := mocks.NewMockBatchFileOperationRepositoryInterface(t)
-		r.On("FindByID", mock.Anything, uint(42)).Return((*models.BatchFileOperation)(nil), nil).Once()
+		var findCalls int
+		r := &hookJournalRepo{
+			onFindByID: func(_ context.Context, id uint) (*models.BatchFileOperation, error) {
+				findCalls++
+				require.Equal(t, uint(42), id)
+				return nil, nil
+			},
+		}
 		fs := wfMemFS(t, map[string]string{"/lib/m.nfo": "existing"})
 		require.NoError(t, NewDBRevertLog(r, NewRevertLogConfig(true, nil), "m", fs, nil, nil).CompleteFailed(ctx, "42", res))
+		require.Equal(t, 1, findCalls)
 		require.Equal(t, "existing", wfRead(t, fs, "/lib/m.nfo"))
 	}
-	r2 := mocks.NewMockBatchFileOperationRepositoryInterface(t)
 	row := &models.BatchFileOperation{ID: 42, RevertStatus: models.RevertStatusApplied, GeneratedFiles: `{"delete":["/lib/m.nfo"]}`, NFOPath: "/lib/m.nfo"}
 	b4 := *row
-	r2.On("UpdateNonJournalFields", mock.Anything, row).Return(fmt.Errorf("c: %w", database.ErrOperationRowReverted)).Once()
+	var updateCalls int
+	r2 := &hookJournalRepo{
+		onUpdateNonJournalFields: func(_ context.Context, op *models.BatchFileOperation) error {
+			updateCalls++
+			require.Same(t, row, op)
+			return fmt.Errorf("c: %w", database.ErrOperationRowReverted)
+		},
+	}
 	require.NoError(t, (&dbRevertLog{repo: r2}).persistNonJournalColumns(ctx, "42", row, applyJournalState{raw: row.GeneratedFiles, status: row.RevertStatus}))
+	require.Equal(t, 1, updateCalls)
 	b4.RevertStatus = models.RevertStatusReverted
 	require.Equal(t, b4, *row)
 
@@ -341,8 +358,12 @@ func TestRevertLogConcurrentRevertAndSnapshots(t *testing.T) {
 	}
 	require.NotNil(t, g4OpRow(t, repo, opID))
 	for _, findErr := range []error{errors.New("db err"), nil} {
-		mr := mocks.NewMockBatchFileOperationRepositoryInterface(t)
-		mr.On("FindByID", mock.Anything, uint(1)).Return(nil, findErr)
+		mr := &hookJournalRepo{
+			onFindByID: func(_ context.Context, id uint) (*models.BatchFileOperation, error) {
+				require.Equal(t, uint(1), id)
+				return nil, findErr
+			},
+		}
 		NewDBRevertLog(mr, nil, "j", nil, nil, nil).CaptureSnapshot(ctx, "1", ApplyCmd{Movie: &models.Movie{ID: "T"}, Match: models.FileMatchInfo{Path: "/t/f.mp4"}})
 	}
 	require.Empty(t, g4Ok(rl.Begin(ctx, ApplyCmd{})))
@@ -424,24 +445,31 @@ func TestRevertLogReplacementsSeedsAndPartialPublish(t *testing.T) {
 	*flakyErr = nil
 	require.NoError(t, (&applyOrchImpl{downloader: capDL, revertLog: rl}).stepDownload(ctx, ApplyCmd{Movie: state.movie, Match: models.FileMatchInfo{Path: "/s/g.mkv"}, Download: true, OverwriteExistingMedia: true}, opID, state, &stepCompletion{}))
 
-	mr := mocks.NewMockBatchFileOperationRepositoryInterface(t)
-	mr.On("UpdateJournalInTx", mock.Anything, uint(1), mock.Anything).Return(func(_ context.Context, _ uint, fn database.JournalUpdateFn) error {
-		next, p, err := fn(&models.BatchFileOperation{ID: 1, RevertStatus: models.RevertStatusApplied, GeneratedFiles: models.MarshalLedgerJSON(models.GeneratedFilesJSON{Replacements: []models.ReplacementEntry{{Destination: "/d/k.jpg", Backup: "/d/k.bak", DestSeq: 1}}})})
-		require.True(t, err == nil && !p && len(next.Replacements) == 1)
-		return err
-	})
+	mr := &hookJournalRepo{
+		onUpdateJournalInTx: func(_ context.Context, id uint, fn database.JournalUpdateFn) error {
+			require.Equal(t, uint(1), id)
+			next, p, err := fn(&models.BatchFileOperation{ID: 1, RevertStatus: models.RevertStatusApplied, GeneratedFiles: models.MarshalLedgerJSON(models.GeneratedFilesJSON{Replacements: []models.ReplacementEntry{{Destination: "/d/k.jpg", Backup: "/d/k.bak", DestSeq: 1}}})})
+			require.True(t, err == nil && !p && len(next.Replacements) == 1)
+			return err
+		},
+	}
 	require.NoError(t, NewDBRevertLog(mr, nil, "j", nil, nil, nil).ReleaseReplacement(ctx, "1", "/d/o.jpg", "/d/o.bak"))
 
-	mr2 := mocks.NewMockBatchFileOperationRepositoryInterface(t)
-	mr2.On("FindOperationsByDestination", mock.Anything, "/d/seq.jpg").Return([]models.BatchFileOperation{
-		{GeneratedFiles: `{"replacements":broken`},
-		{GeneratedFiles: models.MarshalLedgerJSON(models.GeneratedFilesJSON{Replacements: []models.ReplacementEntry{{Destination: "/d/seq.jpg", Backup: "/d/old.bak", DestSeq: 7}}})},
-	}, nil)
-	mr2.On("UpdateJournalInTx", mock.Anything, uint(1), mock.Anything).Return(func(_ context.Context, id uint, fn database.JournalUpdateFn) error {
-		next, p, err := fn(&models.BatchFileOperation{ID: id, RevertStatus: models.RevertStatusApplied, GeneratedFiles: `{}`})
-		require.True(t, err == nil && p && len(next.Replacements) == 1 && next.Replacements[0].DestSeq == 8)
-		return err
-	})
+	mr2 := &hookJournalRepo{
+		onFindOperationsByDestination: func(_ context.Context, destination string) ([]models.BatchFileOperation, error) {
+			require.Equal(t, "/d/seq.jpg", destination)
+			return []models.BatchFileOperation{
+				{GeneratedFiles: `{"replacements":broken`},
+				{GeneratedFiles: models.MarshalLedgerJSON(models.GeneratedFilesJSON{Replacements: []models.ReplacementEntry{{Destination: "/d/seq.jpg", Backup: "/d/old.bak", DestSeq: 7}}})},
+			}, nil
+		},
+		onUpdateJournalInTx: func(_ context.Context, id uint, fn database.JournalUpdateFn) error {
+			require.Equal(t, uint(1), id)
+			next, p, err := fn(&models.BatchFileOperation{ID: id, RevertStatus: models.RevertStatusApplied, GeneratedFiles: `{}`})
+			require.True(t, err == nil && p && len(next.Replacements) == 1 && next.Replacements[0].DestSeq == 8)
+			return err
+		},
+	}
 	require.NoError(t, NewDBRevertLog(mr2, nil, "j", nil, nil, nil).RecordReplacement(ctx, "1", "/d/seq.jpg", "/d/new.bak"))
 
 	_, repoP, base, rlP := g4NewRevertHarness(t, "job-w241")

@@ -3,15 +3,15 @@
 package history
 
 import (
-	"github.com/javinizer/javinizer-go/internal/mocks"
-	"github.com/javinizer/javinizer-go/internal/models"
-	"github.com/spf13/afero"
-	"github.com/stretchr/testify/mock"
-	"github.com/stretchr/testify/require"
+	"context"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/javinizer/javinizer-go/internal/models"
+	"github.com/spf13/afero"
+	"github.com/stretchr/testify/require"
 )
 
 type nfoWindowsVolumeFS struct {
@@ -78,10 +78,18 @@ func TestNFONativeWindowsLegacyVolumeLossRefused(t *testing.T) {
 			for _, original := range []string{`C:\incoming\movie.mp4`, `\\synthetic-server\share\incoming\movie.mp4`} {
 				t.Run(legacy+map[bool]string{false: "/soft", true: "/hard"}[hard], func(t *testing.T) {
 					fs := &nfoWindowsVolumeFS{Fs: afero.NewOsFs(), root: t.TempDir()}
-					repo := mocks.NewMockBatchFileOperationRepositoryInterface(t)
-					repo.On("UpdateRevertStatus", mock.Anything, uint(44), models.RevertStatusFailed).Return(nil).Once()
+					var statusCalls int
+					repo := &stubOpRepo{
+						updateRevertStatus: func(_ context.Context, id uint, status models.RevertStatusEnum) error {
+							statusCalls++
+							require.Equal(t, uint(44), id)
+							require.Equal(t, models.RevertStatusFailed, status)
+							return nil
+						},
+					}
 					op := &models.BatchFileOperation{ID: 44, OriginalPath: original, NFOPath: legacy, NFOSnapshot: "saved"}
 					warning, result := restoreNFOFS(t.Context(), fs, repo, op, hard)
+					require.Equal(t, 1, statusCalls)
 					require.Empty(t, warning)
 					require.NotNil(t, result)
 					require.Equal(t, models.RevertReasonNFORestoreFailed, result.Reason)

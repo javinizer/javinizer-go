@@ -22,14 +22,12 @@ import (
 	"github.com/javinizer/javinizer-go/internal/config"
 	"github.com/javinizer/javinizer-go/internal/fsutil"
 	"github.com/javinizer/javinizer-go/internal/httpclient"
-	"github.com/javinizer/javinizer-go/internal/mocks"
 	"github.com/javinizer/javinizer-go/internal/models"
 	"github.com/javinizer/javinizer-go/internal/nfo"
 	"github.com/javinizer/javinizer-go/internal/organizer"
 	"github.com/javinizer/javinizer-go/internal/template"
 	"github.com/spf13/afero"
 	"github.com/stretchr/testify/assert"
-	"github.com/stretchr/testify/mock"
 	"github.com/stretchr/testify/require"
 )
 
@@ -826,12 +824,15 @@ func TestDigestVerifiedInstall(t *testing.T) {
 func TestDownload_UserAgentAndExtrafanartOverride(t *testing.T) {
 	golden, err := os.ReadFile(filepath.Join("testdata", "poster.jpg.golden"))
 	require.NoError(t, err)
-	mockHTTP := mocks.NewMockHTTPClient(t)
-	mockHTTP.EXPECT().Do(mock.MatchedBy(func(req *http.Request) bool {
-		return req.URL.String() == "https://example.com/test.jpg" && req.Header.Get("User-Agent") == "TestAgent/1.0"
-	})).Return(&http.Response{StatusCode: 200, Body: io.NopCloser(bytes.NewReader(golden))}, nil).Once()
-	res, err := NewDownloader(mockHTTP, afero.NewMemMapFs(), &Config{DownloadTimeout: 60, UserAgent: "TestAgent/1.0"}, nil).download(context.Background(), "https://example.com/test.jpg", "/tmp/test.jpg", MediaTypePoster)
-	assert.True(t, err == nil && res.Downloaded)
+	var calls int
+	client := stubHTTPClient{fn: func(req *http.Request) (*http.Response, error) {
+		calls++
+		assert.Equal(t, "https://example.com/test.jpg", req.URL.String())
+		assert.Equal(t, "TestAgent/1.0", req.Header.Get("User-Agent"))
+		return &http.Response{StatusCode: 200, Body: io.NopCloser(bytes.NewReader(golden))}, nil
+	}}
+	res, err := NewDownloader(client, afero.NewMemMapFs(), &Config{DownloadTimeout: 60, UserAgent: "TestAgent/1.0"}, nil).download(context.Background(), "https://example.com/test.jpg", "/tmp/test.jpg", MediaTypePoster)
+	assert.True(t, err == nil && res.Downloaded && calls == 1)
 
 	srv, _ := serveBytes(t, "application/octet-stream", []byte("screenshot"))
 	m := createTestMovie()

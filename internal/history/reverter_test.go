@@ -17,11 +17,9 @@ import (
 	"github.com/javinizer/javinizer-go/internal/config"
 	"github.com/javinizer/javinizer-go/internal/database"
 	"github.com/javinizer/javinizer-go/internal/fsutil"
-	"github.com/javinizer/javinizer-go/internal/mocks"
 	"github.com/javinizer/javinizer-go/internal/models"
 	"github.com/spf13/afero"
 	"github.com/stretchr/testify/assert"
-	"github.com/stretchr/testify/mock"
 	"github.com/stretchr/testify/require"
 )
 
@@ -366,10 +364,17 @@ func TestRemoveReplacementBackupW25_InspectionLegs(t *testing.T) {
 
 func TestReverterUnitEdges(t *testing.T) {
 	t.Run("unknown movie", func(t *testing.T) {
-		repo := mocks.NewMockBatchFileOperationRepositoryInterface(t)
-		repo.On("FindByBatchJobID", mock.Anything, "batch-1").Return([]models.BatchFileOperation{{ID: 1, BatchJobID: "batch-1", MovieID: "ABC-001", RevertStatus: models.RevertStatusApplied}}, nil).Once()
+		var findCalls int
+		repo := &stubOpRepo{
+			findByBatchJobID: func(_ context.Context, batchJobID string) ([]models.BatchFileOperation, error) {
+				findCalls++
+				assert.Equal(t, "batch-1", batchJobID)
+				return []models.BatchFileOperation{{ID: 1, BatchJobID: "batch-1", MovieID: "ABC-001", RevertStatus: models.RevertStatusApplied}}, nil
+			},
+		}
 		res, err := (&Reverter{batchFileOpRepo: repo}).RevertScrape(context.Background(), "batch-1", "UNKNOWN-999")
 		require.Nil(t, res)
+		assert.Equal(t, 1, findCalls)
 		assert.ErrorIs(t, err, ErrNoOperationsFound)
 		assert.EqualError(t, err, "no processable operations found for movie UNKNOWN-999 in batch batch-1")
 	})
@@ -386,7 +391,7 @@ func TestReverterUnitEdges(t *testing.T) {
 		assert.Empty(t, pendingMoveIntentAnchor(&models.BatchFileOperation{OperationType: models.OperationTypeMove, OriginalPath: "/src/movie.mp4", GeneratedFiles: "{broken"}))
 	})
 	t.Run("nfo restore fallbacks", func(t *testing.T) {
-		fs, mr := afero.NewMemMapFs(), mocks.NewMockBatchFileOperationRepositoryInterface(t)
+		fs, mr := afero.NewMemMapFs(), &stubOpRepo{}
 		require.NoError(t, fs.MkdirAll("/src", 0777))
 		w, r := restoreNFOFS(context.Background(), fs, mr, &models.BatchFileOperation{ID: 101, MovieID: "XYZ-456", OriginalPath: "/src/XYZ-456.mp4", NFOSnapshot: "<nfo>auto</nfo>"}, false)
 		assert.True(t, w == "" && r == nil && p3ReadFile(t, fs, "/src/XYZ-456.nfo") == "<nfo>auto</nfo>")
@@ -402,8 +407,16 @@ func TestReverterUnitEdges(t *testing.T) {
 		require.True(t, w == "" && r == nil && p3ReadFile(t, fs, op.NFOPath) == op.NFOSnapshot)
 	})
 	t.Run("revert guards and failures", func(t *testing.T) {
-		fs, mockRepo := afero.NewMemMapFs(), mocks.NewMockBatchFileOperationRepositoryInterface(t)
-		mockRepo.On("UpdateRevertStatus", mock.Anything, uint(202), models.RevertStatusFailed).Return(nil)
+		fs := afero.NewMemMapFs()
+		statusErrs := map[uint]error{202: nil, 900: errors.New("db error")}
+		mockRepo := &stubOpRepo{
+			updateRevertStatus: func(_ context.Context, id uint, status models.RevertStatusEnum) error {
+				assert.Equal(t, models.RevertStatusFailed, status)
+				err, ok := statusErrs[id]
+				require.True(t, ok, "unexpected UpdateRevertStatus(%d, %s)", id, status)
+				return err
+			},
+		}
 		require.NoError(t, fs.MkdirAll("/src/ABC-123", 0777))
 		mustWriteFile(t, fs, "/src/ABC-123-renamed/ABC-123.mp4", "video", 0666)
 		res, err := revertPrimaryFileFS(context.Background(), fs, mockRepo, &models.BatchFileOperation{ID: 202, MovieID: "ABC-123", OriginalPath: "/src/ABC-123/ABC-001.mp4", NewPath: "/src/ABC-123-renamed/ABC-123.mp4", OperationType: models.OperationTypeMove, InPlaceRenamed: true, OriginalDirPath: "/src/ABC-123"}, func(string, string) {})
@@ -411,26 +424,50 @@ func TestReverterUnitEdges(t *testing.T) {
 		assert.Equal(t, models.RevertReasonDestinationConflict, res.Reason)
 		res, err = NewReverter(fs, mockRepo).guardDoubleRevert(context.Background(), &models.BatchFileOperation{RevertStatus: "pending", OperationType: models.OperationTypeMove})
 		assert.True(t, res == nil && err != nil)
-		mockRepo.On("UpdateRevertStatus", mock.Anything, uint(900), models.RevertStatusFailed).Return(errors.New("db error"))
 		fr := failRevert(context.Background(), mockRepo, &models.BatchFileOperation{ID: 900}, models.RevertReasonAccessDenied, "test error")
 		assert.Equal(t, models.RevertOutcomeFailed, fr.Outcome)
 	})
 	t.Run("revertFile mock branches", func(t *testing.T) {
 		fs, mockRepo, r := setupReverterTest(t)
+		ops := map[uint]*models.BatchFileOperation{}
+		txCalls := map[uint]int{}
+		statusFn := func(uint, models.RevertStatusEnum) error { return nil }
+		mockRepo.findByID = func(_ context.Context, id uint) (*models.BatchFileOperation, error) {
+			op, ok := ops[id]
+			require.True(t, ok, "unexpected FindByID(%d)", id)
+			return op, nil
+		}
+		mockRepo.updateJournalInTx = func(ctx context.Context, id uint, fn database.JournalUpdateFn) error {
+			op, ok := ops[id]
+			require.True(t, ok, "unexpected UpdateJournalInTx(%d)", id)
+			txCalls[id]++
+			return undoAdmissionHandler(t, op)(ctx, id, fn)
+		}
+		mockRepo.updateRevertStatus = func(_ context.Context, id uint, status models.RevertStatusEnum) error {
+			return statusFn(id, status)
+		}
+
 		mustWriteFile(t, fs, "/dst/T601/T601.mkv", "video", 0o644)
 		op := &models.BatchFileOperation{ID: 601, RevertStatus: models.RevertStatusApplied, OperationType: models.OperationTypeEnum("warp"), NewPath: "/dst/T601/T601.mkv", OriginalPath: "/src/T601.mkv"}
-		mockRepo.On("FindByID", mock.Anything, uint(601)).Return(op, nil)
-		expectMockUndoAdmission(t, mockRepo, op)
-		mockRepo.On("UpdateRevertStatus", mock.Anything, uint(601), models.RevertStatusFailed).Return(nil)
+		ops[601] = op
+		statusFn = func(id uint, status models.RevertStatusEnum) error {
+			require.Equal(t, uint(601), id)
+			require.Equal(t, models.RevertStatusFailed, status)
+			return nil
+		}
 		res, err := r.revertFile(context.Background(), op)
 		require.NoError(t, err)
+		assert.Equal(t, 1, txCalls[601])
 		assert.Contains(t, res.Error, "unknown operation type")
 
 		mustWriteFile(t, fs, "/dst/ABC-123.mp4", "video", 0666)
 		op2 := &models.BatchFileOperation{ID: 805, MovieID: "ABC-123", OriginalPath: "/src/ABC-123.mp4", NewPath: "/dst/ABC-123.mp4", OperationType: models.OperationTypeMove, RevertStatus: models.RevertStatusApplied, NFOSnapshot: "<nfo/>", NFOPath: "/src/ABC-123.nfo"}
-		mockRepo.On("FindByID", mock.Anything, uint(805)).Return(op2, nil)
-		expectMockUndoAdmission(t, mockRepo, op2)
-		mockRepo.On("UpdateRevertStatus", mock.Anything, uint(805), models.RevertStatusReverted).Return(nil)
+		ops[805] = op2
+		statusFn = func(id uint, status models.RevertStatusEnum) error {
+			require.Equal(t, uint(805), id)
+			require.Equal(t, models.RevertStatusReverted, status)
+			return nil
+		}
 		res, err = NewReverter(&hookFS{Fs: fs, onOpenFile: func(name string, flag int, perm os.FileMode) (afero.File, error) {
 			if strings.HasSuffix(name, ".nfo") && flag&os.O_CREATE != 0 {
 				return nil, errors.New("NFO blocked")
@@ -438,23 +475,33 @@ func TestReverterUnitEdges(t *testing.T) {
 			return fs.OpenFile(name, flag, perm)
 		}}, mockRepo).revertFile(context.Background(), op2)
 		require.NoError(t, err)
+		assert.Equal(t, 1, txCalls[805])
 		assert.Contains(t, res.Error, "NFO restore failed")
 
 		mustWriteFile(t, fs, "/src/ABC-123.mp4", "video", 0666)
 		op3 := &models.BatchFileOperation{ID: 807, MovieID: "ABC-123", OriginalPath: "/src/ABC-123.mp4", OperationType: models.OperationTypeMove, RevertStatus: models.RevertStatusApplied, GeneratedFiles: models.MarshalLedgerJSON(models.GeneratedFilesJSON{MoveBack: []models.FileMove{{OriginalPath: "/src/ABC-123.mp4", NewPath: "/dst/lib/ABC-123.mp4"}}})}
-		mockRepo.On("FindByID", mock.Anything, uint(807)).Return(op3, nil)
-		expectMockUndoAdmission(t, mockRepo, op3)
-		mockRepo.On("UpdateRevertStatus", mock.Anything, uint(807), models.RevertStatusNoOp).Return(errors.New("write fails"))
-		mockRepo.On("UpdateRevertStatus", mock.Anything, uint(807), models.RevertStatusFailed).Return(nil)
+		ops[807] = op3
+		statusFn = func(id uint, status models.RevertStatusEnum) error {
+			require.Equal(t, uint(807), id)
+			if status == models.RevertStatusNoOp {
+				return errors.New("write fails")
+			}
+			require.Equal(t, models.RevertStatusFailed, status)
+			return nil
+		}
 		res, err = r.revertFile(context.Background(), op3)
 		require.NoError(t, err)
+		assert.Equal(t, 1, txCalls[807])
 		assert.NotEqual(t, models.RevertOutcomeReverted, res.Outcome)
 
 		createTestFile(t, fs, "/dst/file.mp4", "video")
 		op4 := &models.BatchFileOperation{ID: 9070, MovieID: "ABC-123", OriginalPath: "/src/file.mp4", NewPath: "/dst/file.mp4", OperationType: models.OperationTypeMove, RevertStatus: models.RevertStatusApplied}
-		mockRepo.On("FindByID", mock.Anything, uint(9070)).Return(op4, nil)
-		expectMockUndoAdmission(t, mockRepo, op4)
-		mockRepo.On("UpdateRevertStatus", mock.Anything, uint(9070), models.RevertStatusFailed).Return(nil)
+		ops[9070] = op4
+		statusFn = func(id uint, status models.RevertStatusEnum) error {
+			require.Equal(t, uint(9070), id)
+			require.Equal(t, models.RevertStatusFailed, status)
+			return nil
+		}
 		res, err = NewReverter(&hookFS{Fs: fs, onStat: func(name string) (os.FileInfo, error) {
 			if name == "/dst/file.mp4" {
 				return nil, errors.New("permission denied")
@@ -462,6 +509,7 @@ func TestReverterUnitEdges(t *testing.T) {
 			return fs.Stat(name)
 		}}, mockRepo).revertFile(context.Background(), op4)
 		require.NoError(t, err)
+		assert.Equal(t, 1, txCalls[9070])
 		assert.Equal(t, models.RevertReasonAccessDenied, res.Reason)
 	})
 }
@@ -1423,29 +1471,44 @@ func TestRevertPendingMoveIntentAndSymlinkPresence(t *testing.T) {
 		mustWriteFile(t, fs, dst, "moved bytes", 0o666)
 		require.NoError(t, os.Symlink(filepath.Join(dir, "gone.mp4"), src))
 		op := &models.BatchFileOperation{ID: 811, MovieID: "ABC-123", OriginalPath: src, OperationType: models.OperationTypeMove, RevertStatus: models.RevertStatusApplied, GeneratedFiles: models.MarshalLedgerJSON(models.GeneratedFilesJSON{MoveBack: []models.FileMove{{OriginalPath: src, NewPath: dst}}})}
-		mr := mocks.NewMockBatchFileOperationRepositoryInterface(t)
-		mr.On("FindByID", mock.Anything, uint(811)).Return(op, nil)
-		expectMockUndoAdmission(t, mr, op).Twice()
-		mr.On("UpdateRevertStatus", mock.Anything, uint(811), models.RevertStatusFailed).Return(nil)
+		ops := map[uint]*models.BatchFileOperation{811: op}
+		txCalls := map[uint]int{}
+		var statusCalls []string
+		mr := &stubOpRepo{
+			findByID: func(_ context.Context, id uint) (*models.BatchFileOperation, error) {
+				row, ok := ops[id]
+				require.True(t, ok, "unexpected FindByID(%d)", id)
+				return row, nil
+			},
+			updateJournalInTx: func(ctx context.Context, id uint, fn database.JournalUpdateFn) error {
+				row, ok := ops[id]
+				require.True(t, ok, "unexpected UpdateJournalInTx(%d)", id)
+				txCalls[id]++
+				return undoAdmissionHandler(t, row)(ctx, id, fn)
+			},
+			updateRevertStatus: func(_ context.Context, id uint, status models.RevertStatusEnum) error {
+				statusCalls = append(statusCalls, fmt.Sprintf("%d:%s", id, status))
+				return nil
+			},
+		}
 		r := NewReverter(fs, mr)
 		res, err := r.revertFile(context.Background(), op)
 		require.True(t, err == nil && res.Reason == models.RevertReasonDestinationConflict)
 		require.NoError(t, os.Remove(src))
 		op.NewPath, op.RevertStatus = "", models.RevertStatusApplied
-		mr.On("UpdateRevertStatus", mock.Anything, uint(811), models.RevertStatusReverted).Return(nil)
 		res, err = r.revertFile(context.Background(), op)
 		require.True(t, err == nil && res.Outcome == models.RevertOutcomeReverted)
 
 		s2 := filepath.Join(dir, "src", "NOOP.mp4")
 		require.NoError(t, os.Symlink(filepath.Join(dir, "gone.mp4"), s2))
 		op2 := &models.BatchFileOperation{ID: 810, MovieID: "NOOP", OriginalPath: s2, OperationType: models.OperationTypeMove, RevertStatus: models.RevertStatusApplied, GeneratedFiles: models.MarshalLedgerJSON(models.GeneratedFilesJSON{MoveBack: []models.FileMove{{OriginalPath: s2, NewPath: dst}}})}
-		mr.On("FindByID", mock.Anything, uint(810)).Return(op2, nil)
-		expectMockUndoAdmission(t, mr, op2)
-		mr.On("UpdateRevertStatus", mock.Anything, uint(810), models.RevertStatusNoOp).Return(nil)
+		ops[810] = op2
 		res, err = r.revertFile(context.Background(), op2)
 		require.True(t, err == nil && res.Reason == models.RevertReasonAnchorMissing)
 		_, err = r.revertFile(context.Background(), op2)
 		assert.ErrorIs(t, err, ErrBatchAlreadyReverted)
+		assert.Equal(t, map[uint]int{811: 2, 810: 1}, txCalls)
+		assert.Equal(t, []string{"811:failed", "811:reverted", "810:noop"}, statusCalls)
 	})
 	t.Run("busy destination retains then retries", func(t *testing.T) {
 		fs, repo := afero.NewMemMapFs(), newP3OpRepo()
@@ -1705,9 +1768,16 @@ func TestSelectedRevertContracts(t *testing.T) {
 				for i, status := range tc.statuses {
 					rows = append(rows, models.BatchFileOperation{ID: uint(i + 1), MovieID: movie, RevertStatus: status})
 				}
-				repo := mocks.NewMockBatchFileOperationRepositoryInterface(t)
-				repo.On("FindByBatchJobID", mock.Anything, "requested-batch").Return(rows, tc.fetchErr).Once()
+				var findBatchCalls int
+				repo := &stubOpRepo{
+					findByBatchJobID: func(_ context.Context, batchJobID string) ([]models.BatchFileOperation, error) {
+						findBatchCalls++
+						require.Equal(t, "requested-batch", batchJobID)
+						return rows, tc.fetchErr
+					},
+				}
 				result, err := entry.run(&Reverter{batchFileOpRepo: repo})
+				require.Equal(t, 1, findBatchCalls)
 				switch {
 				case entry.name == "batch" && tc.batchErr != nil:
 					require.ErrorIs(t, err, tc.batchErr)
@@ -1732,18 +1802,39 @@ func TestSelectedRevertContracts(t *testing.T) {
 			initial := models.BatchFileOperation{ID: 42, BatchJobID: "requested-batch", MovieID: "MOVIE", RevertStatus: models.RevertStatusApplied, OperationType: models.OperationTypeCopy, OriginalPath: "/source/video.mp4", NewPath: filepath.Join(initialRoot, "movie", "video.mp4")}
 			refreshed, admitted := initial, initial
 			refreshed.NewPath, admitted.NewPath = filepath.Join(refreshedRoot, "movie", "video.mp4"), filepath.Join(admittedRoot, "movie", "video.mp4")
-			repo := mocks.NewMockBatchFileOperationRepositoryInterface(t)
-			repo.On("FindByBatchJobID", mock.Anything, "requested-batch").Return([]models.BatchFileOperation{initial}, nil).Once()
-			repo.On("FindByBatchJobID", mock.Anything, "requested-batch").Return([]models.BatchFileOperation{refreshed}, nil).Once()
-			repo.On("FindByID", mock.Anything, admitted.ID).Return(&admitted, nil).Twice()
-			expectMockUndoAdmission(t, repo, &admitted)
-			repo.On("UpdateRevertStatus", mock.Anything, admitted.ID, models.RevertStatusReverted).Return(nil).Once()
+			var findBatchCalls, findByIDCalls, txCalls, statusCalls int
+			repo := &stubOpRepo{
+				findByBatchJobID: func(_ context.Context, batchJobID string) ([]models.BatchFileOperation, error) {
+					findBatchCalls++
+					require.Equal(t, "requested-batch", batchJobID)
+					if findBatchCalls == 1 {
+						return []models.BatchFileOperation{initial}, nil
+					}
+					return []models.BatchFileOperation{refreshed}, nil
+				},
+				findByID: func(_ context.Context, id uint) (*models.BatchFileOperation, error) {
+					findByIDCalls++
+					require.Equal(t, admitted.ID, id)
+					return &admitted, nil
+				},
+				updateJournalInTx: func(ctx context.Context, id uint, fn database.JournalUpdateFn) error {
+					txCalls++
+					return undoAdmissionHandler(t, &admitted)(ctx, id, fn)
+				},
+				updateRevertStatus: func(_ context.Context, id uint, status models.RevertStatusEnum) error {
+					statusCalls++
+					require.Equal(t, admitted.ID, id)
+					require.Equal(t, models.RevertStatusReverted, status)
+					return nil
+				},
+			}
 			r := NewReverter(fs, repo)
 			recorder := &selectedRevertCleanupRecorder{fileSystemReverter: r.fsReverter}
 			r.fsReverter = recorder
 			res, err := entry.run(r)
 			require.True(t, err == nil && res.Succeeded == 1)
 			require.Equal(t, []string{refreshedRoot}, recorder.ancestorCalls)
+			require.Equal(t, [4]int{2, 2, 1, 1}, [4]int{findBatchCalls, findByIDCalls, txCalls, statusCalls})
 		})
 	}
 }

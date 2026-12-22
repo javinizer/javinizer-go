@@ -14,7 +14,6 @@ import (
 	"github.com/javinizer/javinizer-go/internal/aggregator"
 	"github.com/javinizer/javinizer-go/internal/database"
 	"github.com/javinizer/javinizer-go/internal/logging"
-	"github.com/javinizer/javinizer-go/internal/mocks"
 	"github.com/javinizer/javinizer-go/internal/models"
 	"github.com/javinizer/javinizer-go/internal/poster"
 	"github.com/javinizer/javinizer-go/internal/scrape"
@@ -228,12 +227,14 @@ func TestIntegration_BatchJobPhases(t *testing.T) {
 	_, _ = nilJ.Controller().Rescrape(context.Background(), RescrapeCmd{})
 	nilJ.controller.setDepsFromConfig(&JobConfig{BatchJobDeps: BatchJobDeps{
 		Matcher: &stubMatcher{}, PosterGen: funcPosterGen{},
-		BatchFileOpRepo: mocks.NewMockBatchFileOperationRepositoryInterface(t),
-		MovieRepo:       &stubMovieRepo{},
-		ActressRepo:     &stubActressRepo{},
-		HistoryRepo:     &stubHistoryRepo{},
-		Emitter:         &stubEventEmitter{},
-		PersistFn:       func() error { return nil }, Logger: logging.GlobalLogger(),
+		BatchFileOpRepo: struct {
+			database.BatchFileOperationRepositoryInterface
+		}{},
+		MovieRepo:   &stubMovieRepo{},
+		ActressRepo: &stubActressRepo{},
+		HistoryRepo: &stubHistoryRepo{},
+		Emitter:     &stubEventEmitter{},
+		PersistFn:   func() error { return nil }, Logger: logging.GlobalLogger(),
 	}})
 	require.NotNil(t, nilJ.deps.Emitter)
 }
