@@ -222,6 +222,8 @@ func TestMovieRepository_CRUDTagsAndTranslations(t *testing.T) {
 		_, err := NewMovieRepository(dbFR).Upsert(ctx, pend)
 		remFR()
 		require.ErrorIs(t, err, assert.AnError)
+		_, err = NewMovieRepository(dbFR).Upsert(ctx, &models.Movie{ContentID: stored.ContentID, ID: stored.ID, Title: "Updated", RefreshMovieID: stored.ID})
+		require.NoError(t, err)
 		for _, tc := range []struct {
 			a, b string
 			want bool
