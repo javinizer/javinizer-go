@@ -36,6 +36,7 @@ func reopenResidentRepo(t *testing.T, db *database.DB, dsn string) (*database.DB
 	t.Helper()
 	require.NoError(t, db.Close())
 	fresh := openTestSQLite(t, dsn)
+	t.Cleanup(func() { _ = fresh.Close() })
 	return fresh, database.NewBatchFileOperationRepository(fresh)
 }
 
