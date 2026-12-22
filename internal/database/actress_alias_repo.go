@@ -76,6 +76,14 @@ func normalizedAliasesForCanonicalTx(tx *gorm.DB, canonicalName string) ([]model
 	return aliases, nil
 }
 
+func retargetAliasIDsTx(tx *gorm.DB, ids []uint, newCanonical string) error {
+	return tx.Model(&models.ActressAlias{}).Where("id IN ?", ids).Updates(map[string]any{
+		colCanonicalName:     newCanonical,
+		"canonical_name_key": models.NormalizeActressNameKey(newCanonical),
+		colUpdatedAt:         time.Now().UTC(),
+	}).Error
+}
+
 func retargetProvenCanonicalAliasesDeferredTx(tx *gorm.DB, sourceActressID, targetActressID uint, oldCanonicalName, newCanonicalName string, provenOwnerKeys map[string]struct{}) error {
 	oldKey := models.NormalizeActressNameKey(oldCanonicalName)
 	if _, proven := provenOwnerKeys[oldKey]; sourceActressID == 0 || targetActressID == 0 || oldKey == "" || !proven {
@@ -119,11 +127,7 @@ func retargetProvenCanonicalAliasesDeferredTx(tx *gorm.DB, sourceActressID, targ
 		}
 	}
 	if len(updateIDs) > 0 {
-		if err := tx.Model(&models.ActressAlias{}).Where("id IN ?", updateIDs).Updates(map[string]interface{}{
-			colCanonicalName:     newCanonicalName,
-			"canonical_name_key": newKey,
-			colUpdatedAt:         time.Now().UTC(),
-		}).Error; err != nil {
+		if err := retargetAliasIDsTx(tx, updateIDs, newCanonicalName); err != nil {
 			return err
 		}
 	}
@@ -182,13 +186,9 @@ func backfillActressCandidateNameKeys(ctx context.Context, db *gorm.DB) error {
 }
 
 func recomputeActressCandidateQuarantineUnconditionallyTx(tx *gorm.DB) error {
-	var candidates []models.Actress
-	if err := tx.Where("verified = ?", false).Order("id").Find(&candidates).Error; err != nil {
-		return wrapDBErr("list", "actress candidates for normalized-key backfill", err)
-	}
-
-	if len(candidates) == 0 {
-		return nil
+	candidates, err := findAll[models.Actress](tx.Where("verified = ?", false).Order("id"), "list", "actress candidates for normalized-key backfill")
+	if err != nil || len(candidates) == 0 {
+		return err
 	}
 
 	var collisionCandidateIDs []uint
@@ -199,9 +199,9 @@ func recomputeActressCandidateQuarantineUnconditionallyTx(tx *gorm.DB) error {
 		Pluck("movie_credits.actress_id", &collisionCandidateIDs).Error; err != nil {
 		return wrapDBErr("list", "live identity-link candidate collisions", err)
 	}
-	var aliases []models.ActressAlias
-	if err := tx.Order("id").Find(&aliases).Error; err != nil {
-		return wrapDBErr("list", "actress aliases for candidate backfill", err)
+	aliases, err := findAll[models.ActressAlias](tx.Order("id"), "list", "actress aliases for candidate backfill")
+	if err != nil {
+		return err
 	}
 	relevant := make(map[string]struct{})
 	for i := range candidates {
@@ -213,14 +213,14 @@ func recomputeActressCandidateQuarantineUnconditionallyTx(tx *gorm.DB) error {
 	}
 	for i := range aliases {
 		if _, ok := relevant[models.NormalizeActressNameKey(aliases[i].AliasName)]; ok {
-			relevant[models.NormalizeActressNameKey(aliases[i].CanonicalName)] = struct{}{}
+			if key := models.NormalizeActressNameKey(aliases[i].CanonicalName); key != "" {
+				relevant[key] = struct{}{}
+			}
 		}
 	}
 	keys := make([]string, 0, len(relevant))
 	for key := range relevant {
-		if key != "" {
-			keys = append(keys, key)
-		}
+		keys = append(keys, key)
 	}
 	verified, err := canonicalActressesByKeysTx(tx, keys, "verified = ? AND (dmm_id <= 0 OR dmm_id IS NULL)", true)
 	if err != nil {
@@ -264,6 +264,11 @@ func recomputeActressCandidateQuarantineUnconditionallyTx(tx *gorm.DB) error {
 	}
 
 	ambiguous := make(map[uint]struct{})
+	markAmbiguous := func(indexes []int) {
+		for _, index := range indexes {
+			ambiguous[candidates[index].ID] = struct{}{}
+		}
+	}
 	zeroMembers := make(map[int][]int)
 	adjacentPositive := make(map[int]map[int][]int)
 	for i := range candidates {
@@ -274,11 +279,13 @@ func recomputeActressCandidateQuarantineUnconditionallyTx(tx *gorm.DB) error {
 	for _, group := range groups {
 		roots := make(map[int]struct{})
 		positives := make([]int, 0)
+		byDMM := make(map[int][]int)
 		for _, index := range group {
 			if candidates[index].DMMID <= 0 {
 				roots[find(index)] = struct{}{}
 			} else {
 				positives = append(positives, index)
+				byDMM[candidates[index].DMMID] = append(byDMM[candidates[index].DMMID], index)
 			}
 		}
 		for root := range roots {
@@ -289,34 +296,20 @@ func recomputeActressCandidateQuarantineUnconditionallyTx(tx *gorm.DB) error {
 				adjacentPositive[root][candidates[index].DMMID] = append(adjacentPositive[root][candidates[index].DMMID], index)
 			}
 		}
+		for _, indexes := range byDMM {
+			if len(indexes) > 1 {
+				markAmbiguous(indexes)
+			}
+		}
 	}
 	for root, members := range zeroMembers {
 		positiveIDs := adjacentPositive[root]
 		if len(members) > 1 || len(positiveIDs) > 0 {
-			for _, index := range members {
-				ambiguous[candidates[index].ID] = struct{}{}
-			}
+			markAmbiguous(members)
 		}
 		if len(positiveIDs) == 1 {
 			for _, indexes := range positiveIDs {
-				for _, index := range indexes {
-					ambiguous[candidates[index].ID] = struct{}{}
-				}
-			}
-		}
-	}
-	for _, group := range groups {
-		byDMM := make(map[int][]int)
-		for _, index := range group {
-			if candidates[index].DMMID > 0 {
-				byDMM[candidates[index].DMMID] = append(byDMM[candidates[index].DMMID], index)
-			}
-		}
-		for _, indexes := range byDMM {
-			if len(indexes) > 1 {
-				for _, index := range indexes {
-					ambiguous[candidates[index].ID] = struct{}{}
-				}
+				markAmbiguous(indexes)
 			}
 		}
 	}
@@ -376,17 +369,13 @@ func recomputeActressCandidateQuarantineUnconditionallyTx(tx *gorm.DB) error {
 			keyUpdates[candidate.ID] = desiredKey
 		}
 	}
-	updateIDs := func(ids []uint, column string, value interface{}, operation, label string) error {
-		for start := 0; start < len(ids); start += 300 {
-			end := start + 300
-			if end > len(ids) {
-				end = len(ids)
-			}
-			if err := tx.Model(&models.Actress{}).Where("id IN ?", ids[start:end]).UpdateColumn(column, value).Error; err != nil {
+	updateIDs := func(ids []uint, column string, value any, operation, label string) error {
+		return forEachChunk(ids, 300, func(chunk []uint) error {
+			if err := tx.Model(&models.Actress{}).Where("id IN ?", chunk).UpdateColumn(column, value).Error; err != nil {
 				return wrapDBErr(operation, label, err)
 			}
-		}
-		return nil
+			return nil
+		})
 	}
 	if err := updateIDs(quarantine, colAmbiguityQuarantined, true, "quarantine", "actress candidate derived ambiguity"); err != nil {
 		return err
@@ -402,15 +391,10 @@ func recomputeActressCandidateQuarantineUnconditionallyTx(tx *gorm.DB) error {
 		keyIDs = append(keyIDs, id)
 	}
 	sort.Slice(keyIDs, func(i, j int) bool { return keyIDs[i] < keyIDs[j] })
-	for start := 0; start < len(keyIDs); start += 300 {
-		end := start + 300
-		if end > len(keyIDs) {
-			end = len(keyIDs)
-		}
-		ids := keyIDs[start:end]
+	if err := forEachChunk(keyIDs, 300, func(ids []uint) error {
 		var statement strings.Builder
 		statement.WriteString("UPDATE actresses SET name_key = CASE id")
-		args := make([]interface{}, 0, len(ids)*3)
+		args := make([]any, 0, len(ids)*3)
 		for _, id := range ids {
 			statement.WriteString(" WHEN ? THEN ?")
 			args = append(args, id, keyUpdates[id])
@@ -427,6 +411,9 @@ func recomputeActressCandidateQuarantineUnconditionallyTx(tx *gorm.DB) error {
 		if err := tx.Exec(statement.String(), args...).Error; err != nil {
 			return wrapDBErr("backfill", "actress candidate normalized keys", err)
 		}
+		return nil
+	}); err != nil {
+		return err
 	}
 	return propagateQuarantineTransitionsTx(tx, quarantine, unquarantine)
 }
@@ -436,45 +423,38 @@ func propagateQuarantineTransitionsTx(tx *gorm.DB, quarantined, unquarantined []
 		return nil
 	}
 	markers := make(map[string]struct{})
-	for start := 0; start < len(quarantined); start += 300 {
-		end := start + 300
-		if end > len(quarantined) {
-			end = len(quarantined)
-		}
-		chunk := quarantined[start:end]
-		contentIDs, err := creditingMovieContentIDsTx(tx, chunk)
-		if err != nil {
-			return err
-		}
-		for _, id := range contentIDs {
-			markers[id] = struct{}{}
-		}
-		if err := tx.Exec(`
+	applyTransition := func(ids []uint, execChunk func([]uint) error) error {
+		return forEachChunk(ids, 300, func(chunk []uint) error {
+			contentIDs, err := creditingMovieContentIDsTx(tx, chunk)
+			if err != nil {
+				return err
+			}
+			for _, id := range contentIDs {
+				markers[id] = struct{}{}
+			}
+			return execChunk(chunk)
+		})
+	}
+	for _, step := range []struct {
+		ids []uint
+		fn  func([]uint) error
+	}{
+		{quarantined, func(chunk []uint) error {
+			return wrapDBErr("remove", "quarantined candidate cast projections", tx.Exec(`
 DELETE FROM movie_actresses
 WHERE actress_id IN ?
-  AND movie_content_id IN (SELECT movie_content_id FROM movie_credits WHERE actress_id IN ? AND suppressed = ?)`, chunk, chunk, false).Error; err != nil {
-			return wrapDBErr("remove", "quarantined candidate cast projections", err)
-		}
-	}
-	for start := 0; start < len(unquarantined); start += 300 {
-		end := start + 300
-		if end > len(unquarantined) {
-			end = len(unquarantined)
-		}
-		chunk := unquarantined[start:end]
-		contentIDs, err := creditingMovieContentIDsTx(tx, chunk)
-		if err != nil {
-			return err
-		}
-		for _, id := range contentIDs {
-			markers[id] = struct{}{}
-		}
-		if err := tx.Exec(`
+  AND movie_content_id IN (SELECT movie_content_id FROM movie_credits WHERE actress_id IN ? AND suppressed = ?)`, chunk, chunk, false).Error)
+		}},
+		{unquarantined, func(chunk []uint) error {
+			return wrapDBErr("restore", "unquarantined candidate cast projections", tx.Exec(`
 INSERT OR IGNORE INTO movie_actresses (movie_content_id, actress_id)
 SELECT movie_content_id, actress_id
 FROM movie_credits
-WHERE actress_id IN ? AND suppressed = ?`, chunk, false).Error; err != nil {
-			return wrapDBErr("restore", "unquarantined candidate cast projections", err)
+WHERE actress_id IN ? AND suppressed = ?`, chunk, false).Error)
+		}},
+	} {
+		if err := applyTransition(step.ids, step.fn); err != nil {
+			return err
 		}
 	}
 	if len(markers) == 0 {
@@ -485,18 +465,14 @@ WHERE actress_id IN ? AND suppressed = ?`, chunk, false).Error; err != nil {
 		contentIDs = append(contentIDs, id)
 	}
 	sort.Strings(contentIDs)
-	for start := 0; start < len(contentIDs); start += 300 {
-		end := start + 300
-		if end > len(contentIDs) {
-			end = len(contentIDs)
-		}
+	return forEachChunk(contentIDs, 300, func(chunk []string) error {
 		if err := tx.Model(&models.Movie{}).
-			Where("content_id IN ?", contentIDs[start:end]).
+			Where("content_id IN ?", chunk).
 			Updates(map[string]any{"render_dirty": true, "render_generation": gorm.Expr("render_generation + 1")}).Error; err != nil {
 			return wrapDBErr("invalidate render", "crediting movies for quarantine transitions", err)
 		}
-	}
-	return nil
+		return nil
+	})
 }
 
 func creditingMovieContentIDsTx(tx *gorm.DB, actressIDs []uint) ([]string, error) {
@@ -522,16 +498,12 @@ func NewActressAliasRepository(db *DB) *ActressAliasRepository {
 
 // Create claims a normalized alias without replacing another owner.
 func (r *ActressAliasRepository) Create(ctx context.Context, alias *models.ActressAlias) error {
-	return runCandidateQuarantineMutationTx(r.GetDB().WithContext(ctx), func(tx *gorm.DB) error {
-		return claimNormalizedActressAliasTx(tx, alias)
-	})
+	return r.Upsert(ctx, alias)
 }
 
 // Upsert inserts the alias when new or updates the existing alias record keyed by alias name.
 func (r *ActressAliasRepository) Upsert(ctx context.Context, alias *models.ActressAlias) error {
-	return runCandidateQuarantineMutationTx(r.GetDB().WithContext(ctx), func(tx *gorm.DB) error {
-		return claimNormalizedActressAliasTx(tx, alias)
-	})
+	return r.UpsertTx(r.GetDB().WithContext(ctx), alias)
 }
 
 // UpsertTx upserts an alias within the given transaction.
@@ -588,9 +560,9 @@ func (r *ActressAliasRepository) Delete(ctx context.Context, aliasName string) e
 
 // GetAliasMap returns one deterministic mapping per normalized alias key.
 func (r *ActressAliasRepository) GetAliasMap(ctx context.Context) (map[string]string, error) {
-	var aliases []models.ActressAlias
-	if err := r.GetDB().WithContext(ctx).Order("id").Find(&aliases).Error; err != nil {
-		return nil, wrapDBErr("list", "actress aliases", err)
+	aliases, err := findAll[models.ActressAlias](r.GetDB().WithContext(ctx).Order("id"), "list", "actress aliases")
+	if err != nil {
+		return nil, err
 	}
 	if err := validateNormalizedAliasRows(aliases); err != nil {
 		return nil, err
@@ -598,11 +570,10 @@ func (r *ActressAliasRepository) GetAliasMap(ctx context.Context) (map[string]st
 	result := make(map[string]string)
 	for _, a := range aliases {
 		key := models.NormalizeActressNameKey(a.AliasName)
-		if key == "" {
-			continue
-		}
-		if _, exists := result[key]; !exists {
-			result[key] = a.CanonicalName
+		if key != "" {
+			if _, exists := result[key]; !exists {
+				result[key] = a.CanonicalName
+			}
 		}
 	}
 	return result, nil
@@ -621,67 +592,56 @@ func (r *ActressAliasRepository) GetAliasGroup(ctx context.Context, name string)
 		return AliasGroup{}, nil
 	}
 
-	canonical := name
+	var canonical string
 	matching, err := r.FindByCanonicalName(ctx, name)
 	if err != nil {
 		return AliasGroup{}, err
 	}
 	if len(matching) > 0 {
-		canonical = matching[0].CanonicalName
-		lowestID := matching[0].ID
-		for i := 1; i < len(matching); i++ {
-			if matching[i].ID < lowestID {
-				lowestID = matching[i].ID
-				canonical = matching[i].CanonicalName
+		best := matching[0]
+		for _, m := range matching[1:] {
+			if m.ID < best.ID {
+				best = m
 			}
 		}
-	}
-	if len(matching) == 0 {
-		if a, ferr := r.FindByAliasName(ctx, name); ferr == nil {
-			canonical = a.CanonicalName
-			matching, err = r.FindByCanonicalName(ctx, canonical)
-			if err != nil {
-				return AliasGroup{}, err
+		canonical = best.CanonicalName
+	} else {
+		a, ferr := r.FindByAliasName(ctx, name)
+		if ferr != nil {
+			if IsNotFound(ferr) {
+				return AliasGroup{}, nil
 			}
-		} else if !IsNotFound(ferr) {
 			return AliasGroup{}, ferr
 		}
-	}
-	if len(matching) == 0 {
-		return AliasGroup{}, nil
+		canonical = a.CanonicalName
+		matching, err = r.FindByCanonicalName(ctx, canonical)
+		if err != nil || len(matching) == 0 {
+			return AliasGroup{}, err
+		}
 	}
 
-	seen := make(map[string]struct{}, len(matching)+1)
+	seen := map[string]struct{}{canonical: {}}
 	names := make([]string, 0, len(matching)+1)
-	add := func(n string) {
-		if n == "" {
-			return
-		}
-		if _, ok := seen[n]; ok {
-			return
-		}
-		seen[n] = struct{}{}
-		names = append(names, n)
+	if canonical != "" {
+		names = append(names, canonical)
 	}
-
-	add(canonical)
 	for _, a := range matching {
-		add(a.AliasName)
+		if a.AliasName != "" {
+			if _, ok := seen[a.AliasName]; !ok {
+				seen[a.AliasName] = struct{}{}
+				names = append(names, a.AliasName)
+			}
+		}
 	}
-
 	return AliasGroup{Canonical: canonical, Names: names}, nil
 }
 
-var defaultActressAliases []models.ActressAlias
-
-func init() {
-	defaultActressAliases = []models.ActressAlias{
-		{AliasName: "青木桃", CanonicalName: "新セリナ"},
-		{AliasName: "朝日芹奈", CanonicalName: "新セリナ"},
-		{AliasName: "堤セリナ", CanonicalName: "新セリナ"},
-		{AliasName: "与田さくら", CanonicalName: "尾崎えりか"},
-		{AliasName: "広瀬みつき", CanonicalName: "日向ゆら"},
-	}
+var defaultActressAliases = []models.ActressAlias{
+	{AliasName: "青木桃", CanonicalName: "新セリナ"},
+	{AliasName: "朝日芹奈", CanonicalName: "新セリナ"},
+	{AliasName: "堤セリナ", CanonicalName: "新セリナ"},
+	{AliasName: "与田さくら", CanonicalName: "尾崎えりか"},
+	{AliasName: "広瀬みつき", CanonicalName: "日向ゆら"},
 }
 
 // SeedDefaultActressAliases inserts the built-in default actress alias mappings into the repository.

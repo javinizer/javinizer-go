@@ -55,16 +55,16 @@ func organizeMetadata(mode string, result *workflow.ApplyResult) string {
 	return string(b)
 }
 
+const historyAuditTimeout = 5 * time.Second
+
 func historyAuditContext() (context.Context, context.CancelFunc) {
-	return context.WithTimeout(context.Background(), 5*time.Second)
+	return context.WithTimeout(context.Background(), historyAuditTimeout)
 }
 
 func auditScrapeFailure(inputs scrapePhaseInputs, o scrapeFileOutcome) {
 	if inputs.HistoryRepo == nil || o.Cancelled {
 		return
 	}
-	auditCtx, cancel := historyAuditContext()
-	defer cancel()
 	errMsg := o.ErrorMsg
 	if o.Panic {
 		errMsg = o.PanicMsg
@@ -72,7 +72,7 @@ func auditScrapeFailure(inputs scrapePhaseInputs, o scrapeFileOutcome) {
 	if errMsg == "" {
 		return
 	}
-	recordHistory(auditCtx, inputs.HistoryRepo, models.History{
+	recordHistoryWithCtx(inputs.HistoryRepo, historyAuditContext, models.History{
 		MovieID:      o.MovieID,
 		BatchJobID:   jobIDPtr(inputs.JobID),
 		Operation:    models.HistoryOpScrape,
@@ -83,15 +83,10 @@ func auditScrapeFailure(inputs scrapePhaseInputs, o scrapeFileOutcome) {
 }
 
 func auditScrapeSuccess(inputs scrapePhaseInputs, o scrapeFileOutcome) {
-	if inputs.HistoryRepo == nil || o.Cancelled || !o.Success {
+	if o.Cancelled || !o.Success || o.Result == nil || o.Result.Movie == nil {
 		return
 	}
-	if o.Result == nil || o.Result.Movie == nil {
-		return
-	}
-	auditCtx, cancel := historyAuditContext()
-	defer cancel()
-	recordHistory(auditCtx, inputs.HistoryRepo, models.History{
+	recordHistoryWithCtx(inputs.HistoryRepo, historyAuditContext, models.History{
 		MovieID:      o.Result.Movie.ID,
 		BatchJobID:   jobIDPtr(inputs.JobID),
 		Operation:    models.HistoryOpScrape,
@@ -101,12 +96,7 @@ func auditScrapeSuccess(inputs scrapePhaseInputs, o scrapeFileOutcome) {
 }
 
 func auditRescrapeSuccess(inputs rescrapePhaseInputs, movieID, filePath string) {
-	if inputs.HistoryRepo == nil {
-		return
-	}
-	auditCtx, cancel := historyAuditContext()
-	defer cancel()
-	recordHistory(auditCtx, inputs.HistoryRepo, models.History{
+	recordHistoryWithCtx(inputs.HistoryRepo, historyAuditContext, models.History{
 		MovieID:      movieID,
 		BatchJobID:   jobIDPtr(inputs.JobID),
 		Operation:    models.HistoryOpScrape,
@@ -117,19 +107,14 @@ func auditRescrapeSuccess(inputs rescrapePhaseInputs, movieID, filePath string) 
 }
 
 func auditRescrapeFailure(inputs rescrapePhaseInputs, movieID, filePath string, err error) {
-	if inputs.HistoryRepo == nil {
-		return
-	}
 	if err != nil && errors.Is(err, context.Canceled) {
 		return
 	}
-	auditCtx, cancel := historyAuditContext()
-	defer cancel()
 	errMsg := ""
 	if err != nil {
 		errMsg = err.Error()
 	}
-	recordHistory(auditCtx, inputs.HistoryRepo, models.History{
+	recordHistoryWithCtx(inputs.HistoryRepo, historyAuditContext, models.History{
 		MovieID:      movieID,
 		BatchJobID:   jobIDPtr(inputs.JobID),
 		Operation:    models.HistoryOpScrape,

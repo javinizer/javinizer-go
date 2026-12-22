@@ -88,14 +88,16 @@ func (r *CreditCollisionRepository) resolveSupersededOpenDeferredTx(tx *gorm.DB,
 	if reportedValue != "" {
 		query = query.Where("reported_value <> ?", reportedValue)
 	}
-	if err := query.Updates(map[string]interface{}{
-		colStatus:     models.CollisionStatusResolved,
-		colResolution: models.CollisionResolutionByRemoval,
-		colUpdatedAt:  time.Now().UTC(),
-	}).Error; err != nil {
+	if err := query.Updates(collisionResolutionUpdates(models.CollisionStatusResolved, models.CollisionResolutionByRemoval)).Error; err != nil {
 		return wrapDBErr("resolve superseded", fmt.Sprintf("credit %d/%s", creditID, field), err)
 	}
 	return nil
+}
+
+func openMovieCollisionsQuery(tx *gorm.DB, movieContentID string) *gorm.DB {
+	return tx.Model(&models.CreditCollision{}).
+		Joins("LEFT JOIN movie_credits ON movie_credits.id = credit_collisions.credit_id").
+		Where("credit_collisions.movie_content_id = ? AND credit_collisions.status = ? AND (movie_credits.id IS NULL OR movie_credits.suppressed = ?)", movieContentID, models.CollisionStatusOpen, false)
 }
 
 // ListOpenByMovie returns open collisions for the given movie.
@@ -105,60 +107,38 @@ func (r *CreditCollisionRepository) ListOpenByMovie(ctx context.Context, movieCo
 
 // ListOpenByMovieTx is the transaction-scoped form of ListOpenByMovie.
 func (r *CreditCollisionRepository) ListOpenByMovieTx(tx *gorm.DB, movieContentID string) ([]models.CreditCollision, error) {
-	var collisions []models.CreditCollision
-	err := tx.Model(&models.CreditCollision{}).
-		Joins("LEFT JOIN movie_credits ON movie_credits.id = credit_collisions.credit_id").
-		Where("credit_collisions.movie_content_id = ? AND credit_collisions.status = ? AND (movie_credits.id IS NULL OR movie_credits.suppressed = ?)", movieContentID, models.CollisionStatusOpen, false).
-		Order("credit_collisions.id ASC").
-		Find(&collisions).Error
-	if err != nil {
-		return nil, wrapDBErr("list", fmt.Sprintf("open collisions for movie %s", movieContentID), err)
-	}
-	return collisions, nil
+	return findAll[models.CreditCollision](
+		openMovieCollisionsQuery(tx, movieContentID).Order("credit_collisions.id ASC"),
+		"list", fmt.Sprintf("open collisions for movie %s", movieContentID),
+	)
 }
 
 // HasOpenForMovie reports whether the movie has any open collision.
 func (r *CreditCollisionRepository) HasOpenForMovie(ctx context.Context, movieContentID string) (bool, error) {
-	var count int64
-	err := r.GetDB().WithContext(ctx).Model(&models.CreditCollision{}).
-		Joins("LEFT JOIN movie_credits ON movie_credits.id = credit_collisions.credit_id").
-		Where("credit_collisions.movie_content_id = ? AND credit_collisions.status = ? AND (movie_credits.id IS NULL OR movie_credits.suppressed = ?)", movieContentID, models.CollisionStatusOpen, false).
-		Count(&count).Error
-	if err != nil {
-		return false, wrapDBErr("count", fmt.Sprintf("open collisions for movie %s", movieContentID), err)
-	}
-	return count > 0, nil
+	count, err := countRows(openMovieCollisionsQuery(r.GetDB().WithContext(ctx), movieContentID), fmt.Sprintf("open collisions for movie %s", movieContentID))
+	return count > 0, err
 }
 
 // ListOpenByActress returns open collisions across all credits of an actress.
 func (r *CreditCollisionRepository) ListOpenByActress(ctx context.Context, actressID uint) ([]models.CreditCollision, error) {
-	var collisions []models.CreditCollision
-	err := r.GetDB().WithContext(ctx).
-		Joins("JOIN movie_credits ON movie_credits.id = credit_collisions.credit_id").
-		Where("movie_credits.actress_id = ? AND movie_credits.suppressed = ? AND credit_collisions.status = ?", actressID, false, models.CollisionStatusOpen).
-		Order("credit_collisions.id ASC").
-		Find(&collisions).Error
-	if err != nil {
-		return nil, wrapDBErr("list", fmt.Sprintf("open collisions for actress %d", actressID), err)
-	}
-	return collisions, nil
+	return findAll[models.CreditCollision](
+		r.GetDB().WithContext(ctx).
+			Joins("JOIN movie_credits ON movie_credits.id = credit_collisions.credit_id").
+			Where("movie_credits.actress_id = ? AND movie_credits.suppressed = ? AND credit_collisions.status = ?", actressID, false, models.CollisionStatusOpen).
+			Order("credit_collisions.id ASC"),
+		"list", fmt.Sprintf("open collisions for actress %d", actressID),
+	)
 }
 
 // Resolve closes a collision with the given resolution outcome.
 func (r *CreditCollisionRepository) Resolve(ctx context.Context, collisionID uint, resolution string) error {
-	updates := map[string]interface{}{
-		colStatus:     models.CollisionStatusResolved,
-		colResolution: resolution,
-		colUpdatedAt:  time.Now().UTC(),
-	}
 	return runCandidateQuarantineMutationTx(r.GetDB().WithContext(ctx), func(tx *gorm.DB) error {
-		return r.resolveDeferredTx(tx, collisionID, updates)
+		return r.resolveWithResolutionDeferredTx(tx, collisionID, resolution)
 	})
 }
 
 func (r *CreditCollisionRepository) resolveWithResolutionDeferredTx(tx *gorm.DB, collisionID uint, resolution string) error {
-	updates := map[string]interface{}{colStatus: models.CollisionStatusResolved, colResolution: resolution, colUpdatedAt: time.Now().UTC()}
-	return r.resolveDeferredTx(tx, collisionID, updates)
+	return r.resolveDeferredTx(tx, collisionID, collisionResolutionUpdates(models.CollisionStatusResolved, resolution))
 }
 
 func (r *CreditCollisionRepository) resolveDeferredTx(tx *gorm.DB, collisionID uint, updates map[string]interface{}) error {
@@ -170,12 +150,8 @@ func (r *CreditCollisionRepository) resolveDeferredTx(tx *gorm.DB, collisionID u
 
 // Reopen re-opens a resolved collision and marks it user-pinned so automated reconciliation cannot re-close it.
 func (r *CreditCollisionRepository) Reopen(ctx context.Context, collisionID uint) error {
-	updates := map[string]interface{}{
-		colStatus:     models.CollisionStatusOpen,
-		colResolution: "",
-		"user_pinned": true,
-		colUpdatedAt:  time.Now().UTC(),
-	}
+	updates := collisionResolutionUpdates(models.CollisionStatusOpen, "")
+	updates["user_pinned"] = true
 	return runCandidateQuarantineMutationTx(r.GetDB().WithContext(ctx), func(tx *gorm.DB) error {
 		if err := tx.Model(&models.CreditCollision{}).Where("id = ?", collisionID).Updates(updates).Error; err != nil {
 			return wrapDBErr("reopen", fmt.Sprintf("collision %d", collisionID), err)
@@ -185,16 +161,13 @@ func (r *CreditCollisionRepository) Reopen(ctx context.Context, collisionID uint
 }
 
 func (r *CreditCollisionRepository) transferDeferredTx(tx *gorm.DB, fromCreditID, toCreditID uint, toMovieContentID string) error {
-	if err := tx.Model(&models.CreditCollision{}).
+	return tx.Model(&models.CreditCollision{}).
 		Where("credit_id = ?", fromCreditID).
-		Updates(map[string]interface{}{
+		Updates(map[string]any{
 			"credit_id":        toCreditID,
 			"movie_content_id": toMovieContentID,
 			colUpdatedAt:       time.Now().UTC(),
-		}).Error; err != nil {
-		return err
-	}
-	return nil
+		}).Error
 }
 
 // TransferTx atomically moves collisions and finalizes quarantine.
@@ -205,16 +178,9 @@ func (r *CreditCollisionRepository) TransferTx(tx *gorm.DB, fromCreditID, toCred
 }
 
 func (r *CreditCollisionRepository) closeByCreditDeferredTx(tx *gorm.DB, creditID uint, resolution string) error {
-	if err := tx.Model(&models.CreditCollision{}).
+	return tx.Model(&models.CreditCollision{}).
 		Where("credit_id = ? AND status = ?", creditID, models.CollisionStatusOpen).
-		Updates(map[string]interface{}{
-			colStatus:     models.CollisionStatusResolved,
-			colResolution: resolution,
-			colUpdatedAt:  time.Now().UTC(),
-		}).Error; err != nil {
-		return err
-	}
-	return nil
+		Updates(collisionResolutionUpdates(models.CollisionStatusResolved, resolution)).Error
 }
 
 // CloseByCreditTx atomically closes collisions and finalizes quarantine.

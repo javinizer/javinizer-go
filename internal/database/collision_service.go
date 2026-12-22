@@ -103,9 +103,9 @@ func (s *CollisionService) ActionContexts(ctx context.Context, collisions []mode
 	for i := range collisions {
 		creditIDs = append(creditIDs, collisions[i].CreditID)
 	}
-	var credits []models.MovieCredit
-	if err := s.db.WithContext(ctx).Preload("Actress").Where("id IN ?", creditIDs).Find(&credits).Error; err != nil {
-		return nil, wrapDBErr("list", "collision credits", err)
+	credits, err := findAll[models.MovieCredit](s.db.WithContext(ctx).Preload("Actress").Where("id IN ?", creditIDs), "list", "collision credits")
+	if err != nil {
+		return nil, err
 	}
 	byID := make(map[uint]*models.MovieCredit, len(credits))
 	for i := range credits {
@@ -143,27 +143,23 @@ func (s *CollisionService) AllowedResolutions(ctx context.Context, collisions []
 }
 
 func (s *CollisionService) resolveTx(tx *gorm.DB, collisionID uint, resolution string, targetActressID uint) (remaining int, err error) {
-	var collision models.CreditCollision
-	if err := tx.First(&collision, collisionID).Error; err != nil {
-		return 0, wrapDBErr("load", fmt.Sprintf("collision %d", collisionID), err)
+	collision, err := findFirst[models.CreditCollision](tx, "load", fmt.Sprintf("collision %d", collisionID), collisionID)
+	if err != nil {
+		return 0, err
 	}
 	if collision.Status != models.CollisionStatusOpen {
 		return 0, ErrCollisionNotOpen
 	}
-	var credit models.MovieCredit
-	if err := tx.Preload("Actress").First(&credit, collision.CreditID).Error; err != nil {
-		return 0, wrapDBErr("load", fmt.Sprintf("credit %d", collision.CreditID), err)
+	credit, err := findFirst[models.MovieCredit](tx.Preload("Actress"), "load", fmt.Sprintf("credit %d", collision.CreditID), collision.CreditID)
+	if err != nil {
+		return 0, err
 	}
-	if err := validateCollisionResolution(&collision, &credit, resolution, targetActressID); err != nil {
+	if err := validateCollisionResolution(collision, credit, resolution, targetActressID); err != nil {
 		return 0, err
 	}
 	res := tx.Model(&models.CreditCollision{}).
 		Where("id = ? AND status = ?", collisionID, models.CollisionStatusOpen).
-		Updates(map[string]interface{}{
-			colStatus:     models.CollisionStatusResolved,
-			colResolution: resolution,
-			colUpdatedAt:  time.Now().UTC(),
-		})
+		Updates(collisionResolutionUpdates(models.CollisionStatusResolved, resolution))
 	if res.Error != nil {
 		return 0, wrapDBErr("resolve", fmt.Sprintf("collision %d", collisionID), res.Error)
 	}
@@ -171,7 +167,6 @@ func (s *CollisionService) resolveTx(tx *gorm.DB, collisionID uint, resolution s
 		return 0, ErrCollisionNotOpen
 	}
 
-	creditPtr := &credit
 	var previousIdentity *models.Actress
 	if credit.Actress != nil {
 		copy := *credit.Actress
@@ -183,59 +178,40 @@ func (s *CollisionService) resolveTx(tx *gorm.DB, collisionID uint, resolution s
 			return 0, err
 		}
 	case models.CollisionResolutionAdoptCanonical:
+		updates := map[string]any{colOrigin: ActressOriginUser, colUpdatedAt: time.Now().UTC()}
 		switch collision.Field {
 		case models.CreditFieldIdentityLink:
-			updates := map[string]interface{}{
-				colVerified:             true,
-				colOrigin:               ActressOriginUser,
-				colAmbiguityQuarantined: false,
-				colUpdatedAt:            time.Now().UTC(),
-			}
+			updates[colVerified], updates[colAmbiguityQuarantined] = true, false
 			if strings.TrimSpace(credit.CreditedJapaneseName) != "" {
 				updates[colJapaneseName] = credit.CreditedJapaneseName
 			} else if strings.TrimSpace(credit.CreditedName) != "" {
-				first, last := splitReportedName(credit.CreditedName)
-				updates[colFirstName] = first
-				updates[colLastName] = last
+				updates[colFirstName], updates[colLastName] = splitReportedName(credit.CreditedName)
 			}
 			if strings.TrimSpace(credit.ReportedThumbURL) != "" {
 				updates[colThumbURL] = credit.ReportedThumbURL
 			}
-			if err := tx.Model(&models.Actress{}).Where("id = ?", credit.ActressID).Updates(updates).Error; err != nil {
-				return 0, wrapDBErr("adopt canonical", fmt.Sprintf("actress %d", credit.ActressID), err)
-			}
 		case models.CreditFieldReportedThumb:
-			if err := tx.Model(&models.Actress{}).Where("id = ?", credit.ActressID).Updates(map[string]interface{}{
-				colThumbURL:  collision.ReportedValue,
-				colOrigin:    ActressOriginUser,
-				colUpdatedAt: time.Now().UTC(),
-			}).Error; err != nil {
-				return 0, wrapDBErr("adopt canonical", fmt.Sprintf("actress %d", credit.ActressID), err)
-			}
+			updates[colThumbURL] = collision.ReportedValue
 		case models.CreditFieldCreditedName:
+			updates[colVerified], updates[colAmbiguityQuarantined] = true, false
 			if isCJK(collision.ReportedValue) {
-				if err := tx.Model(&models.Actress{}).Where("id = ?", credit.ActressID).Updates(map[string]interface{}{
-					colJapaneseName:         collision.ReportedValue,
-					colOrigin:               ActressOriginUser,
-					colVerified:             true,
-					colAmbiguityQuarantined: false,
-					colUpdatedAt:            time.Now().UTC(),
-				}).Error; err != nil {
-					return 0, wrapDBErr("adopt canonical", fmt.Sprintf("actress %d", credit.ActressID), err)
-				}
+				updates[colJapaneseName] = collision.ReportedValue
 			} else {
-				first, last := splitReportedName(collision.ReportedValue)
-				if err := tx.Model(&models.Actress{}).Where("id = ?", credit.ActressID).Updates(map[string]interface{}{
-					colFirstName:            first,
-					colLastName:             last,
-					colOrigin:               ActressOriginUser,
-					colVerified:             true,
-					colAmbiguityQuarantined: false,
-					colUpdatedAt:            time.Now().UTC(),
-				}).Error; err != nil {
-					return 0, wrapDBErr("adopt canonical", fmt.Sprintf("actress %d", credit.ActressID), err)
-				}
+				updates[colFirstName], updates[colLastName] = splitReportedName(collision.ReportedValue)
 			}
+		}
+		if err := tx.Model(&models.Actress{}).Where("id = ?", credit.ActressID).Updates(updates).Error; err != nil {
+			return 0, wrapDBErr("adopt canonical", fmt.Sprintf("actress %d", credit.ActressID), err)
+		}
+		currentIdentity, err := findFirst[models.Actress](tx, "load", fmt.Sprintf("actress %d after canonical adoption", credit.ActressID), credit.ActressID)
+		if err != nil {
+			return 0, err
+		}
+		if err := finalizeActressIdentityTx(tx, credit.ActressID, previousIdentity,
+			currentIdentity.FirstName, currentIdentity.LastName, currentIdentity.JapaneseName, actressFinalizeOpts{
+				refreshSnapshot: true, runTransition: true, reconcileCollision: true, restoreProjection: true,
+			}); err != nil {
+			return 0, err
 		}
 	case models.CollisionResolutionAdoptAlias:
 		if err := applyCollisionFieldEffectTx(tx, credit.ID, collision.Field, resolution); err != nil {
@@ -245,46 +221,21 @@ func (s *CollisionService) resolveTx(tx *gorm.DB, collisionID uint, resolution s
 		if canonical == "" && credit.Actress != nil {
 			canonical = credit.Actress.FullName()
 		}
-		alias := &models.ActressAlias{AliasName: collision.ReportedValue, CanonicalName: canonical}
-		if err := upsertAliasTx(tx, alias); err != nil {
+		if err := upsertAliasTx(tx, &models.ActressAlias{AliasName: collision.ReportedValue, CanonicalName: canonical}); err != nil {
 			return 0, err
 		}
 	case models.CollisionResolutionReassign:
-		if err := reassignCreditDeferredTx(tx, creditPtr, targetActressID); err != nil {
+		if err := reassignCreditDeferredTx(tx, credit, targetActressID); err != nil {
 			return 0, err
 		}
 	}
 
-	if resolution == models.CollisionResolutionAdoptCanonical {
-		var currentIdentity models.Actress
-		if err := tx.First(&currentIdentity, credit.ActressID).Error; err != nil {
-			return 0, wrapDBErr("load", fmt.Sprintf("actress %d after canonical adoption", credit.ActressID), err)
-		}
-		if actressCanonicalNameChanged(previousIdentity, currentIdentity.FirstName, currentIdentity.LastName, currentIdentity.JapaneseName) {
-			if err := deleteActressTranslationsTx(tx, credit.ActressID); err != nil {
-				return 0, err
-			}
-			if err := refreshIdentitySnapshotCreditsTx(tx, credit.ActressID, previousIdentity,
-				currentIdentity.FirstName, currentIdentity.LastName, currentIdentity.JapaneseName); err != nil {
-				return 0, err
-			}
-		}
-		if err := transitionActressCanonicalNamesTx(tx, credit.ActressID, previousIdentity); err != nil {
-			return 0, err
-		}
-		if err := reconcileActressCollisionsTx(tx, credit.ActressID); err != nil {
-			return 0, err
-		}
-		if err := restoreActressProjectionTx(tx, credit.ActressID); err != nil {
-			return 0, err
-		}
-	}
-
-	var remainingCount int64
-	if err := tx.Model(&models.CreditCollision{}).
-		Where("movie_content_id = ? AND status = ?", collision.MovieContentID, models.CollisionStatusOpen).
-		Count(&remainingCount).Error; err != nil {
-		return 0, wrapDBErr("count", fmt.Sprintf("open collisions for movie %s", collision.MovieContentID), err)
+	remainingCount, err := countRows(
+		tx.Model(&models.CreditCollision{}).Where("movie_content_id = ? AND status = ?", collision.MovieContentID, models.CollisionStatusOpen),
+		fmt.Sprintf("open collisions for movie %s", collision.MovieContentID),
+	)
+	if err != nil {
+		return 0, err
 	}
 	if err := recomputeActressCandidateQuarantineTx(tx); err != nil {
 		return 0, err
@@ -327,39 +278,38 @@ func (s *CollisionService) Resolve(ctx context.Context, collisionID uint, resolu
 	return remainingOut, nil
 }
 
-// UpdateCreditOverride sets a per-movie display override on a credit and dirties the crediting movie.
-func (s *CollisionService) UpdateCreditOverride(ctx context.Context, creditID uint, overrideName string, userOverride bool) error {
+func (s *CollisionService) mutateCreditTx(ctx context.Context, creditID uint, fn func(*gorm.DB) error) error {
 	return s.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
 		contentID, err := movieContentIDForCreditTx(tx, creditID)
 		if err != nil {
 			return err
 		}
 		return mutateMovieRenderInputsTx(tx, []string{contentID}, func() error {
-			res := tx.Model(&models.MovieCredit{}).Where("id = ?", creditID).Updates(map[string]interface{}{
-				colOverrideName: overrideName, colUserOverride: userOverride,
-				colOrigin: string(models.CreditOriginUser), colUpdatedAt: time.Now().UTC(),
-			})
-			if res.Error != nil {
-				return wrapDBErr("update override", fmt.Sprintf("movie credit %d", creditID), res.Error)
-			}
-			return nil
+			return fn(tx)
 		})
+	})
+}
+
+// UpdateCreditOverride sets a per-movie display override on a credit and dirties the crediting movie.
+func (s *CollisionService) UpdateCreditOverride(ctx context.Context, creditID uint, overrideName string, userOverride bool) error {
+	return s.mutateCreditTx(ctx, creditID, func(tx *gorm.DB) error {
+		if err := tx.Model(&models.MovieCredit{}).Where("id = ?", creditID).Updates(map[string]any{
+			colOverrideName: overrideName, colUserOverride: userOverride,
+			colOrigin: string(models.CreditOriginUser), colUpdatedAt: time.Now().UTC(),
+		}).Error; err != nil {
+			return wrapDBErr("update override", fmt.Sprintf("movie credit %d", creditID), err)
+		}
+		return nil
 	})
 }
 
 // SetCreditSuppressed toggles the user-removal tombstone on a credit and closes its open collisions when suppressed.
 func (s *CollisionService) SetCreditSuppressed(ctx context.Context, creditID uint, suppressed bool) error {
-	return s.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
-		contentID, err := movieContentIDForCreditTx(tx, creditID)
-		if err != nil {
+	return s.mutateCreditTx(ctx, creditID, func(tx *gorm.DB) error {
+		if err := setCreditSuppressedDeferredTx(tx, creditID, suppressed); err != nil {
 			return err
 		}
-		return mutateMovieRenderInputsTx(tx, []string{contentID}, func() error {
-			if err := setCreditSuppressedDeferredTx(tx, creditID, suppressed); err != nil {
-				return err
-			}
-			return recomputeActressCandidateQuarantineTx(tx)
-		})
+		return recomputeActressCandidateQuarantineTx(tx)
 	})
 }
 
@@ -386,42 +336,31 @@ func setCreditSuppressedDeferredTx(tx *gorm.DB, creditID uint, suppressed bool) 
 	if suppressed {
 		if err := tx.Model(&models.CreditCollision{}).
 			Where("credit_id = ? AND status = ?", creditID, models.CollisionStatusOpen).
-			Updates(map[string]interface{}{
-				colStatus:     models.CollisionStatusResolved,
-				colResolution: models.CollisionResolutionBySuppression,
-				colUpdatedAt:  time.Now().UTC(),
-			}).Error; err != nil {
+			Updates(collisionResolutionUpdates(models.CollisionStatusResolved, models.CollisionResolutionBySuppression)).Error; err != nil {
 			return err
 		}
-		if err := tx.Exec(
-			"DELETE FROM movie_actresses WHERE movie_content_id = ? AND actress_id = ?",
-			credit.MovieContentID, credit.ActressID,
-		).Error; err != nil {
-			return err
-		}
-	} else if credit.Suppressed {
+		return removeLegacyActressAssociationTx(tx, credit.MovieContentID, credit.ActressID)
+	}
+	if credit.Suppressed {
 		if err := restoreSuppressedCreditCollisionsTx(tx, &credit); err != nil {
 			return err
 		}
-		if err := tx.Exec(`
-		INSERT OR IGNORE INTO movie_actresses (movie_content_id, actress_id)
-		SELECT ?, ?
-		WHERE EXISTS (
-			SELECT 1 FROM actresses WHERE id = ? AND (verified = ? OR ambiguity_quarantined = ?)
-		)
-	`, credit.MovieContentID, credit.ActressID, credit.ActressID, true, false).Error; err != nil {
-			return err
-		}
-	} else if err := tx.Exec(`
-		INSERT OR IGNORE INTO movie_actresses (movie_content_id, actress_id)
-		SELECT ?, ?
-		WHERE EXISTS (
-			SELECT 1 FROM actresses WHERE id = ? AND (verified = ? OR ambiguity_quarantined = ?)
-		)
-	`, credit.MovieContentID, credit.ActressID, credit.ActressID, true, false).Error; err != nil {
-		return err
 	}
-	return nil
+	return updateActressProjectionTx(tx, credit.MovieContentID, credit.ActressID)
+}
+
+func creditReportedName(credit *models.MovieCredit) string {
+	if name := strings.TrimSpace(credit.CreditedName); name != "" {
+		return name
+	}
+	return strings.TrimSpace(credit.CreditedJapaneseName)
+}
+
+func creditNameMatchesActressTx(tx *gorm.DB, reportedName string, actress *models.Actress) (bool, error) {
+	if actressNameMatchesCanonicalRepresentations(reportedName, actress) {
+		return true, nil
+	}
+	return aliasMatchesCanonicalTx(tx, reportedName, actress)
 }
 
 func restoreSuppressedCreditCollisionsTx(tx *gorm.DB, credit *models.MovieCredit) error {
@@ -435,28 +374,17 @@ func restoreSuppressedCreditCollisionsTx(tx *gorm.DB, credit *models.MovieCredit
 	active := make(map[string]evidence, 3)
 	actress := credit.Actress
 	if !credit.LegacyInferred {
+		reportedName := creditReportedName(credit)
+		canonicalName := canonicalActressName(actress)
 		if !actress.Verified {
-			reported := strings.TrimSpace(credit.CreditedName)
-			if reported == "" {
-				reported = strings.TrimSpace(credit.CreditedJapaneseName)
-			}
-			if reported != "" {
-				active[models.CreditFieldIdentityLink] = evidence{reported: reported, canonical: canonicalActressName(actress)}
+			if reportedName != "" {
+				active[models.CreditFieldIdentityLink] = evidence{reported: reportedName, canonical: canonicalName}
 			}
 		} else {
-			reportedName := strings.TrimSpace(credit.CreditedName)
-			if reportedName == "" {
-				reportedName = strings.TrimSpace(credit.CreditedJapaneseName)
-			}
-			canonicalName := canonicalActressName(actress)
 			if reportedName != "" && canonicalName != "" {
-				nameMatches := actressNameMatchesCanonicalRepresentations(reportedName, actress)
-				if !nameMatches {
-					aliasMatches, err := aliasMatchesCanonicalTx(tx, reportedName, actress)
-					if err != nil {
-						return err
-					}
-					nameMatches = aliasMatches
+				nameMatches, err := creditNameMatchesActressTx(tx, reportedName, actress)
+				if err != nil {
+					return err
 				}
 				if !nameMatches {
 					active[models.CreditFieldCreditedName] = evidence{reported: reportedName, canonical: canonicalName}
@@ -469,9 +397,9 @@ func restoreSuppressedCreditCollisionsTx(tx *gorm.DB, credit *models.MovieCredit
 		}
 	}
 
-	var previous []models.CreditCollision
-	if err := tx.Where("credit_id = ? AND status = ? AND resolution = ?", credit.ID, models.CollisionStatusResolved, models.CollisionResolutionBySuppression).Find(&previous).Error; err != nil {
-		return wrapDBErr("list", fmt.Sprintf("suppressed collisions for credit %d", credit.ID), err)
+	previous, err := findAll[models.CreditCollision](tx.Where("credit_id = ? AND status = ? AND resolution = ?", credit.ID, models.CollisionStatusResolved, models.CollisionResolutionBySuppression), "list", fmt.Sprintf("suppressed collisions for credit %d", credit.ID))
+	if err != nil {
+		return err
 	}
 	if !credit.LegacyInferred && !actress.Verified {
 		hasIdentityCollision := false
@@ -527,49 +455,46 @@ func restoreSuppressedCreditCollisionsTx(tx *gorm.DB, credit *models.MovieCredit
 }
 
 func reconcileActressCollisionsTx(tx *gorm.DB, actressID uint) error {
-	var actress models.Actress
-	if err := tx.First(&actress, actressID).Error; err != nil {
-		return wrapDBErr("load", fmt.Sprintf("actress %d", actressID), err)
+	actress, err := findFirst[models.Actress](tx, "load", fmt.Sprintf("actress %d", actressID), actressID)
+	if err != nil {
+		return err
 	}
 
-	var collisions []models.CreditCollision
-	if err := tx.Model(&models.CreditCollision{}).
-		Joins("JOIN movie_credits ON movie_credits.id = credit_collisions.credit_id").
-		Where("movie_credits.actress_id = ? AND movie_credits.suppressed = ? AND credit_collisions.field IN ?", actressID, false, []string{
-			models.CreditFieldCreditedName,
-			models.CreditFieldReportedThumb,
-			models.CreditFieldIdentityLink,
-		}).
-		Find(&collisions).Error; err != nil {
-		return wrapDBErr("list", fmt.Sprintf("open collisions for actress %d", actressID), err)
+	collisions, err := findAll[models.CreditCollision](
+		tx.Model(&models.CreditCollision{}).
+			Joins("JOIN movie_credits ON movie_credits.id = credit_collisions.credit_id").
+			Where("movie_credits.actress_id = ? AND movie_credits.suppressed = ? AND credit_collisions.field IN ?", actressID, false, []string{
+				models.CreditFieldCreditedName,
+				models.CreditFieldReportedThumb,
+				models.CreditFieldIdentityLink,
+			}),
+		"list", fmt.Sprintf("open collisions for actress %d", actressID),
+	)
+	if err != nil {
+		return err
 	}
 
-	canonicalName := canonicalActressName(&actress)
+	canonicalName := canonicalActressName(actress)
 	for i := range collisions {
 		collision := &collisions[i]
 		canonicalValue := canonicalName
 		matches := false
 		switch collision.Field {
 		case models.CreditFieldCreditedName:
-			matches = actressNameMatchesCanonicalRepresentations(collision.ReportedValue, &actress)
+			matches = actressNameMatchesCanonicalRepresentations(collision.ReportedValue, actress)
 		case models.CreditFieldIdentityLink:
-			matches = actress.Verified && actressNameMatchesCanonicalRepresentations(collision.ReportedValue, &actress)
+			matches = actress.Verified && actressNameMatchesCanonicalRepresentations(collision.ReportedValue, actress)
 		case models.CreditFieldReportedThumb:
 			canonicalValue = actress.ThumbURL
 			matches = strings.TrimSpace(collision.ReportedValue) != "" && strings.TrimSpace(canonicalValue) != "" && collision.ReportedValue == canonicalValue
 		}
-		updates := map[string]interface{}{
-			"canonical_value": canonicalValue,
-			colUpdatedAt:      time.Now().UTC(),
-		}
+		updates := map[string]any{"canonical_value": canonicalValue, colUpdatedAt: time.Now().UTC()}
 		if collision.Field == models.CreditFieldIdentityLink && actress.AmbiguityQuarantined &&
 			collision.Resolution != models.CollisionResolutionBySuppression &&
 			collision.Resolution != models.CollisionResolutionByRemoval {
-			updates[colStatus] = models.CollisionStatusOpen
-			updates[colResolution] = ""
+			updates[colStatus], updates[colResolution] = models.CollisionStatusOpen, ""
 		} else if collision.Status == models.CollisionStatusOpen && !collision.UserPinned && matches {
-			updates[colStatus] = models.CollisionStatusResolved
-			updates[colResolution] = models.CollisionResolutionAdoptCanonical
+			updates[colStatus], updates[colResolution] = models.CollisionStatusResolved, models.CollisionResolutionAdoptCanonical
 		}
 		if err := tx.Model(&models.CreditCollision{}).Where("id = ?", collision.ID).Updates(updates).Error; err != nil {
 			return wrapDBErr("reconcile", fmt.Sprintf("collision %d", collision.ID), err)
@@ -610,13 +535,8 @@ func actressNameMatchesCanonicalRepresentations(reported string, actress *models
 	if reportedKey == "" {
 		return false
 	}
-	for _, canonical := range canonicalActressRepresentations(actress) {
-		canonicalKey := models.NormalizeActressNameKey(canonical)
-		if canonicalKey != "" && reportedKey == canonicalKey {
-			return true
-		}
-	}
-	return false
+	_, ok := canonicalActressRepresentationKeys(actress)[reportedKey]
+	return ok
 }
 
 func transitionActressCanonicalNamesTx(tx *gorm.DB, actressID uint, previous *models.Actress) error {
@@ -636,19 +556,9 @@ func transitionActressCanonicalNamesForMergeTx(tx *gorm.DB, targetActressID, sou
 	if strings.TrimSpace(newCanonical) == "" {
 		return nil
 	}
-	currentKeys := make(map[string]struct{})
-	for _, name := range canonicalActressRepresentations(&current) {
-		if key := models.NormalizeActressNameKey(name); key != "" {
-			currentKeys[key] = struct{}{}
-		}
-	}
+	currentKeys := canonicalActressRepresentationKeys(&current)
 	previousNames := canonicalActressRepresentations(previous)
-	previousKeys := make(map[string]struct{}, len(previousNames))
-	for _, name := range previousNames {
-		if key := models.NormalizeActressNameKey(name); key != "" {
-			previousKeys[key] = struct{}{}
-		}
-	}
+	previousKeys := canonicalActressRepresentationKeys(previous)
 	provenOwnerID := previous.ID
 	if provenOwnerID == 0 && sourceActressID == targetActressID {
 		provenOwnerID = actressID
@@ -685,9 +595,7 @@ func transitionActressCanonicalNamesForMergeTx(tx *gorm.DB, targetActressID, sou
 			for i := range existing {
 				ids[i] = existing[i].ID
 			}
-			if err := tx.Model(&models.ActressAlias{}).Where("id IN ?", ids).Updates(map[string]interface{}{
-				colCanonicalName: newCanonical, "canonical_name_key": models.NormalizeActressNameKey(newCanonical), colUpdatedAt: time.Now().UTC(),
-			}).Error; err != nil {
+			if err := retargetAliasIDsTx(tx, ids, newCanonical); err != nil {
 				return wrapDBErr("retarget", fmt.Sprintf("actress alias %s", oldName), err)
 			}
 		}
@@ -712,50 +620,37 @@ func reassignLegacyActressTx(tx *gorm.DB, movieContentID string, sourceActressID
 	).Error; err != nil {
 		return err
 	}
-	return tx.Exec(
-		"DELETE FROM movie_actresses WHERE movie_content_id = ? AND actress_id = ?",
-		movieContentID, sourceActressID,
-	).Error
+	return removeLegacyActressAssociationTx(tx, movieContentID, sourceActressID)
 }
 
 func reassignCreditDeferredTx(tx *gorm.DB, credit *models.MovieCredit, targetActressID uint) error {
-	var target models.Actress
-	if err := tx.Where("id = ? AND verified = ?", targetActressID, true).First(&target).Error; err != nil {
-		if errors.Is(err, gorm.ErrRecordNotFound) {
-			return fmt.Errorf("reassign credit: target actress %d: %w", targetActressID, ErrNotFound)
-		}
+	_, foundTarget, err := findFirstOptional[models.Actress](tx.Where("id = ? AND verified = ?", targetActressID, true))
+	if err != nil {
 		return wrapDBErr("find", fmt.Sprintf("target actress %d", targetActressID), err)
+	}
+	if !foundTarget {
+		return fmt.Errorf("reassign credit: target actress %d: %w", targetActressID, ErrNotFound)
 	}
 	if err := recordCreditReassignmentTx(tx, credit.MovieContentID, credit.ActressID, targetActressID); err != nil {
 		return err
 	}
-	var targetCredit models.MovieCredit
-	err := tx.Model(&models.MovieCredit{}).
-		Where("movie_content_id = ? AND actress_id = ?", credit.MovieContentID, targetActressID).
-		First(&targetCredit).Error
-	if err == nil {
-		survivingSuppressed := targetCredit.Suppressed || credit.Suppressed
+	targetCredit, found, err := findFirstOptional[models.MovieCredit](tx.Model(&models.MovieCredit{}).Where("movie_content_id = ? AND actress_id = ?", credit.MovieContentID, targetActressID))
+	if err != nil {
+		return err
+	}
+	suppressed := credit.Suppressed
+	if found {
+		suppressed = targetCredit.Suppressed || credit.Suppressed
 		if err := mergeMovieCreditTx(tx, credit, &targetCredit, nil); err != nil {
 			return err
 		}
-		if err := reassignLegacyActressTx(tx, credit.MovieContentID, credit.ActressID, targetActressID, survivingSuppressed); err != nil {
-			return err
-		}
-	} else {
-		if !errors.Is(err, gorm.ErrRecordNotFound) {
-			return err
-		}
-		if err := tx.Model(&models.MovieCredit{}).Where("id = ?", credit.ID).Update("actress_id", targetActressID).Error; err != nil {
-			return err
-		}
-		if err := reassignLegacyActressTx(tx, credit.MovieContentID, credit.ActressID, targetActressID, credit.Suppressed); err != nil {
-			return err
-		}
-	}
-	if err := reconcileActressCollisionsTx(tx, targetActressID); err != nil {
+	} else if err := tx.Model(&models.MovieCredit{}).Where("id = ?", credit.ID).Update("actress_id", targetActressID).Error; err != nil {
 		return err
 	}
-	return nil
+	if err := reassignLegacyActressTx(tx, credit.MovieContentID, credit.ActressID, targetActressID, suppressed); err != nil {
+		return err
+	}
+	return reconcileActressCollisionsTx(tx, targetActressID)
 }
 
 func reassignCreditTx(tx *gorm.DB, credit *models.MovieCredit, targetActressID uint) error {
@@ -771,38 +666,30 @@ func transferCollisionsTx(tx *gorm.DB, fromCreditID, toCreditID uint) error {
 	}
 	for i := range sourceCollisions {
 		sc := &sourceCollisions[i]
-		var targetCollision models.CreditCollision
-		err := tx.Where(
-			"credit_id = ? AND field = ? AND reported_value = ?",
-			toCreditID, sc.Field, sc.ReportedValue).First(&targetCollision).Error
-		if err == nil {
-			merged := map[string]interface{}{
-				"occurrences": targetCollision.Occurrences + sc.Occurrences,
-				colUpdatedAt:  time.Now().UTC(),
-			}
-			mergedSources := mergeSourceLists(targetCollision.SourcesSeen, sc.SourcesSeen)
-			if mergedSources != "" {
-				merged["sources_seen"] = mergedSources
-			}
-			if sc.UserPinned || targetCollision.UserPinned {
-				merged["user_pinned"] = true
-			}
-			if sc.Status == models.CollisionStatusOpen || targetCollision.Status == models.CollisionStatusOpen {
-				merged["status"] = models.CollisionStatusOpen
-				merged["resolution"] = ""
-			}
-			if err := tx.Model(&models.CreditCollision{}).Where("id = ?", targetCollision.ID).Updates(merged).Error; err != nil {
+		targetCollision, found, err := findFirstOptional[models.CreditCollision](tx.Where("credit_id = ? AND field = ? AND reported_value = ?", toCreditID, sc.Field, sc.ReportedValue))
+		if err != nil {
+			return err
+		}
+		if !found {
+			if err := tx.Model(&models.CreditCollision{}).Where("id = ?", sc.ID).Updates(map[string]any{"credit_id": toCreditID, colUpdatedAt: time.Now().UTC()}).Error; err != nil {
 				return err
 			}
-			if err := tx.Delete(sc).Error; err != nil {
-				return err
-			}
-		} else if errors.Is(err, gorm.ErrRecordNotFound) {
-			if err := tx.Model(&models.CreditCollision{}).Where("id = ?", sc.ID).
-				Updates(map[string]interface{}{"credit_id": toCreditID, colUpdatedAt: time.Now().UTC()}).Error; err != nil {
-				return err
-			}
-		} else {
+			continue
+		}
+		merged := map[string]any{"occurrences": targetCollision.Occurrences + sc.Occurrences, colUpdatedAt: time.Now().UTC()}
+		if mergedSources := mergeSourceLists(targetCollision.SourcesSeen, sc.SourcesSeen); mergedSources != "" {
+			merged["sources_seen"] = mergedSources
+		}
+		if sc.UserPinned || targetCollision.UserPinned {
+			merged["user_pinned"] = true
+		}
+		if sc.Status == models.CollisionStatusOpen || targetCollision.Status == models.CollisionStatusOpen {
+			merged["status"], merged["resolution"] = models.CollisionStatusOpen, ""
+		}
+		if err := tx.Model(&models.CreditCollision{}).Where("id = ?", targetCollision.ID).Updates(merged).Error; err != nil {
+			return err
+		}
+		if err := tx.Delete(sc).Error; err != nil {
 			return err
 		}
 	}

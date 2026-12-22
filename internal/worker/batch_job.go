@@ -105,22 +105,30 @@ type BatchJob struct {
 	pendingPosterTeardowns map[string][]func() `json:"-"`
 }
 
-func newBatchJob(files []string, jobCfg ...*JobConfig) *BatchJob {
-	job := &BatchJob{
-		ID: models.NewJobID(),
-		lifecycle: &JobLifecycle{
-			Status: models.JobStatusPending,
-			done:   make(chan struct{}),
-		},
-		results:             resultstore.New(len(files), files),
-		StartedAt:           time.Now(),
+func newCoreBatchJob(id models.JobID, lifecycle *JobLifecycle, results resultstore.Store, startedAt time.Time, fs afero.Fs) *BatchJob {
+	return &BatchJob{
+		ID:                  id,
+		lifecycle:           lifecycle,
+		results:             results,
+		StartedAt:           startedAt,
 		persistFlight:       newJobPersistFlight(),
+		fs:                  fs,
 		batchJobEventSource: newBatchJobEventSource(),
 		rescrapePhase:       NewRescrapePhase(),
 		scrapePhase:         NewScrapePhase(),
 		applyPhase:          NewApplyPhase(),
-		fsCaseCache:         fscase.NewFSCaseCache(nil),
+		fsCaseCache:         fscase.NewFSCaseCache(fs),
 	}
+}
+
+func newBatchJob(files []string, jobCfg ...*JobConfig) *BatchJob {
+	job := newCoreBatchJob(
+		models.NewJobID(),
+		&JobLifecycle{Status: models.JobStatusPending, done: make(chan struct{})},
+		resultstore.New(len(files), files),
+		time.Now(),
+		nil,
+	)
 
 	wireJobDeps(job, nil, nil, nil, nil)
 
@@ -268,56 +276,46 @@ func (job *BatchJob) GetProgressCounts() JobProgressCounts {
 	}
 }
 
-// GetTempDir returns the job's temporary directory path.
-func (job *BatchJob) GetTempDir() string {
+func readJobField[T any](job *BatchJob, fn func() T) T {
 	job.mu.RLock()
 	defer job.mu.RUnlock()
-	return job.cfg.tempDir
+	return fn()
+}
+
+// GetTempDir returns the job's temporary directory path.
+func (job *BatchJob) GetTempDir() string {
+	return readJobField(job, func() string { return job.cfg.tempDir })
 }
 
 // GetOperationModeOverride returns the operation mode override configured for the job.
 func (job *BatchJob) GetOperationModeOverride() operationmode.OperationMode {
-	job.mu.RLock()
-	defer job.mu.RUnlock()
-	return job.cfg.operationMode
+	return readJobField(job, func() operationmode.OperationMode { return job.cfg.operationMode })
 }
 
 // GetDestination returns the configured destination directory for the job.
 func (job *BatchJob) GetDestination() string {
-	job.mu.RLock()
-	defer job.mu.RUnlock()
-	return job.cfg.destination
+	return readJobField(job, func() string { return job.cfg.destination })
 }
 
 // GetProfileID returns the profile ID associated with the job.
 func (job *BatchJob) GetProfileID() string {
-	job.mu.RLock()
-	defer job.mu.RUnlock()
-	return job.cfg.profileID
+	return readJobField(job, func() string { return job.cfg.profileID })
 }
 
 // Results returns the job's result Store.
-func (job *BatchJob) Results() resultstore.Store {
-	return job.results
-}
+func (job *BatchJob) Results() resultstore.Store { return job.results }
 
 // Lifecycle returns the job's JobLifecycle.
-func (job *BatchJob) Lifecycle() *JobLifecycle {
-	return job.lifecycle
-}
+func (job *BatchJob) Lifecycle() *JobLifecycle { return job.lifecycle }
 
 // GetID returns the job's unique identifier as a string.
 func (job *BatchJob) GetID() string {
-	job.mu.RLock()
-	defer job.mu.RUnlock()
-	return job.ID.String()
+	return readJobField(job, func() string { return job.ID.String() })
 }
 
 // GetPersistError returns the current persist error message in a thread-safe manner.
 func (job *BatchJob) GetPersistError() string {
-	job.mu.RLock()
-	defer job.mu.RUnlock()
-	return job.persistError
+	return readJobField(job, func() string { return job.persistError })
 }
 
 // TemplateEngine returns the job's template engine, initializing it lazily on first use.

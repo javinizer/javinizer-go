@@ -1,9 +1,12 @@
 package worker
 
 import (
+	"cmp"
 	"context"
+	"maps"
 	"path/filepath"
 	"reflect"
+	"slices"
 	"sort"
 	"strings"
 	"sync"
@@ -137,10 +140,7 @@ func markCollisionGateFailure(inputs applyPhaseInputs, cfg ApplyPhaseConfig, fil
 			EndedAt:       &now,
 		})
 	}
-	inputs.Broadcaster.Send(JobEvent{
-		JobID: inputs.JobID, MovieID: fileResult.Movie.ID, Phase: jobEventPhaseApply,
-		Step: StepFailed, Message: reason, Timestamp: now,
-	})
+	sendJobEvent(inputs.Broadcaster, inputs.JobID, fileResult.Movie.ID, jobEventPhaseApply, StepFailed, 0, reason, now)
 	if cfg.OnFileFailed != nil {
 		cfg.OnFileFailed(filePath, reason)
 	}
@@ -186,16 +186,12 @@ func (p *applyPhase) Run(ctx context.Context, inputs applyPhaseInputs, cfg Apply
 	inputs.ReviewBaselines = reviewBaselines
 	inputs.PersistedMovies = refreshApplyMovieIdentity(ctx, inputs.MovieRepo, inputs.Results)
 
-	excludedSnapshot := make(map[string]bool, len(inputs.Results))
-	for filePath := range inputs.Results {
-		excludedSnapshot[filePath] = inputs.Excluded[filePath]
-	}
+	excludedSnapshot := maps.Clone(inputs.Excluded)
 
 	retryPaths := make(map[string]struct{}, len(cfg.RetryFilePaths))
 	for _, filePath := range cfg.RetryFilePaths {
 		retryPaths[filePath] = struct{}{}
 	}
-	blockedCollisions := map[string]bool{}
 	blockedReasons := map[string]string{}
 	blockedErrorCode := models.FileErrorCodeCreditConflict
 	if inputs.CollisionRepo != nil {
@@ -219,22 +215,21 @@ func (p *applyPhase) Run(ctx context.Context, inputs applyPhaseInputs, cfg Apply
 			for filePath, fileResult := range inputs.Results {
 				if fileResult.Movie != nil && fileResult.Movie.ContentID != "" {
 					logging.Infof("[Apply] Collision gate unavailable: skipping %s (movie %s)", filePath, fileResult.Movie.ContentID)
-					blockedCollisions[fileResult.Movie.ContentID] = true
 					blockedReasons[fileResult.Movie.ContentID] = "apply blocked because credit collision status is unavailable"
 				}
-				_ = filePath
 			}
 		} else {
 			for id, count := range counts {
 				if count > 0 {
-					blockedCollisions[id] = true
 					blockedReasons[id] = "apply blocked by an open credit collision"
 				}
 			}
 		}
 		for _, fileResult := range inputs.Results {
-			if fileResult.Movie != nil && blockedCollisions[fileResult.Movie.ContentID] {
-				logging.Infof("[Apply] Collision gate: skipping movie %s: %s", fileResult.Movie.ContentID, blockedReasons[fileResult.Movie.ContentID])
+			if fileResult.Movie != nil {
+				if reason, blocked := blockedReasons[fileResult.Movie.ContentID]; blocked {
+					logging.Infof("[Apply] Collision gate: skipping movie %s: %s", fileResult.Movie.ContentID, reason)
+				}
 			}
 		}
 	}
@@ -257,8 +252,8 @@ func (p *applyPhase) Run(ctx context.Context, inputs applyPhaseInputs, cfg Apply
 			logging.Infof("Skipping excluded file: %s", filePath)
 			continue
 		}
-		if blockedCollisions[fileResult.Movie.ContentID] {
-			markCollisionGateFailure(inputs, cfg, filePath, fileResult, blockedReasons[fileResult.Movie.ContentID], blockedErrorCode)
+		if reason, blocked := blockedReasons[fileResult.Movie.ContentID]; blocked {
+			markCollisionGateFailure(inputs, cfg, filePath, fileResult, reason, blockedErrorCode)
 			collisionGateFailures[filePath] = struct{}{}
 			continue
 		}
@@ -291,18 +286,15 @@ func (p *applyPhase) Run(ctx context.Context, inputs applyPhaseInputs, cfg Apply
 	}
 	primeDuplicateClaims(ctx, wf, cfg.OrganizeOptions.DuplicateTracker, items, prepared, inputs, cfg)
 	if len(items) > 1 {
-		ordered := make([]applyItem, 0, len(items))
-		for _, item := range items {
-			if prepared[item.filePath].stationary {
-				ordered = append(ordered, item)
+		rank := func(stationary bool) int {
+			if stationary {
+				return 0
 			}
+			return 1
 		}
-		for _, item := range items {
-			if !prepared[item.filePath].stationary {
-				ordered = append(ordered, item)
-			}
-		}
-		items = ordered
+		slices.SortStableFunc(items, func(a, b applyItem) int {
+			return cmp.Compare(rank(prepared[a.filePath].stationary), rank(prepared[b.filePath].stationary))
+		})
 	}
 	owners := make(map[string]string, len(items))
 	for _, item := range items {

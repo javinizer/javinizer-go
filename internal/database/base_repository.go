@@ -2,7 +2,6 @@ package database
 
 import (
 	"context"
-	"errors"
 	"fmt"
 
 	"gorm.io/gorm"
@@ -61,33 +60,19 @@ func (r *BaseRepository[T, ID]) Create(ctx context.Context, entity *T) error {
 
 // FindByID loads a single entity by its primary key, returning ErrNotFound when the row is missing.
 func (r *BaseRepository[T, ID]) FindByID(ctx context.Context, id ID) (*T, error) {
-	var entity T
-	var err error
-	switch any(id).(type) {
-	case string:
-		err = r.db.WithContext(ctx).First(&entity, "id = ?", id).Error
-	default:
-		err = r.db.WithContext(ctx).First(&entity, id).Error
+	return findFirstNotFound[T](r.db.WithContext(ctx), fmt.Sprintf("%s %v", r.entityName, id), idCondition(id)...)
+}
+
+func idCondition[ID string | uint](id ID) []any {
+	if _, ok := any(id).(string); ok {
+		return []any{"id = ?", id}
 	}
-	if err != nil {
-		if errors.Is(err, gorm.ErrRecordNotFound) {
-			return nil, fmt.Errorf("find %s %v: %w", r.entityName, id, ErrNotFound)
-		}
-		return nil, wrapDBErr("find", fmt.Sprintf("%s %v", r.entityName, id), err)
-	}
-	return &entity, nil
+	return []any{id}
 }
 
 // Delete removes the entity with the given primary key from the database.
 func (r *BaseRepository[T, ID]) Delete(ctx context.Context, id ID) error {
-	var err error
-	switch any(id).(type) {
-	case string:
-		err = r.db.WithContext(ctx).Delete(r.newEntity(), "id = ?", id).Error
-	default:
-		err = r.db.WithContext(ctx).Delete(r.newEntity(), id).Error
-	}
-	if err != nil {
+	if err := r.db.WithContext(ctx).Delete(r.newEntity(), idCondition(id)...).Error; err != nil {
 		return wrapDBErr("delete", fmt.Sprintf("%s %v", r.entityName, id), err)
 	}
 	return nil
@@ -95,7 +80,6 @@ func (r *BaseRepository[T, ID]) Delete(ctx context.Context, id ID) error {
 
 // List returns a page of entities ordered by the configured default order.
 func (r *BaseRepository[T, ID]) List(ctx context.Context, limit, offset int) ([]T, error) {
-	var entities []T
 	query := r.db.WithContext(ctx).Session(&gorm.Session{})
 	if r.defaultOrder != "" {
 		query = query.Order(r.defaultOrder)
@@ -103,36 +87,18 @@ func (r *BaseRepository[T, ID]) List(ctx context.Context, limit, offset int) ([]
 	if limit > 0 {
 		query = query.Limit(limit).Offset(offset)
 	}
-	err := query.Find(&entities).Error
-	if err != nil {
-		return nil, wrapDBErr("find", r.entityName+"s", err)
-	}
-	return entities, nil
+	return findAll[T](query, "find", r.entityName+"s")
 }
 
 // ListAll returns every entity ordered by the configured default order.
 func (r *BaseRepository[T, ID]) ListAll(ctx context.Context) ([]T, error) {
-	var entities []T
-	query := r.db.WithContext(ctx).Session(&gorm.Session{})
-	if r.defaultOrder != "" {
-		query = query.Order(r.defaultOrder)
-	}
-	err := query.Find(&entities).Error
-	if err != nil {
-		return nil, wrapDBErr("find", r.entityName+"s", err)
-	}
-	return entities, nil
+	return r.List(ctx, 0, 0)
 }
 
 // Count returns the total number of entity rows.
 func (r *BaseRepository[T, ID]) Count(ctx context.Context) (int64, error) {
-	var count int64
 	zero := r.newEntity()
-	err := r.db.WithContext(ctx).Model(&zero).Count(&count).Error
-	if err != nil {
-		return 0, wrapDBErr("count", r.entityName+"s", err)
-	}
-	return count, nil
+	return countRows(r.db.WithContext(ctx).Model(&zero), r.entityName+"s")
 }
 
 // GetDB returns the underlying database handle.

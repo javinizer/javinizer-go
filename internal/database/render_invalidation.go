@@ -65,19 +65,30 @@ func movieContentIDForCreditTx(tx *gorm.DB, creditID uint) (string, error) {
 	return contentID, nil
 }
 
+func loadMovieRenderStateTx(tx *gorm.DB, contentID, op string) (*models.Movie, int64, bool, error) {
+	movie, err := loadPersistedMovieForRenderComparison(tx, contentID)
+	if errors.Is(err, gorm.ErrRecordNotFound) {
+		return nil, 0, false, nil
+	}
+	if err != nil {
+		return nil, 0, false, wrapDBErr(op, fmt.Sprintf("movie %s", contentID), err)
+	}
+	var openCollisionCount int64
+	if err := tx.Model(&models.CreditCollision{}).Where("movie_content_id = ? AND status = ?", contentID, models.CollisionStatusOpen).Count(&openCollisionCount).Error; err != nil {
+		return nil, 0, false, wrapDBErr(op+" eligibility", fmt.Sprintf("movie %s", contentID), err)
+	}
+	return movie, openCollisionCount, true, nil
+}
+
 func captureMovieRenderSnapshotsTx(tx *gorm.DB, contentIDs []string) (movieRenderSnapshot, error) {
 	snapshots := make(movieRenderSnapshot, len(contentIDs))
 	for _, contentID := range uniqueContentIDs(contentIDs) {
-		movie, err := loadPersistedMovieForRenderComparison(tx, contentID)
-		if errors.Is(err, gorm.ErrRecordNotFound) {
-			continue
-		}
+		movie, openCollisionCount, found, err := loadMovieRenderStateTx(tx, contentID, "snapshot render")
 		if err != nil {
-			return nil, wrapDBErr("snapshot render", fmt.Sprintf("movie %s", contentID), err)
+			return nil, err
 		}
-		var openCollisionCount int64
-		if err := tx.Model(&models.CreditCollision{}).Where("movie_content_id = ? AND status = ?", contentID, models.CollisionStatusOpen).Count(&openCollisionCount).Error; err != nil {
-			return nil, wrapDBErr("snapshot render eligibility", fmt.Sprintf("movie %s", contentID), err)
+		if !found {
+			continue
 		}
 		snapshots[contentID] = capturedMovieRender{
 			projection: artifactRenderProjection(movie), renderGeneration: movie.RenderGeneration, openCollisionCount: openCollisionCount,
@@ -92,16 +103,12 @@ func invalidateChangedMovieRenderInputsTx(tx *gorm.DB, before movieRenderSnapsho
 		if !ok {
 			continue
 		}
-		after, err := loadPersistedMovieForRenderComparison(tx, contentID)
-		if errors.Is(err, gorm.ErrRecordNotFound) {
-			continue
-		}
+		after, openCollisionCount, found, err := loadMovieRenderStateTx(tx, contentID, "reload render")
 		if err != nil {
-			return wrapDBErr("reload render", fmt.Sprintf("movie %s", contentID), err)
+			return err
 		}
-		var openCollisionCount int64
-		if err := tx.Model(&models.CreditCollision{}).Where("movie_content_id = ? AND status = ?", contentID, models.CollisionStatusOpen).Count(&openCollisionCount).Error; err != nil {
-			return wrapDBErr("reload render eligibility", fmt.Sprintf("movie %s", contentID), err)
+		if !found {
+			continue
 		}
 		if !reflect.DeepEqual(previous.projection, artifactRenderProjection(after)) || previous.openCollisionCount != openCollisionCount {
 			beforeMovie := &models.Movie{ContentID: contentID, RenderGeneration: previous.renderGeneration}

@@ -97,20 +97,20 @@ func (r *translationRepo[T, K]) upsertTx(tx *gorm.DB, record *T) error {
 
 func (r *translationRepo[T, K]) findByOwnerAndLanguage(ctx context.Context, ownerID K, language string) (*T, error) {
 	lang := r.normLang(language)
-	var record T
-	if err := r.db.WithContext(ctx).First(&record, r.ownerLangClause(), ownerID, lang).Error; err != nil {
-		return nil, wrapDBErr("find", r.entityID(ownerID, lang), err)
+	record, err := findFirst[T](r.db.WithContext(ctx), "find", r.entityID(ownerID, lang), r.ownerLangClause(), ownerID, lang)
+	if err != nil {
+		return nil, err
 	}
 	if r.spec.normalizeLanguage {
-		r.spec.setLanguage(&record, normalizeTranslationLanguage(r.spec.languageOf(&record)))
+		r.spec.setLanguage(record, normalizeTranslationLanguage(r.spec.languageOf(record)))
 	}
-	return &record, nil
+	return record, nil
 }
 
 func (r *translationRepo[T, K]) findAllByOwner(ctx context.Context, ownerID K) ([]T, error) {
-	var records []T
-	if err := r.db.WithContext(ctx).Where(r.spec.ownerColumn+" = ?", ownerID).Find(&records).Error; err != nil {
-		return nil, wrapDBErr("find", r.spec.pluralForOwner(ownerID), err)
+	records, err := findAll[T](r.db.WithContext(ctx).Where(r.spec.ownerColumn+" = ?", ownerID), "find", r.spec.pluralForOwner(ownerID))
+	if err != nil {
+		return nil, err
 	}
 	if r.spec.normalizeLanguage {
 		for i := range records {
@@ -125,9 +125,9 @@ func (r *translationRepo[T, K]) findByOwnerIDsAndLanguage(ctx context.Context, o
 		return make(map[K][]T), nil
 	}
 	lang := r.normLang(language)
-	var records []T
-	if err := r.db.WithContext(ctx).Where(r.spec.ownerColumn+" IN ? AND language = ?", ownerIDs, lang).Find(&records).Error; err != nil {
-		return nil, wrapDBErr("find", r.spec.batchLabel, err)
+	records, err := findAll[T](r.db.WithContext(ctx).Where(r.spec.ownerColumn+" IN ? AND language = ?", ownerIDs, lang), "find", r.spec.batchLabel)
+	if err != nil {
+		return nil, err
 	}
 	result := make(map[K][]T, len(ownerIDs))
 	for i := range records {

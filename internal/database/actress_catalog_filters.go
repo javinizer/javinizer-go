@@ -82,15 +82,11 @@ func (r *ActressRepository) ListCatalog(ctx context.Context, q ActressCatalogQue
 	if q.Limit > 0 {
 		dbq = dbq.Limit(q.Limit).Offset(q.Offset)
 	}
-	var actresses []models.Actress
-	if err := dbq.Find(&actresses).Error; err != nil {
-		op := "find"
-		if q.Query != "" {
-			op = "search"
-		}
-		return nil, wrapDBErr(op, "actresses", err)
+	op := "find"
+	if q.Query != "" {
+		op = "search"
 	}
-	return actresses, nil
+	return findAll[models.Actress](dbq, op, "actresses")
 }
 
 // CountCatalog counts verified actresses matching optional search and filter predicates.
@@ -99,13 +95,9 @@ func (r *ActressRepository) CountCatalog(ctx context.Context, q ActressCatalogQu
 	if err != nil {
 		return 0, err
 	}
-	var count int64
-	if err := dbq.Model(&models.Actress{}).Count(&count).Error; err != nil {
-		entity := "actresses"
-		if q.Query != "" {
-			entity = "search actresses"
-		}
-		return 0, wrapDBErr("count", entity, err)
+	entity := "actresses"
+	if q.Query != "" {
+		entity = "search actresses"
 	}
-	return count, nil
+	return countRows(dbq.Model(&models.Actress{}), entity)
 }

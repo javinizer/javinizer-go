@@ -29,70 +29,31 @@ func mergeLiveReviewEdits(baseline, phaseOut, live *models.Movie) *models.Movie 
 		return out
 	}
 
-	if live.ID != baseline.ID {
-		out.ID = live.ID
-	}
-
+	pickEdited(&out.ID, baseline.ID, live.ID)
 	if !reflect.DeepEqual(live.Poster, baseline.Poster) {
 		out.Poster = live.Poster
 	}
-	if live.Title != baseline.Title {
-		out.Title = live.Title
-	}
-	if live.DisplayTitle != baseline.DisplayTitle {
-		out.DisplayTitle = live.DisplayTitle
-	}
-	if live.OriginalTitle != baseline.OriginalTitle {
-		out.OriginalTitle = live.OriginalTitle
-	}
-	if live.Director != baseline.Director {
-		out.Director = live.Director
-	}
-	if live.Maker != baseline.Maker {
-		out.Maker = live.Maker
-	}
-	if live.Label != baseline.Label {
-		out.Label = live.Label
-	}
-	if live.Series != baseline.Series {
-		out.Series = live.Series
-	}
-	if live.Runtime != baseline.Runtime {
-		out.Runtime = live.Runtime
-	}
-	if live.ReleaseYear != baseline.ReleaseYear {
-		out.ReleaseYear = live.ReleaseYear
-	}
+	pickEdited(&out.Title, baseline.Title, live.Title)
+	pickEdited(&out.DisplayTitle, baseline.DisplayTitle, live.DisplayTitle)
+	pickEdited(&out.OriginalTitle, baseline.OriginalTitle, live.OriginalTitle)
+	pickEdited(&out.Director, baseline.Director, live.Director)
+	pickEdited(&out.Maker, baseline.Maker, live.Maker)
+	pickEdited(&out.Label, baseline.Label, live.Label)
+	pickEdited(&out.Series, baseline.Series, live.Series)
+	pickEdited(&out.Runtime, baseline.Runtime, live.Runtime)
+	pickEdited(&out.ReleaseYear, baseline.ReleaseYear, live.ReleaseYear)
 	if !reflect.DeepEqual(live.ReleaseDate, baseline.ReleaseDate) {
 		out.ReleaseDate = live.ReleaseDate
 	}
-	if live.RatingScore != baseline.RatingScore {
-		out.RatingScore = live.RatingScore
-	}
-	if live.RatingVotes != baseline.RatingVotes {
-		out.RatingVotes = live.RatingVotes
-	}
-	if live.Description != baseline.Description {
-		out.Description = live.Description
-	}
-	if live.TrailerURL != baseline.TrailerURL {
-		out.TrailerURL = live.TrailerURL
-	}
-	if live.ContentID != baseline.ContentID {
-		out.ContentID = live.ContentID
-	}
-	if live.OriginalFileName != baseline.OriginalFileName {
-		out.OriginalFileName = live.OriginalFileName
-	}
-	if live.RatingWarning != baseline.RatingWarning {
-		out.RatingWarning = live.RatingWarning
-	}
-	if live.SourceName != baseline.SourceName {
-		out.SourceName = live.SourceName
-	}
-	if live.SourceURL != baseline.SourceURL {
-		out.SourceURL = live.SourceURL
-	}
+	pickEdited(&out.RatingScore, baseline.RatingScore, live.RatingScore)
+	pickEdited(&out.RatingVotes, baseline.RatingVotes, live.RatingVotes)
+	pickEdited(&out.Description, baseline.Description, live.Description)
+	pickEdited(&out.TrailerURL, baseline.TrailerURL, live.TrailerURL)
+	pickEdited(&out.ContentID, baseline.ContentID, live.ContentID)
+	pickEdited(&out.OriginalFileName, baseline.OriginalFileName, live.OriginalFileName)
+	pickEdited(&out.RatingWarning, baseline.RatingWarning, live.RatingWarning)
+	pickEdited(&out.SourceName, baseline.SourceName, live.SourceName)
+	pickEdited(&out.SourceURL, baseline.SourceURL, live.SourceURL)
 	if !reflect.DeepEqual(live.Translations, baseline.Translations) {
 		out.Translations = append([]models.MovieTranslation(nil), live.Translations...)
 	}
@@ -124,28 +85,32 @@ func mergeApplyWritebackMovie(reviewBaseline, authoritativeBaseline, phaseOut, l
 
 var errApplyPublicationFence = errors.New("apply publication fence failed")
 
-func withApplyPublicationFence(ctx context.Context, inputs applyPhaseInputs, movie *models.Movie, afc *ApplyFileContext, publish func() error) error {
+func resolvePublicationFence(inputs applyPhaseInputs, movie *models.Movie, afc *ApplyFileContext) (database.ApplyPublicationFencer, int64, bool) {
 	fencer, ok := inputs.MovieRepo.(database.ApplyPublicationFencer)
 	if !ok || movie == nil || strings.TrimSpace(movie.ContentID) == "" {
-		return publish()
+		return nil, 0, false
 	}
 	generation := movie.RenderGeneration
 	if afc != nil {
 		generation = afc.PublicationGeneration
 	}
-	err := fencer.WithApplyPublicationFence(ctx, movie.ContentID, generation, func(_ *models.Movie) error {
-		return publish()
+	return fencer, generation, true
+}
+
+func runUnderPublicationFence(ctx context.Context, fencer database.ApplyPublicationFencer, contentID string, generation int64, afc *ApplyFileContext, fn func() error) error {
+	err := fencer.WithApplyPublicationFence(ctx, contentID, generation, func(*models.Movie) error {
+		return fn()
 	})
-	if errors.Is(err, database.ErrApplyPublicationStale) {
-		filePath := movie.ID
-		if afc != nil && afc.FilePath != "" {
-			filePath = afc.FilePath
-		}
-		logging.Warnf("[Apply] skipping write-back for %s — persisted generation changed during apply", filePath)
-		return nil
-	}
 	if errors.Is(err, database.ErrNotFound) && (afc == nil || !afc.PersistedMovie) {
-		return publish()
+		return fn()
+	}
+	return err
+}
+
+func classifyPublicationFenceErr(err error, skipLabel, filePath string) error {
+	if errors.Is(err, database.ErrApplyPublicationStale) {
+		logging.Warnf("[Apply] skipping %s for %s — persisted generation changed during apply", skipLabel, filePath)
+		return nil
 	}
 	if err != nil {
 		return fmt.Errorf("%w: %w", errApplyPublicationFence, err)
@@ -153,32 +118,27 @@ func withApplyPublicationFence(ctx context.Context, inputs applyPhaseInputs, mov
 	return nil
 }
 
+func withApplyPublicationFence(ctx context.Context, inputs applyPhaseInputs, movie *models.Movie, afc *ApplyFileContext, publish func() error) error {
+	fencer, generation, fenced := resolvePublicationFence(inputs, movie, afc)
+	if !fenced {
+		return publish()
+	}
+	filePath := movie.ID
+	if afc != nil && afc.FilePath != "" {
+		filePath = afc.FilePath
+	}
+	return classifyPublicationFenceErr(runUnderPublicationFence(ctx, fencer, movie.ContentID, generation, afc, publish), "write-back", filePath)
+}
+
 func updateApplyFailureWithPublicationFence(ctx context.Context, inputs applyPhaseInputs, movie *models.Movie, afc *ApplyFileContext, filePath string, update func(*resultstore.MovieResult, *resultstore.ProvenanceData) (*resultstore.MovieResult, *resultstore.ProvenanceData, error)) error {
-	fencer, fenced := inputs.MovieRepo.(database.ApplyPublicationFencer)
-	if !fenced || movie == nil || strings.TrimSpace(movie.ContentID) == "" {
+	fencer, generation, fenced := resolvePublicationFence(inputs, movie, afc)
+	if !fenced {
 		return inputs.Updater.AtomicUpdateFileResultWithProvenance(filePath, update)
 	}
-	generation := movie.RenderGeneration
-	if afc != nil {
-		generation = afc.PublicationGeneration
-	}
 	err := inputs.Updater.AtomicUpdateFileResultWithProvenanceAfter(filePath, func(prepare func() error) error {
-		err := fencer.WithApplyPublicationFence(ctx, movie.ContentID, generation, func(*models.Movie) error {
-			return prepare()
-		})
-		if errors.Is(err, database.ErrNotFound) && (afc == nil || !afc.PersistedMovie) {
-			return prepare()
-		}
-		return err
+		return runUnderPublicationFence(ctx, fencer, movie.ContentID, generation, afc, prepare)
 	}, update)
-	if errors.Is(err, database.ErrApplyPublicationStale) {
-		logging.Warnf("[Apply] skipping failure write-back for %s — persisted generation changed during apply", filePath)
-		return nil
-	}
-	if err != nil {
-		return fmt.Errorf("%w: %w", errApplyPublicationFence, err)
-	}
-	return nil
+	return classifyPublicationFenceErr(err, "failure write-back", filePath)
 }
 
 type resultMutation = func(*resultstore.MovieResult, *resultstore.ProvenanceData) (*resultstore.MovieResult, *resultstore.ProvenanceData, error)
@@ -281,13 +241,7 @@ func applyWritebackIdentityMismatch(phaseMovie *models.Movie, current *resultsto
 	if phaseMovie == nil || current == nil {
 		return false
 	}
-	liveID := ""
-	if current.Movie != nil {
-		liveID = strings.TrimSpace(current.Movie.ID)
-	}
-	if liveID == "" {
-		liveID = strings.TrimSpace(current.FileMatchInfo.MovieID)
-	}
+	liveID := effectiveResultMovieID(current)
 	phaseID := strings.TrimSpace(phaseMovie.ID)
 	return liveID != "" && phaseID != "" && !strings.EqualFold(liveID, phaseID)
 }

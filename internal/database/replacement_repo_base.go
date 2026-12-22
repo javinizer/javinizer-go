@@ -55,11 +55,7 @@ func (r *replacementRepoBase[T]) upsert(ctx context.Context, replacement *T) err
 }
 
 func (r *replacementRepoBase[T]) findByOriginal(ctx context.Context, original string) (*T, error) {
-	var replacement T
-	if err := r.GetDB().WithContext(ctx).First(&replacement, "original = ?", original).Error; err != nil {
-		return nil, wrapDBErr("find", fmt.Sprintf("%s %s", r.spec.entityName, original), err)
-	}
-	return &replacement, nil
+	return findFirst[T](r.GetDB().WithContext(ctx), "find", fmt.Sprintf("%s %s", r.spec.entityName, original), "original = ?", original)
 }
 
 func (r *replacementRepoBase[T]) deleteByOriginal(ctx context.Context, original string) error {

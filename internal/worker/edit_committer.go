@@ -43,6 +43,20 @@ type EditCommitPlan struct {
 	Publish func() error
 }
 
+func upsertPlanMovie(ctx context.Context, repo database.MovieRepositoryInterface, plan *EditCommitPlan) (*models.Movie, error) {
+	var saved *models.Movie
+	var err error
+	if plan.RenderDisplayTitle != nil {
+		saved, err = database.UpsertWithDisplayTitle(ctx, repo, plan.UpsertMovie, nil, nil, plan.RenderDisplayTitle)
+	} else {
+		saved, err = repo.Upsert(ctx, plan.UpsertMovie)
+	}
+	if err != nil {
+		return nil, fmt.Errorf("persist movie update: %w", err)
+	}
+	return saved, nil
+}
+
 // HasDBLegs reports whether the plan carries any database writes.
 func (p *EditCommitPlan) HasDBLegs() bool {
 	if p == nil {
@@ -100,15 +114,9 @@ func (c *EditCommitter) Commit(ctx context.Context, plan *EditCommitPlan) error 
 			return err
 		}
 		if plan.UpsertMovie != nil {
-			var saved *models.Movie
-			var err error
-			if plan.RenderDisplayTitle != nil {
-				saved, err = database.UpsertWithDisplayTitle(ctx, u.Movies, plan.UpsertMovie, nil, nil, plan.RenderDisplayTitle)
-			} else {
-				saved, err = u.Movies.Upsert(ctx, plan.UpsertMovie)
-			}
+			saved, err := upsertPlanMovie(ctx, u.Movies, plan)
 			if err != nil {
-				return fmt.Errorf("persist movie update: %w", err)
+				return err
 			}
 			if saved != nil {
 				plan.UpsertMovie.Credits = saved.Clone().Credits

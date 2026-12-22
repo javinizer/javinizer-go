@@ -17,6 +17,13 @@ import (
 	"github.com/javinizer/javinizer-go/internal/workflow"
 )
 
+func clearPosterRecropIfVerified(current *resultstore.MovieResult, result *workflow.ApplyResult, errorCode string) {
+	if result != nil && result.Steps.PosterVerified && current.Movie != nil && current.Movie.Poster.PosterCropBounds != nil &&
+		errorCode != downloader.PosterRecropRequiredCode && current.ErrorCode == downloader.PosterRecropRequiredCode {
+		current.ErrorCode = ""
+	}
+}
+
 type applyFileOutcome struct {
 	FilePath  string
 	MovieID   string
@@ -102,12 +109,7 @@ func interpretApplyResult(
 				}
 			}
 
-			hasCropToDischarge := current.Movie != nil && current.Movie.Poster.PosterCropBounds != nil
-			if result != nil && result.Steps.PosterVerified && hasCropToDischarge &&
-				errorCode != downloader.PosterRecropRequiredCode &&
-				current.ErrorCode == downloader.PosterRecropRequiredCode {
-				current.ErrorCode = ""
-			}
+			clearPosterRecropIfVerified(current, result, errorCode)
 			clearPriorCreditGateError(current, afc.MovieResult)
 			current.VideoOutcome = ""
 			current.VideoCollision = nil
@@ -140,26 +142,12 @@ func interpretApplyResult(
 
 		if isCancelled {
 			auditApply(inputs, cfg, movie, filePath, result, applyErr)
-			inputs.Broadcaster.Send(JobEvent{
-				JobID:     inputs.JobID,
-				MovieID:   movie.ID,
-				Phase:     jobEventPhaseApply,
-				Step:      StepApply,
-				Message:   errMsg,
-				Timestamp: time.Now(),
-			})
+			sendJobEvent(inputs.Broadcaster, inputs.JobID, movie.ID, jobEventPhaseApply, StepApply, 0, errMsg, time.Now())
 			outcome.Cancelled = true
 			outcome.ErrorMsg = errMsg
 			return outcome
 		}
-		inputs.Broadcaster.Send(JobEvent{
-			JobID:     inputs.JobID,
-			MovieID:   movie.ID,
-			Phase:     jobEventPhaseApply,
-			Step:      StepFailed,
-			Message:   fmt.Sprintf("Apply failed: %v", applyErr),
-			Timestamp: time.Now(),
-		})
+		sendJobEvent(inputs.Broadcaster, inputs.JobID, movie.ID, jobEventPhaseApply, StepFailed, 0, fmt.Sprintf("Apply failed: %v", applyErr), time.Now())
 		if cfg.OnFileFailed != nil {
 			cfg.OnFileFailed(filePath, errMsg)
 		}
@@ -219,10 +207,7 @@ func interpretApplyResult(
 				current.Status = models.JobStatusCompleted
 				current.Error = ""
 			}
-			hasCropToDischarge := current.Movie != nil && current.Movie.Poster.PosterCropBounds != nil
-			if current.ErrorCode == downloader.PosterRecropRequiredCode && hasCropToDischarge && result != nil && result.Steps.PosterVerified {
-				current.ErrorCode = ""
-			}
+			clearPosterRecropIfVerified(current, result, "")
 			return current, mergeWriteBackProvenance(inputs.Provenance[filePath], prov), nil
 		}, func(update resultMutation) error {
 			return withApplyPublicationFence(writeCtx, inputs, movie, afc, func() error {
@@ -239,15 +224,7 @@ func interpretApplyResult(
 	if result != nil && result.RecoveryWarning != "" {
 		completionMessage = fmt.Sprintf("Applied %s; %s", movie.ID, result.RecoveryWarning)
 	}
-	inputs.Broadcaster.Send(JobEvent{
-		JobID:     inputs.JobID,
-		MovieID:   movie.ID,
-		Phase:     jobEventPhaseApply,
-		Step:      StepComplete,
-		Progress:  1.0,
-		Message:   completionMessage,
-		Timestamp: time.Now(),
-	})
+	sendJobEvent(inputs.Broadcaster, inputs.JobID, movie.ID, jobEventPhaseApply, StepComplete, 1.0, completionMessage, time.Now())
 	if result != nil && result.RecoveryWarning != "" {
 		if cfg.OnFileRecoveryWarning != nil {
 			cfg.OnFileRecoveryWarning(filePath, result.RecoveryWarning)

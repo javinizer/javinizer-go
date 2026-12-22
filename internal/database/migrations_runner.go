@@ -266,32 +266,25 @@ func createSQLiteBackupSnapshot(ctx context.Context, db *sql.DB, dsn string, fs 
 
 func sqliteFilePathFromDSN(dsn string) (string, bool) {
 	trimmed := strings.TrimSpace(dsn)
-	if trimmed == "" {
-		return "", false
-	}
-
 	lower := strings.ToLower(trimmed)
-	if lower == ":memory:" || strings.HasPrefix(lower, "file::memory:") || strings.Contains(lower, "mode=memory") {
+	if trimmed == "" || lower == ":memory:" || strings.HasPrefix(lower, "file::memory:") || strings.Contains(lower, "mode=memory") {
 		return "", false
 	}
-
-	if strings.HasPrefix(lower, "file:") {
-		pathPart := trimmed[len("file:"):]
-		if idx := strings.Index(pathPart, "?"); idx >= 0 {
-			pathPart = pathPart[:idx]
-		}
+	isFileURI := strings.HasPrefix(lower, "file:")
+	pathPart := trimmed
+	if isFileURI {
+		pathPart = trimmed[len("file:"):]
+	}
+	if idx := strings.Index(pathPart, "?"); idx >= 0 {
+		pathPart = pathPart[:idx]
+	}
+	if isFileURI {
 		if pathPart == "" {
 			return "", false
 		}
 		if unescaped, err := url.PathUnescape(pathPart); err == nil {
 			pathPart = unescaped
 		}
-		return pathPart, true
-	}
-
-	pathPart := trimmed
-	if idx := strings.Index(pathPart, "?"); idx >= 0 {
-		pathPart = pathPart[:idx]
 	}
 	return pathPart, true
 }

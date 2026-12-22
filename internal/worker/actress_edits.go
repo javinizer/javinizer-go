@@ -23,6 +23,10 @@ func actressNamesEmpty(first, last, japanese string) bool {
 
 // ApplyActressRenames is the DB-only identity-edit leg shared by review saves and rollback-only previews.
 func ApplyActressRenames(ctx context.Context, repo database.ActressRepositoryInterface, renames []ActressRenamePlan) error {
+	return applyActressRenames(ctx, repo, renames, true)
+}
+
+func applyActressRenames(ctx context.Context, repo database.ActressRepositoryInterface, renames []ActressRenamePlan, rejectBlank bool) error {
 	for _, rn := range renames {
 		existing, err := repo.FindByID(ctx, rn.ID)
 		switch {
@@ -31,15 +35,14 @@ func ApplyActressRenames(ctx context.Context, repo database.ActressRepositoryInt
 		case err != nil || existing == nil:
 			continue
 		}
-		if !actressNamesEmpty(existing.FirstName, existing.LastName, existing.JapaneseName) && actressNamesEmpty(rn.FirstName, rn.LastName, rn.JapaneseName) {
+		if rejectBlank && !actressNamesEmpty(existing.FirstName, existing.LastName, existing.JapaneseName) && actressNamesEmpty(rn.FirstName, rn.LastName, rn.JapaneseName) {
 			return &InvalidActressRenameError{ActressID: rn.ID}
 		}
 		namesUnchanged := existing.FirstName == rn.FirstName && existing.LastName == rn.LastName && existing.JapaneseName == rn.JapaneseName
-		thumbChanged := rn.ThumbEdited
-		if namesUnchanged && !thumbChanged {
+		if namesUnchanged && !rn.ThumbEdited {
 			continue
 		}
-		if thumbChanged {
+		if rn.ThumbEdited {
 			if err := repo.RenameIdentityFields(ctx, rn.ID, rn.FirstName, rn.LastName, rn.JapaneseName, rn.ThumbURL); err != nil {
 				return fmt.Errorf("persist actress identity edit: %w", err)
 			}

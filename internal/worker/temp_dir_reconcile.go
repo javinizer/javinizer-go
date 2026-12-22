@@ -13,10 +13,9 @@ import (
 
 	"github.com/spf13/afero"
 
-	"github.com/javinizer/javinizer-go/internal/database"
 	"github.com/javinizer/javinizer-go/internal/logging"
+	"github.com/javinizer/javinizer-go/internal/models"
 	"github.com/javinizer/javinizer-go/internal/poster"
-	"github.com/javinizer/javinizer-go/internal/worker/resultstore"
 )
 
 // ReconcileRekeyWitnesses repairs relocation witnesses left behind by a crash (or a partially-failed rollback).
@@ -77,12 +76,7 @@ func (c *TempDirCleaner) reconcileParkedPosterBackups(ctx context.Context, jobID
 		var canon string
 		var rsbakNonce string
 		if markerAnchored(name) && !isParkedBackupName(name) {
-			sm := strandedMarker{name: name}
-			if i1 := strings.LastIndexByte(name, '.'); i1 >= 0 {
-				if i0 := strings.LastIndexByte(name[:i1], '.'); i0 >= 0 {
-					sm.nonce = name[i0+1:]
-				}
-			}
+			sm := strandedMarker{name: name, nonce: extractTailNonce(name)}
 			if data, rdErr := afero.ReadFile(c.fs, filepath.Join(dir, name)); rdErr == nil {
 				var meta inFlightMeta
 				if json.Unmarshal(data, &meta) == nil && meta.PosterID != "" {
@@ -99,10 +93,8 @@ func (c *TempDirCleaner) reconcileParkedPosterBackups(ctx context.Context, jobID
 			if data, rdErr := afero.ReadFile(c.fs, filepath.Join(dir, name)); rdErr == nil {
 				var cm commitMeta
 				if json.Unmarshal(data, &cm) == nil && cm.PosterID != "" {
-					if i1 := strings.LastIndexByte(name, '.'); i1 >= 0 {
-						if i0 := strings.LastIndexByte(name[:i1], '.'); i0 >= 0 {
-							commitTokens = append(commitTokens, commitToken{name: name, base: strings.TrimSpace(cm.PosterID), nonce: name[i0+1:], meta: cm})
-						}
+					if nonce := extractTailNonce(name); nonce != "" {
+						commitTokens = append(commitTokens, commitToken{name: name, base: strings.TrimSpace(cm.PosterID), nonce: nonce, meta: cm})
 					}
 				}
 			}
@@ -125,14 +117,7 @@ func (c *TempDirCleaner) reconcileParkedPosterBackups(ctx context.Context, jobID
 			canon = name[:idx]
 			rsbakNonce = name[idx+len(".rsbak."):]
 		}
-		base := canon
-		switch {
-		case strings.HasSuffix(base, fullImageSuffix):
-			base = strings.TrimSuffix(base, fullImageSuffix)
-		default:
-			base = strings.TrimSuffix(base, jpgExtension)
-		}
-		if _, fenced := witnessed[strings.ToLower(strings.TrimSpace(base))]; fenced {
+		if _, fenced := witnessed[strings.ToLower(strings.TrimSpace(stripPosterSuffix(canon)))]; fenced {
 			continue
 		}
 		if rsbakNonce != "" {
@@ -142,21 +127,17 @@ func (c *TempDirCleaner) reconcileParkedPosterBackups(ctx context.Context, jobID
 		parked := filepath.Join(dir, name)
 		canonPath := filepath.Join(dir, canon)
 		if _, statErr := c.fs.Stat(canonPath); statErr == nil {
-			if rmErr := c.fs.Remove(parked); rmErr != nil {
-				logging.Warnf("parked backup sweep %s: %v", parked, rmErr)
-				continue
+			if removeParkedFile(c.fs, parked) {
+				healed++
 			}
-			healed++
 			continue
 		} else if !errors.Is(statErr, afero.ErrFileNotFound) {
 			logging.Warnf("parked backup sweep %s: canonical indeterminate (%v) — kept both", parked, statErr)
 			continue
 		}
-		if rnErr := c.fs.Rename(parked, canonPath); rnErr != nil {
-			logging.Warnf("parked backup restore %s→%s: %v", parked, canonPath, rnErr)
-			continue
+		if restoreParkedFile(c.fs, parked, canonPath) {
+			healed++
 		}
-		healed++
 	}
 	if len(pendingRsbak) > 0 {
 		healed += c.arbitrateParkedRescrapeBackups(ctx, jobID, dir, pendingRsbak, strandedMeta, commitTokens)
@@ -177,33 +158,24 @@ func (c *TempDirCleaner) reconcileParkedPosterBackups(ctx context.Context, jobID
 				continue
 			}
 			remaining[n2[idx+len(".rsbak."):]] = true
-			cb := n2[:idx]
-			if strings.HasSuffix(cb, fullImageSuffix) {
-				cb = strings.TrimSuffix(cb, fullImageSuffix)
-			} else {
-				cb = strings.TrimSuffix(cb, jpgExtension)
+			pendingBases[strings.ToLower(strings.TrimSpace(stripPosterSuffix(n2[:idx])))] = true
+		}
+		sweep := func(name, label string) {
+			if rmErr := c.fs.Remove(filepath.Join(dir, name)); rmErr != nil {
+				logging.Warnf("%s sweep %s: %v", label, name, rmErr)
+				return
 			}
-			pendingBases[strings.ToLower(strings.TrimSpace(cb))] = true
+			healed++
 		}
 		for _, m := range strandedMarkers {
-			if remaining[m.nonce] && (m.hasProvenance || m.readFailed) {
-				continue
+			if !remaining[m.nonce] || (!m.hasProvenance && !m.readFailed) {
+				sweep(m.name, "in-flight marker")
 			}
-			if rmErr := c.fs.Remove(filepath.Join(dir, m.name)); rmErr != nil {
-				logging.Warnf("in-flight marker sweep %s: %v", m.name, rmErr)
-				continue
-			}
-			healed++
 		}
 		for _, tok := range commitTokens {
-			if pendingBases[strings.ToLower(strings.TrimSpace(tok.base))] {
-				continue
+			if !pendingBases[strings.ToLower(strings.TrimSpace(tok.base))] {
+				sweep(tok.name, "commit token")
 			}
-			if rmErr := c.fs.Remove(filepath.Join(dir, tok.name)); rmErr != nil {
-				logging.Warnf("commit token sweep %s: %v", tok.name, rmErr)
-				continue
-			}
-			healed++
 		}
 	}
 	return healed
@@ -225,23 +197,21 @@ func (c *TempDirCleaner) arbitrateParkedRescrapeBackups(ctx context.Context, job
 	for _, p := range pending {
 		byCanon[strings.ToLower(p.canon)] = append(byCanon[strings.ToLower(p.canon)], p)
 	}
-	nonceTime, nonceSeq := func(n string) uint64 {
+	parseNonce := func(n string) (uint64, uint64) {
 		p := strings.Split(n, ".")
-		v, _ := strconv.ParseUint(p[0], 16, 64)
-		return v
-	}, func(n string) uint64 {
-		p := strings.Split(n, ".")
-		v, _ := strconv.ParseUint(p[1], 16, 64)
-		return v
+		hi, _ := strconv.ParseUint(p[0], 16, 64)
+		lo, _ := strconv.ParseUint(p[1], 16, 64)
+		return hi, lo
 	}
 	healed := 0
 	for _, list := range byCanon {
 		sort.Slice(list, func(i, j int) bool {
-			hi, hj := nonceTime(list[i].nonce), nonceTime(list[j].nonce)
+			hi, li := parseNonce(list[i].nonce)
+			hj, lj := parseNonce(list[j].nonce)
 			if hi != hj {
 				return hi > hj
 			}
-			return nonceSeq(list[i].nonce) > nonceSeq(list[j].nonce)
+			return li > lj
 		})
 		for _, p := range list {
 			parked := filepath.Join(dir, p.name)
@@ -251,11 +221,9 @@ func (c *TempDirCleaner) arbitrateParkedRescrapeBackups(ctx context.Context, job
 					logging.Warnf("parked backup sweep %s: canonical indeterminate (%v) — kept both", parked, statErr)
 					continue
 				}
-				if rnErr := c.fs.Rename(parked, canonPath); rnErr != nil {
-					logging.Warnf("parked backup restore %s→%s: %v", parked, canonPath, rnErr)
-					continue
+				if restoreParkedFile(c.fs, parked, canonPath) {
+					healed++
 				}
-				healed++
 				continue
 			}
 			meta, ok := stranded[p.nonce]
@@ -263,91 +231,56 @@ func (c *TempDirCleaner) arbitrateParkedRescrapeBackups(ctx context.Context, job
 				logging.Warnf("parked backup sweep %s: no op provenance — kept both", parked)
 				continue
 			}
-			base := p.canon
-			if strings.HasSuffix(base, fullImageSuffix) {
-				base = strings.TrimSuffix(base, fullImageSuffix)
-			} else {
-				base = strings.TrimSuffix(base, jpgExtension)
-			}
+			base := stripPosterSuffix(p.canon)
 			if !strings.EqualFold(strings.TrimSpace(meta.PosterID), base) {
 				logging.Warnf("parked backup sweep %s: provenance id %q mismatches owner %q — kept both", parked, meta.PosterID, base)
 				continue
 			}
-			if tok := tokenForNonce(tokens, p.nonce); tok != nil {
-				rev, decidable := c.posterDurableRevision(ctx, jobID, meta.PosterID)
-				if !decidable {
-					logging.Warnf("parked backup sweep %s: durable revision undecidable — kept both", parked)
-					continue
-				}
-				if rev > meta.PrevRevision {
-					if rmErr := c.fs.Remove(parked); rmErr != nil {
-						logging.Warnf("parked backup sweep %s: %v", parked, rmErr)
-						continue
-					}
-					healed++
-					continue
-				}
-				if rnErr := c.fs.Rename(parked, canonPath); rnErr != nil {
-					logging.Warnf("parked backup restore %s→%s: %v", parked, canonPath, rnErr)
-					continue
-				}
-				healed++
-				continue
-			}
-			if fToks := foreignTokensForBase(tokens, base, p.nonce); len(fToks) > 0 {
-				trusted := make([]commitToken, 0, len(fToks))
-				for _, t := range fToks {
-					wm, wok := stranded[t.nonce]
-					if !wok {
-						continue
-					}
-					rev, okRev := c.posterDurableRevision(ctx, jobID, wm.PosterID)
-					if okRev && rev > wm.PrevRevision {
-						trusted = append(trusted, t)
-					}
-				}
-				if len(trusted) == 0 {
-					logging.Warnf("parked backup sweep %s: commit tokens present but none provably durabled — kept both", parked)
-					continue
-				}
-				bakData, bErr := afero.ReadFile(c.fs, parked)
-				canonData, cErr := afero.ReadFile(c.fs, canonPath)
-				matchedCanon := false
-				matchedBak := false
-				if bErr == nil && cErr == nil {
-					for _, t := range trusted {
-						wantSHA := tokenLegSHA(t.meta, p.canon)
-						if wantSHA == "" {
+			tok := tokenForNonce(tokens, p.nonce)
+			if tok == nil {
+				if fToks := foreignTokensForBase(tokens, base, p.nonce); len(fToks) > 0 {
+					trusted := make([]commitToken, 0, len(fToks))
+					for _, t := range fToks {
+						wm, wok := stranded[t.nonce]
+						if !wok {
 							continue
 						}
-						switch poster.SHA256Hex(canonData) == wantSHA {
-						case true:
-							matchedCanon = true
-						}
-						if poster.SHA256Hex(bakData) == wantSHA {
-							matchedBak = true
+						if rev, okRev := c.posterDurableRevision(ctx, jobID, wm.PosterID); okRev && rev > wm.PrevRevision {
+							trusted = append(trusted, t)
 						}
 					}
-				}
-				switch {
-				case matchedCanon:
-					if rmErr := c.fs.Remove(parked); rmErr != nil {
-						logging.Warnf("parked backup sweep %s: %v", parked, rmErr)
+					if len(trusted) == 0 {
+						logging.Warnf("parked backup sweep %s: commit tokens present but none provably durabled — kept both", parked)
 						continue
 					}
-					healed++
-					continue
-				case matchedBak:
-					if rnErr := c.fs.Rename(parked, canonPath); rnErr != nil {
-						logging.Warnf("parked backup restore %s→%s: %v", parked, canonPath, rnErr)
-						continue
+					bakData, bErr := afero.ReadFile(c.fs, parked)
+					canonData, cErr := afero.ReadFile(c.fs, canonPath)
+					matchedCanon, matchedBak := false, false
+					if bErr == nil && cErr == nil {
+						canonSHA, bakSHA := poster.SHA256Hex(canonData), poster.SHA256Hex(bakData)
+						for _, t := range trusted {
+							wantSHA := tokenLegSHA(t.meta, p.canon)
+							if wantSHA == "" {
+								continue
+							}
+							matchedCanon = matchedCanon || canonSHA == wantSHA
+							matchedBak = matchedBak || bakSHA == wantSHA
+						}
 					}
-					healed++
+					switch {
+					case matchedCanon:
+						if removeParkedFile(c.fs, parked) {
+							healed++
+						}
+					case matchedBak:
+						if restoreParkedFile(c.fs, parked, canonPath) {
+							healed++
+						}
+					default:
+						logging.Warnf("parked backup sweep %s: commit present but content ambiguous — kept both", parked)
+					}
 					continue
-				default:
-					logging.Warnf("parked backup sweep %s: commit present but content ambiguous — kept both", parked)
 				}
-				continue
 			}
 			rev, decidable := c.posterDurableRevision(ctx, jobID, meta.PosterID)
 			if !decidable {
@@ -355,14 +288,18 @@ func (c *TempDirCleaner) arbitrateParkedRescrapeBackups(ctx context.Context, job
 				continue
 			}
 			if rev > meta.PrevRevision {
-				logging.Warnf("parked backup sweep %s: revision advanced without op-attributed commit token — kept both", parked)
+				if tok == nil {
+					logging.Warnf("parked backup sweep %s: revision advanced without op-attributed commit token — kept both", parked)
+					continue
+				}
+				if removeParkedFile(c.fs, parked) {
+					healed++
+				}
 				continue
 			}
-			if rnErr := c.fs.Rename(parked, canonPath); rnErr != nil {
-				logging.Warnf("parked backup restore %s→%s: %v", parked, canonPath, rnErr)
-				continue
+			if restoreParkedFile(c.fs, parked, canonPath) {
+				healed++
 			}
-			healed++
 		}
 	}
 	return healed
@@ -462,14 +399,7 @@ func (c *TempDirCleaner) posterDurableRevision(ctx context.Context, jobID, poste
 	found := false
 	var best uint64
 	for _, r := range res {
-		id := ""
-		if r.Movie != nil {
-			id = strings.TrimSpace(r.Movie.ID)
-		}
-		if id == "" {
-			id = strings.TrimSpace(r.FileMatchInfo.MovieID)
-		}
-		if !strings.EqualFold(id, want) {
+		if !strings.EqualFold(effectiveResultMovieID(r), want) {
 			continue
 		}
 		if !found || r.Revision > best {
@@ -480,41 +410,15 @@ func (c *TempDirCleaner) posterDurableRevision(ctx context.Context, jobID, poste
 }
 
 func (c *TempDirCleaner) reconcilePromoteWitness(ctx context.Context, dir, jobID, wpath string) int {
-	data, err := afero.ReadFile(c.fs, wpath)
-	var w poster.PromoteWitness
-	if err != nil || json.Unmarshal(data, &w) != nil || w.PosterID == "" || w.URL == "" {
-		logging.Warnf("promote witness %s unreadable/corrupt — left in place", wpath)
+	w, results, ok := loadWitnessForReconcile(c, ctx, jobID, wpath, "promote",
+		func(w *poster.PromoteWitness) bool { return w.PosterID != "" && w.URL != "" },
+		func(w *poster.PromoteWitness) bool { return poster.IsSafePosterFileID(w.PosterID) },
+		false,
+	)
+	if !ok {
 		return 0
 	}
-	if !poster.IsSafePosterFileID(w.PosterID) {
-		logging.Warnf("promote witness %s carries an unsafe poster id — left in place", wpath)
-		return 0
-	}
-	job, jerr := c.jobRepo.FindByID(ctx, jobID)
-	switch {
-	case errors.Is(jerr, database.ErrNotFound):
-		return 0
-	case jerr != nil:
-		logging.Warnf("promote reconcile: job %s lookup failed: %v", jobID, jerr)
-		return 0
-	}
-	committed := false
-	var results map[string]*resultstore.MovieResult
-	if job != nil {
-		if res, ok := arbitrateResults(job); ok {
-			results = res
-		} else {
-			return 0
-		}
-		for _, r := range results {
-			if r != nil && r.ResultID == w.ResultID && r.Movie != nil &&
-				strings.EqualFold(r.Movie.ID, w.PosterID) && r.Movie.Poster.PosterURL == w.URL &&
-				r.Revision > w.PrevRevision {
-				committed = true
-				break
-			}
-		}
-	}
+	committed := witnessResultCommitted(results, w.ResultID, w.PosterID, w.PrevRevision, func(p *models.PosterState) bool { return p.PosterURL == w.URL })
 	reversed := 0
 	if !committed {
 		clean := true
@@ -534,23 +438,25 @@ func (c *TempDirCleaner) reconcilePromoteWitness(ctx context.Context, dir, jobID
 				logging.Warnf("promote reconcile: read %s: %v", bak, bakErr)
 				continue
 			}
-			bakExists := bakErr == nil
-			canonExists := canonErr == nil
-			if bakExists {
-				if canonExists {
-					data, rdErr := afero.ReadFile(c.fs, canon)
-					if rdErr != nil {
+			dropCanonIfChanged := func() bool {
+				data, rdErr := afero.ReadFile(c.fs, canon)
+				if rdErr != nil {
+					clean = false
+					logging.Warnf("promote reconcile: read %s: %v", canon, rdErr)
+					return false
+				}
+				if poster.SHA256Hex(data) != oldSHA {
+					if rmErr := c.fs.Remove(canon); rmErr != nil {
 						clean = false
-						logging.Warnf("promote reconcile: read %s: %v", canon, rdErr)
-						continue
+						logging.Warnf("promote reconcile: drop uncommitted %s: %v", canon, rmErr)
+						return false
 					}
-					if poster.SHA256Hex(data) != oldSHA {
-						if rmErr := c.fs.Remove(canon); rmErr != nil {
-							clean = false
-							logging.Warnf("promote reconcile: drop uncommitted %s: %v", canon, rmErr)
-							continue
-						}
-					}
+				}
+				return true
+			}
+			if bakErr == nil {
+				if canonErr == nil && !dropCanonIfChanged() {
+					continue
 				}
 				if rnErr := c.fs.Rename(bak, canon); rnErr != nil {
 					clean = false
@@ -560,7 +466,7 @@ func (c *TempDirCleaner) reconcilePromoteWitness(ctx context.Context, dir, jobID
 				reversed++
 				continue
 			}
-			if !canonExists {
+			if canonErr != nil {
 				continue
 			}
 			if oldSHA == "" {
@@ -570,18 +476,7 @@ func (c *TempDirCleaner) reconcilePromoteWitness(ctx context.Context, dir, jobID
 				}
 				continue
 			}
-			data, rdErr := afero.ReadFile(c.fs, canon)
-			if rdErr != nil {
-				clean = false
-				logging.Warnf("promote reconcile: read %s: %v", canon, rdErr)
-				continue
-			}
-			if poster.SHA256Hex(data) != oldSHA {
-				if rmErr := c.fs.Remove(canon); rmErr != nil {
-					clean = false
-					logging.Warnf("promote reconcile: drop uncommitted %s: %v", canon, rmErr)
-				}
-			}
+			dropCanonIfChanged()
 		}
 		if !clean {
 			return reversed
@@ -594,48 +489,24 @@ func (c *TempDirCleaner) reconcilePromoteWitness(ctx context.Context, dir, jobID
 			return reversed
 		}
 	}
-	if rmErr := c.fs.Remove(wpath); rmErr != nil && !os.IsNotExist(rmErr) {
-		logging.Warnf("promote witness sweep %s: %v", wpath, rmErr)
-	}
+	sweepWitnessFile(c.fs, wpath, "promote")
 	return reversed
 }
 
 func (c *TempDirCleaner) reconcileCropWitness(ctx context.Context, dir, jobID, wpath string) int {
-	data, err := afero.ReadFile(c.fs, wpath)
-	var w poster.CropWitness
-	if err != nil || json.Unmarshal(data, &w) != nil || w.PosterID == "" || w.ResultID == "" || w.StageID == "" || w.CroppedURL == "" {
-		logging.Warnf("crop witness %s unreadable/corrupt — left in place", wpath)
+	w, results, ok := loadWitnessForReconcile(c, ctx, jobID, wpath, "crop",
+		func(w *poster.CropWitness) bool {
+			return w.PosterID != "" && w.ResultID != "" && w.StageID != "" && w.CroppedURL != ""
+		},
+		func(w *poster.CropWitness) bool {
+			return poster.IsSafePosterFileID(w.PosterID) && poster.IsSafePosterFileID(w.StageID)
+		},
+		false,
+	)
+	if !ok {
 		return 0
 	}
-	if !poster.IsSafePosterFileID(w.PosterID) || !poster.IsSafePosterFileID(w.StageID) {
-		logging.Warnf("crop witness %s carries unsafe id fields — left in place", wpath)
-		return 0
-	}
-	job, jerr := c.jobRepo.FindByID(ctx, jobID)
-	switch {
-	case errors.Is(jerr, database.ErrNotFound):
-		return 0
-	case jerr != nil:
-		logging.Warnf("crop reconcile: job %s lookup failed: %v", jobID, jerr)
-		return 0
-	}
-	committed := false
-	var results map[string]*resultstore.MovieResult
-	if job != nil {
-		if res, ok := arbitrateResults(job); ok {
-			results = res
-		} else {
-			return 0
-		}
-		for _, r := range results {
-			if r != nil && r.ResultID == w.ResultID && r.Movie != nil &&
-				strings.EqualFold(r.Movie.ID, w.PosterID) &&
-				r.Movie.Poster.CroppedPosterURL == w.CroppedURL && r.Revision > w.PrevRevision {
-				committed = true
-				break
-			}
-		}
-	}
+	committed := witnessResultCommitted(results, w.ResultID, w.PosterID, w.PrevRevision, func(p *models.PosterState) bool { return p.CroppedPosterURL == w.CroppedURL })
 	staged := filepath.Join(dir, w.StageID+jpgExtension)
 	canon := filepath.Join(dir, w.PosterID+jpgExtension)
 	promoted := 0
@@ -659,8 +530,6 @@ func (c *TempDirCleaner) reconcileCropWitness(ctx context.Context, dir, jobID, w
 	if rmErr := c.fs.Remove(filepath.Join(dir, w.StageID+fullImageSuffix)); rmErr != nil && !os.IsNotExist(rmErr) {
 		logging.Warnf("crop reconcile: drop staged full %s: %v", w.StageID+fullImageSuffix, rmErr)
 	}
-	if rmErr := c.fs.Remove(wpath); rmErr != nil && !os.IsNotExist(rmErr) {
-		logging.Warnf("crop witness sweep %s: %v", wpath, rmErr)
-	}
+	sweepWitnessFile(c.fs, wpath, "crop")
 	return promoted
 }

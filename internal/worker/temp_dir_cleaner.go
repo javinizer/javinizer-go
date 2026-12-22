@@ -184,17 +184,20 @@ var staleCleanupInterval = 24 * time.Hour
 func (c *TempDirCleaner) StartStaleTempCleanup() chan struct{} {
 	interval := staleCleanupInterval
 	stop := make(chan struct{})
+	runSweep := func(suffix string) {
+		if removed, err := c.CleanupStaleTempDirs(context.Background()); err != nil {
+			logging.Warnf("Stale temp cleanup failed%s: %v", suffix, err)
+		} else if removed > 0 {
+			logging.Infof("Cleaned up %d stale temp poster director(ies)%s", removed, suffix)
+		}
+	}
 	go func() {
 		if n, err := c.ReconcileRekeyWitnesses(context.Background()); err != nil {
 			logging.Warnf("Rekey witness reconciliation failed on startup: %v", err)
 		} else if n > 0 {
 			logging.Infof("Reversed %d orphaned poster rekey relocation(s)", n)
 		}
-		if removed, err := c.CleanupStaleTempDirs(context.Background()); err != nil {
-			logging.Warnf("Stale temp cleanup failed on startup: %v", err)
-		} else if removed > 0 {
-			logging.Infof("Cleaned up %d stale temp poster director(ies) on startup", removed)
-		}
+		runSweep(" on startup")
 
 		ticker := time.NewTicker(interval)
 		defer ticker.Stop()
@@ -202,11 +205,7 @@ func (c *TempDirCleaner) StartStaleTempCleanup() chan struct{} {
 		for {
 			select {
 			case <-ticker.C:
-				if removed, err := c.CleanupStaleTempDirs(context.Background()); err != nil {
-					logging.Warnf("Stale temp cleanup failed: %v", err)
-				} else if removed > 0 {
-					logging.Infof("Cleaned up %d stale temp poster director(ies)", removed)
-				}
+				runSweep("")
 			case <-stop:
 				return
 			}
@@ -215,18 +214,46 @@ func (c *TempDirCleaner) StartStaleTempCleanup() chan struct{} {
 	return stop
 }
 
+func readImageCacheShards(fs afero.Fs, tempDir string) (string, []os.FileInfo, error) {
+	root := filepath.Join(tempDir, "image-cache")
+	entries, err := afero.ReadDir(fs, root)
+	if err != nil {
+		if os.IsNotExist(err) {
+			return root, nil, nil
+		}
+		return root, nil, fmt.Errorf("read image-cache dir: %w", err)
+	}
+	return root, entries, nil
+}
+
+func sweepExpiredCacheFiles(fs afero.Fs, dir string, files []os.FileInfo, cutoff time.Time, label string) int {
+	removed := 0
+	for _, f := range files {
+		if f.IsDir() || !f.ModTime().Before(cutoff) {
+			continue
+		}
+		fp := filepath.Join(dir, f.Name())
+		info, statErr := fs.Stat(fp)
+		if statErr != nil || !info.ModTime().Before(cutoff) {
+			continue
+		}
+		if rerr := fsutil.AferoRemoveAll(fs, fp); rerr != nil {
+			logging.Warnf("CleanupStaleImageCache: failed to remove %s%s: %v", label, fp, rerr)
+		} else {
+			removed++
+		}
+	}
+	return removed
+}
+
 // CleanupStaleImageCache removes expired entries from the image cache directory.
 func CleanupStaleImageCache(fs afero.Fs, tempDir string, ttl time.Duration) (int, error) {
 	if ttl <= 0 || fs == nil {
 		return 0, nil
 	}
-	root := filepath.Join(tempDir, "image-cache")
-	entries, err := afero.ReadDir(fs, root)
-	if err != nil {
-		if os.IsNotExist(err) {
-			return 0, nil
-		}
-		return 0, fmt.Errorf("read image-cache dir: %w", err)
+	root, entries, err := readImageCacheShards(fs, tempDir)
+	if err != nil || entries == nil {
+		return 0, err
 	}
 	retentionCutoff := time.Now().Add(-(ttl + max(ttl, 24*time.Hour)))
 	cutoff := time.Now().Add(-ttl)
@@ -238,52 +265,19 @@ func CleanupStaleImageCache(fs afero.Fs, tempDir string, ttl time.Duration) (int
 		shardPath := filepath.Join(root, shard.Name())
 		files, ferr := afero.ReadDir(fs, shardPath)
 		if ferr != nil {
-			if os.IsNotExist(ferr) {
-				continue
+			if !os.IsNotExist(ferr) {
+				logging.Warnf("CleanupStaleImageCache: failed to read shard %s: %v", shardPath, ferr)
 			}
-			logging.Warnf("CleanupStaleImageCache: failed to read shard %s: %v", shardPath, ferr)
 			continue
 		}
-		for _, f := range files {
-			if f.IsDir() {
-				continue
-			}
-			if f.ModTime().Before(retentionCutoff) {
-				fp := filepath.Join(shardPath, f.Name())
-				info, statErr := fs.Stat(fp)
-				if statErr != nil || !info.ModTime().Before(retentionCutoff) {
-					continue
-				}
-				if rerr := fsutil.AferoRemoveAll(fs, fp); rerr != nil {
-					logging.Warnf("CleanupStaleImageCache: failed to remove %s: %v", fp, rerr)
-				} else {
-					removed++
-				}
-			}
-		}
-		remaining, rerr := afero.ReadDir(fs, shardPath)
-		if rerr == nil && len(remaining) == 0 {
+		removed += sweepExpiredCacheFiles(fs, shardPath, files, retentionCutoff, "")
+		if remaining, rerr := afero.ReadDir(fs, shardPath); rerr == nil && len(remaining) == 0 {
 			_ = fs.Remove(shardPath)
 		}
 	}
 	tmpDir := filepath.Join(root, ".tmp")
-	tmpEntries, terr := afero.ReadDir(fs, tmpDir)
-	if terr == nil {
-		for _, f := range tmpEntries {
-			if f.IsDir() || !f.ModTime().Before(cutoff) {
-				continue
-			}
-			fp := filepath.Join(tmpDir, f.Name())
-			info, statErr := fs.Stat(fp)
-			if statErr != nil || !info.ModTime().Before(cutoff) {
-				continue
-			}
-			if rerr := fsutil.AferoRemoveAll(fs, fp); rerr != nil {
-				logging.Warnf("CleanupStaleImageCache: failed to remove temp %s: %v", fp, rerr)
-			} else {
-				removed++
-			}
-		}
+	if tmpEntries, terr := afero.ReadDir(fs, tmpDir); terr == nil {
+		removed += sweepExpiredCacheFiles(fs, tmpDir, tmpEntries, cutoff, "temp ")
 	}
 	return removed, nil
 }
@@ -293,13 +287,9 @@ func EvictImageCacheToSize(fs afero.Fs, tempDir string, limitBytes int64, keep .
 	if limitBytes <= 0 || fs == nil {
 		return 0, 0, nil
 	}
-	root := filepath.Join(tempDir, "image-cache")
-	entries, err := afero.ReadDir(fs, root)
-	if err != nil {
-		if os.IsNotExist(err) {
-			return 0, 0, nil
-		}
-		return 0, 0, fmt.Errorf("read image-cache dir: %w", err)
+	root, entries, err := readImageCacheShards(fs, tempDir)
+	if err != nil || entries == nil {
+		return 0, 0, err
 	}
 	type artifact struct {
 		path  string
@@ -314,10 +304,9 @@ func EvictImageCacheToSize(fs afero.Fs, tempDir string, limitBytes int64, keep .
 		}
 		files, ferr := afero.ReadDir(fs, filepath.Join(root, shard.Name()))
 		if ferr != nil {
-			if os.IsNotExist(ferr) {
-				continue
+			if !os.IsNotExist(ferr) {
+				logging.Warnf("EvictImageCacheToSize: failed to read shard %s: %v", shard.Name(), ferr)
 			}
-			logging.Warnf("EvictImageCacheToSize: failed to read shard %s: %v", shard.Name(), ferr)
 			continue
 		}
 		for _, f := range files {

@@ -87,10 +87,7 @@ func (rt *ResultTracker) publishScrapeLocked(filePath string, result *MovieResul
 	rt.reindexFilePathLocked(filePath, current, owned)
 	rt.Results[filePath] = owned
 	if ownedProv != nil {
-		if rt.Provenance == nil {
-			rt.Provenance = make(map[string]*ProvenanceData)
-		}
-		rt.Provenance[filePath] = ownedProv
+		rt.setProvenanceLocked(filePath, ownedProv)
 	}
 	return owned
 }

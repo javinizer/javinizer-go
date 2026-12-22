@@ -54,13 +54,11 @@ func (tx *posterTx) ApplyLocked(ctx context.Context, movieResult *resultstore.Mo
 	heldErr := tx.inputs.family().WithIDs(lockIDs, movieResult.Movie, movieResult.Movie != nil, func() error {
 		if movieResult.Movie != nil && tx.inputs.Fs != nil && tx.inputs.TempDir != "" {
 			pdir := filepath.Join(tx.inputs.TempDir, "posters", tx.inputs.JobID.String())
-			fullPath := filepath.Join(pdir, movieResult.Movie.ID+fullImageSuffix)
-			cropPath := filepath.Join(pdir, movieResult.Movie.ID+jpgExtension)
-			_, fe := tx.inputs.Fs.Stat(fullPath)
-			_, ce := tx.inputs.Fs.Stat(cropPath)
-			if fe == nil || ce == nil ||
-				(fe != nil && !os.IsNotExist(fe)) || (ce != nil && !os.IsNotExist(ce)) {
-				tx.preExistedPair = true
+			for _, name := range posterPairNames(movieResult.Movie.ID) {
+				if _, err := tx.inputs.Fs.Stat(filepath.Join(pdir, name)); err == nil || !os.IsNotExist(err) {
+					tx.preExistedPair = true
+					break
+				}
 			}
 			var prevRev uint64
 			if tx.lookup != nil {
@@ -78,25 +76,22 @@ func (tx *posterTx) ApplyLocked(ctx context.Context, movieResult *resultstore.Mo
 		}
 
 		if tx.inputs.PosterGen != nil && movieResult.Movie != nil {
-			sgen, canStage := tx.inputs.PosterGen.(poster.StagingPosterGenerator)
-			switch {
-			case !canStage:
-				if posterErr := tx.inputs.PosterGen.GeneratePoster(ctx, tx.inputs.JobID.String(), movieResult.Movie); posterErr != nil {
-					s := posterErr.Error()
-					movieResult.PosterError = &s
-				}
-				movieResult.PosterGenerated = true
-			case tx.stageErr != nil:
-				s := tx.stageErr.Error()
+			var posterErr error
+			generated := true
+			if sgen, canStage := tx.inputs.PosterGen.(poster.StagingPosterGenerator); !canStage {
+				posterErr = tx.inputs.PosterGen.GeneratePoster(ctx, tx.inputs.JobID.String(), movieResult.Movie)
+			} else if tx.stageErr != nil {
+				posterErr = tx.stageErr
+			} else if tx.staged == nil {
+				generated = false
+			} else if posterErr = sgen.CommitStagedPoster(movieResult.Movie, tx.staged); posterErr != nil {
+				sgen.DiscardStaged(tx.staged)
+			}
+			if posterErr != nil {
+				s := posterErr.Error()
 				movieResult.PosterError = &s
-				movieResult.PosterGenerated = true
-			case tx.staged == nil:
-			default:
-				if posterErr := sgen.CommitStagedPoster(movieResult.Movie, tx.staged); posterErr != nil {
-					sgen.DiscardStaged(tx.staged)
-					s := posterErr.Error()
-					movieResult.PosterError = &s
-				}
+			}
+			if generated {
 				movieResult.PosterGenerated = true
 			}
 		}
@@ -104,9 +99,10 @@ func (tx *posterTx) ApplyLocked(ctx context.Context, movieResult *resultstore.Mo
 		if movieResult.PosterGenerated && movieResult.Movie != nil && tx.inputs.Fs != nil && tx.inputs.TempDir != "" {
 			pdir := filepath.Join(tx.inputs.TempDir, "posters", tx.inputs.JobID.String())
 			tx.genSHA = map[string]string{}
-			for _, lp := range []string{filepath.Join(pdir, movieResult.Movie.ID+fullImageSuffix), filepath.Join(pdir, movieResult.Movie.ID+jpgExtension)} {
+			for _, name := range posterPairNames(movieResult.Movie.ID) {
+				lp := filepath.Join(pdir, name)
 				if data, rerr := afero.ReadFile(tx.inputs.Fs, lp); rerr == nil {
-					tx.genSHA[filepath.Base(lp)] = poster.SHA256Hex(data)
+					tx.genSHA[name] = poster.SHA256Hex(data)
 					continue
 				} else if !os.IsNotExist(rerr) {
 					tx.parked.restore(nil)
@@ -161,18 +157,14 @@ func (tx *posterTx) Closeout(mr *resultstore.MovieResult, mv *models.Movie) {
 		if tx.ownsPosterLegs(mr, mv.ID) {
 			if len(tx.genSHA) > 0 {
 				pdir := filepath.Join(tx.inputs.TempDir, "posters", tx.inputs.JobID.String())
-				for _, sfx := range []string{fullImageSuffix, jpgExtension} {
-					base := mv.ID + sfx
+				for _, base := range posterPairNames(mv.ID) {
 					want, ok := tx.genSHA[base]
 					if !ok {
 						continue
 					}
 					lp := filepath.Join(pdir, base)
 					data, rdErr := afero.ReadFile(tx.inputs.Fs, lp)
-					if rdErr != nil {
-						continue
-					}
-					if poster.SHA256Hex(data) != want {
+					if rdErr != nil || poster.SHA256Hex(data) != want {
 						continue
 					}
 					if rmErr := tx.inputs.Fs.Remove(lp); rmErr != nil && !os.IsNotExist(rmErr) {
@@ -225,6 +217,23 @@ func (tx *posterTx) FinalizeSuccess(mr *resultstore.MovieResult, mv *models.Movi
 	return nil
 }
 
+type posterBackupLeg struct {
+	path string
+	bak  string
+	had  *bool
+}
+
+func (b *rescrapePosterBackup) legs() [2]posterBackupLeg {
+	return [2]posterBackupLeg{
+		{b.full, b.fullBak, &b.hadFull},
+		{b.crop, b.cropBak, &b.hadCrop},
+	}
+}
+
+func (b *rescrapePosterBackup) bakPaths() [2]string {
+	return [2]string{b.fullBak, b.cropBak}
+}
+
 type rescrapePosterBackup struct {
 	fs         afero.Fs
 	full       string
@@ -253,14 +262,11 @@ type commitMeta struct {
 }
 
 func writeCommitToken(fs afero.Fs, commitPath, id string, genSHA map[string]string) error {
-	meta := commitMeta{PosterID: id}
-	if sha, ok := genSHA[id+fullImageSuffix]; ok {
-		meta.FullSHA = sha
-	}
-	if sha, ok := genSHA[id+jpgExtension]; ok {
-		meta.CropSHA = sha
-	}
-	return poster.WriteWitnessAtomic(fs, commitPath, "commit token", meta)
+	return poster.WriteWitnessAtomic(fs, commitPath, "commit token", commitMeta{
+		PosterID: id,
+		FullSHA:  genSHA[id+fullImageSuffix],
+		CropSHA:  genSHA[id+jpgExtension],
+	})
 }
 
 func parkCanonicalPosterPair(fs afero.Fs, dir, id string, prevRev uint64) *rescrapePosterBackup {
@@ -293,12 +299,7 @@ func parkCanonicalPosterPair(fs afero.Fs, dir, id string, prevRev uint64) *rescr
 		b.parkErr = fmt.Errorf("in-flight marker write %s: %w", markerPath, mErr)
 		return b
 	}
-	legs := []struct {
-		path string
-		bak  string
-		had  *bool
-	}{{b.full, b.fullBak, &b.hadFull}, {b.crop, b.cropBak, &b.hadCrop}}
-	for _, leg := range legs {
+	for _, leg := range b.legs() {
 		if _, err := fs.Stat(leg.path); err != nil {
 			if !os.IsNotExist(err) {
 				logging.Warnf("rescrape pair backup stat %s: %v — refusing generation", leg.path, err)
@@ -323,13 +324,8 @@ func (b *rescrapePosterBackup) restore(verify func(legPath string) (allowed bool
 	if b == nil || b.fs == nil {
 		return
 	}
-	legs := []struct {
-		path string
-		bak  string
-		had  bool
-	}{{b.full, b.fullBak, b.hadFull}, {b.crop, b.cropBak, b.hadCrop}}
-	for _, leg := range legs {
-		if !leg.had {
+	for _, leg := range b.legs() {
+		if !*leg.had {
 			continue
 		}
 		if _, err := b.fs.Stat(leg.bak); err != nil {
@@ -356,7 +352,7 @@ func (b *rescrapePosterBackup) restore(verify func(legPath string) (allowed bool
 	}
 	if b.markerPath != "" {
 		legsRemain := false
-		for _, p := range []string{b.fullBak, b.cropBak} {
+		for _, p := range b.bakPaths() {
 			if p == "" {
 				continue
 			}
@@ -375,7 +371,7 @@ func (b *rescrapePosterBackup) discard() {
 		return
 	}
 	ownedClean := true
-	for _, p := range []string{b.fullBak, b.cropBak} {
+	for _, p := range b.bakPaths() {
 		if p == "" {
 			continue
 		}
@@ -406,8 +402,7 @@ func (b *rescrapePosterBackup) discard() {
 				continue
 			}
 			cb := name[:strings.LastIndex(name, ".rsbak.")]
-			bb := strings.TrimSuffix(strings.TrimSuffix(cb, fullImageSuffix), jpgExtension)
-			if strings.EqualFold(bb, baseID) && !strings.HasSuffix(name, "."+b.nonce) {
+			if strings.EqualFold(stripPosterSuffix(cb), baseID) && !strings.HasSuffix(name, "."+b.nonce) {
 				keep = true
 				break
 			}

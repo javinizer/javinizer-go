@@ -3,7 +3,6 @@ package worker
 import (
 	"context"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"net/url"
 	"os"
@@ -12,7 +11,6 @@ import (
 
 	"github.com/spf13/afero"
 
-	"github.com/javinizer/javinizer-go/internal/database"
 	"github.com/javinizer/javinizer-go/internal/logging"
 	"github.com/javinizer/javinizer-go/internal/models"
 	"github.com/javinizer/javinizer-go/internal/poster"
@@ -135,46 +133,30 @@ func arbitrateResults(job *models.Job) (map[string]*resultstore.MovieResult, boo
 }
 
 func (c *TempDirCleaner) reconcileRekeyWitness(ctx context.Context, dir, jobID, wpath string) int {
-	data, rdErr := afero.ReadFile(c.fs, wpath)
-	var w poster.RekeyWitness
-	if rdErr != nil || json.Unmarshal(data, &w) != nil || w.OldID == "" || w.NewID == "" {
-		logging.Warnf("rekey witness %s unreadable/corrupt — left in place", wpath)
-		return 0
-	}
-	if !poster.IsSafePosterFileID(w.OldID) || !poster.IsSafePosterFileID(w.NewID) {
-		logging.Warnf("rekey witness %s carries unsafe id fields — left in place", wpath)
-		return 0
-	}
-	job, jerr := c.jobRepo.FindByID(ctx, jobID)
-	switch {
-	case errors.Is(jerr, database.ErrNotFound):
-		return 0
-	case jerr != nil:
-		logging.Warnf("rekey reconcile: job %s lookup failed: %v", jobID, jerr)
+	w, results, ok := loadWitnessForReconcile(c, ctx, jobID, wpath, "rekey",
+		func(w *poster.RekeyWitness) bool { return w.OldID != "" && w.NewID != "" },
+		func(w *poster.RekeyWitness) bool {
+			return poster.IsSafePosterFileID(w.OldID) && poster.IsSafePosterFileID(w.NewID)
+		},
+		false,
+	)
+	if !ok {
 		return 0
 	}
 	oldIDPresent := false
 	newIDCommitted := false
-	var results map[string]*resultstore.MovieResult
-	if job != nil {
-		if res, ok := arbitrateResults(job); ok {
-			results = res
-		} else {
-			return 0
+	for _, r := range results {
+		if r == nil || r.Movie == nil {
+			continue
 		}
-		for _, r := range results {
-			if r == nil || r.Movie == nil {
-				continue
-			}
-			if w.ResultID != "" && r.ResultID != w.ResultID {
-				continue
-			}
-			if r.Movie.ID == w.OldID {
-				oldIDPresent = true
-			}
-			if r.Movie.ID == w.NewID && r.Revision > w.PrevRevision {
-				newIDCommitted = true
-			}
+		if w.ResultID != "" && r.ResultID != w.ResultID {
+			continue
+		}
+		if r.Movie.ID == w.OldID {
+			oldIDPresent = true
+		}
+		if r.Movie.ID == w.NewID && r.Revision > w.PrevRevision {
+			newIDCommitted = true
 		}
 	}
 	reversed := 0
@@ -209,9 +191,7 @@ func (c *TempDirCleaner) reconcileRekeyWitness(ctx context.Context, dir, jobID, 
 			return reversed
 		}
 	}
-	if rmErr := c.fs.Remove(wpath); rmErr != nil && !os.IsNotExist(rmErr) {
-		logging.Warnf("rekey witness sweep %s: %v", wpath, rmErr)
-	}
+	sweepWitnessFile(c.fs, wpath, "rekey")
 	return reversed
 }
 

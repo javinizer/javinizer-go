@@ -85,6 +85,21 @@ func (r *JobRepository) Upsert(ctx context.Context, job *models.Job) error {
 	return r.saveVersioned(ctx, job, "upsert")
 }
 
+func checkEnvelopeCASFailureTx(tx *gorm.DB, jobID string) error {
+	var existing models.Job
+	statusResult := tx.Select("status, envelope_generation").Where("id = ?", jobID).First(&existing)
+	switch {
+	case errors.Is(statusResult.Error, gorm.ErrRecordNotFound):
+		return ErrNotFound
+	case statusResult.Error != nil:
+		return statusResult.Error
+	case existing.Status == pruningJobStatus:
+		return ErrJobPruning
+	default:
+		return ErrStaleEnvelopeGeneration
+	}
+}
+
 func (r *JobRepository) saveVersioned(ctx context.Context, job *models.Job, operation string) error {
 	expectedGeneration := job.EnvelopeGeneration
 	var saved models.Job
@@ -100,25 +115,18 @@ func (r *JobRepository) saveVersioned(ctx context.Context, job *models.Job, oper
 			return result.Error
 		}
 		if result.RowsAffected == 0 {
-			var existing models.Job
-			statusResult := tx.Select("status, envelope_generation").Where("id = ?", job.ID).First(&existing)
-			switch {
-			case errors.Is(statusResult.Error, gorm.ErrRecordNotFound):
-				candidate := *job
-				candidate.PruneVersion = 0
-				if err := tx.Create(&candidate).Error; err != nil {
-					return err
-				}
-				saved = candidate
-				savedOK = true
-				return nil
-			case statusResult.Error != nil:
-				return statusResult.Error
-			case existing.Status == pruningJobStatus:
-				return ErrJobPruning
-			default:
-				return ErrStaleEnvelopeGeneration
+			casErr := checkEnvelopeCASFailureTx(tx, job.ID)
+			if !errors.Is(casErr, ErrNotFound) {
+				return casErr
 			}
+			candidate := *job
+			candidate.PruneVersion = 0
+			if err := tx.Create(&candidate).Error; err != nil {
+				return err
+			}
+			saved = candidate
+			savedOK = true
+			return nil
 		}
 		var durable models.Job
 		if err := tx.Where("id = ?", job.ID).First(&durable).Error; err != nil {
@@ -170,45 +178,32 @@ func (r *JobRepository) CommitEnvelope(ctx context.Context, job *models.Job, exp
 		accepted      uint64
 		acceptedPrune uint64
 	)
-	err := retryOnLocked(func() error {
-		return r.GetDB().WithContext(ctx).Transaction(func(tx *gorm.DB) error {
-			result := tx.Model(&models.Job{}).
-				Where("id = ? AND status <> ? AND envelope_generation = ?", job.ID, pruningJobStatus, expectedGeneration).
-				UpdateColumn("envelope_generation", gorm.Expr("envelope_generation + 1"))
-			if result.Error != nil {
-				return result.Error
-			}
-			if result.RowsAffected == 0 {
-				var existing models.Job
-				statusResult := tx.Select("status, envelope_generation").Where("id = ?", job.ID).First(&existing)
-				switch {
-				case errors.Is(statusResult.Error, gorm.ErrRecordNotFound):
-					return ErrNotFound
-				case statusResult.Error != nil:
-					return statusResult.Error
-				case existing.Status == pruningJobStatus:
-					return ErrJobPruning
-				default:
-					return ErrStaleEnvelopeGeneration
-				}
-			}
+	err := retryTx(r.GetDB(), ctx, func(tx *gorm.DB) error {
+		result := tx.Model(&models.Job{}).
+			Where("id = ? AND status <> ? AND envelope_generation = ?", job.ID, pruningJobStatus, expectedGeneration).
+			UpdateColumn("envelope_generation", gorm.Expr("envelope_generation + 1"))
+		if result.Error != nil {
+			return result.Error
+		}
+		if result.RowsAffected == 0 {
+			return checkEnvelopeCASFailureTx(tx, job.ID)
+		}
 
-			var current struct {
-				EnvelopeGeneration uint64
-				PruneVersion       uint64
-			}
-			if err := tx.Model(&models.Job{}).
-				Select("envelope_generation, prune_version").
-				Where("id = ?", job.ID).Scan(&current).Error; err != nil {
-				return err
-			}
-			accepted = current.EnvelopeGeneration
-			acceptedPrune = current.PruneVersion
-			candidate := *job
-			candidate.EnvelopeGeneration = accepted
-			candidate.PruneVersion = current.PruneVersion
-			return tx.Save(&candidate).Error
-		})
+		var current struct {
+			EnvelopeGeneration uint64
+			PruneVersion       uint64
+		}
+		if err := tx.Model(&models.Job{}).
+			Select("envelope_generation, prune_version").
+			Where("id = ?", job.ID).Scan(&current).Error; err != nil {
+			return err
+		}
+		accepted = current.EnvelopeGeneration
+		acceptedPrune = current.PruneVersion
+		candidate := *job
+		candidate.EnvelopeGeneration = accepted
+		candidate.PruneVersion = current.PruneVersion
+		return tx.Save(&candidate).Error
 	})
 	if err != nil {
 		return 0, wrapDBErr("commit envelope", fmt.Sprintf("job %s", job.ID), err)
@@ -228,30 +223,8 @@ func (r *JobRepository) List(ctx context.Context) ([]models.Job, error) {
 	return r.ListAll(ctx)
 }
 
-// ListByStatus returns jobs whose status equals the filter, ordered by the base repository's default order.
-func (r *JobRepository) ListByStatus(ctx context.Context, status string, limit int) ([]models.Job, error) {
-	var jobs []models.Job
-	query := r.GetDB().WithContext(ctx).
-		Model(&models.Job{})
-	if status != "" {
-		query = query.Where("status = ?", status)
-	}
-	query = query.Order("started_at DESC, id DESC")
-	if limit > 0 {
-		query = query.Limit(limit)
-	}
-	err := query.Find(&jobs).Error
-	if err != nil {
-		return nil, wrapDBErr("list", "jobs by status", err)
-	}
-	return jobs, nil
-}
-
-// ListByStatusAndPhase is ListByStatus with the durable phase marker (jobs.results envelope's current_phase key) pushed down to SQL.
-func (r *JobRepository) ListByStatusAndPhase(ctx context.Context, status, phase string, limit int) ([]models.Job, error) {
-	var jobs []models.Job
-	query := r.GetDB().WithContext(ctx).
-		Model(&models.Job{})
+func (r *JobRepository) listFiltered(ctx context.Context, status, phase string, limit int, entity string) ([]models.Job, error) {
+	query := r.GetDB().WithContext(ctx).Model(&models.Job{})
 	if status != "" {
 		query = query.Where("status = ?", status)
 	}
@@ -266,10 +239,17 @@ func (r *JobRepository) ListByStatusAndPhase(ctx context.Context, status, phase 
 	if limit > 0 {
 		query = query.Limit(limit)
 	}
-	if err := query.Find(&jobs).Error; err != nil {
-		return nil, wrapDBErr("list", "jobs by status and phase", err)
-	}
-	return jobs, nil
+	return findAll[models.Job](query, "list", entity)
+}
+
+// ListByStatus returns jobs whose status equals the filter, ordered by the base repository's default order.
+func (r *JobRepository) ListByStatus(ctx context.Context, status string, limit int) ([]models.Job, error) {
+	return r.listFiltered(ctx, status, "", limit, "jobs by status")
+}
+
+// ListByStatusAndPhase is ListByStatus with the durable phase marker (jobs.results envelope's current_phase key) pushed down to SQL.
+func (r *JobRepository) ListByStatusAndPhase(ctx context.Context, status, phase string, limit int) ([]models.Job, error) {
+	return r.listFiltered(ctx, status, phase, limit, "jobs by status and phase")
 }
 
 // Delete removes the job record with the given primary key, delegating to the base repository.
@@ -295,20 +275,19 @@ func (r *JobRepository) DeleteOrganizedOlderThan(ctx context.Context, date time.
 		if len(prunedJobs) == 0 {
 			return nil
 		}
-		for start := 0; start < len(prunedJobs); start += pruneDeleteBatchSize {
-			end := start + pruneDeleteBatchSize
-			if end > len(prunedJobs) {
-				end = len(prunedJobs)
+		if err := forEachChunk(prunedJobs, pruneDeleteBatchSize, func(jobChunk []models.Job) error {
+			jobIDs := make([]string, len(jobChunk))
+			for i, job := range jobChunk {
+				jobIDs[i] = job.ID
 			}
-			jobIDs := make([]string, 0, end-start)
-			for _, job := range prunedJobs[start:end] {
-				jobIDs = append(jobIDs, job.ID)
-			}
-			var chunk []models.BatchFileOperation
-			if err := tx.Where("batch_job_id IN ?", jobIDs).Find(&chunk).Error; err != nil {
-				return wrapDBErr("find", "organized job operations", err)
+			chunk, err := findAll[models.BatchFileOperation](tx.Where("batch_job_id IN ?", jobIDs), "find", "organized job operations")
+			if err != nil {
+				return err
 			}
 			prunedOps = append(prunedOps, chunk...)
+			return nil
+		}); err != nil {
+			return err
 		}
 		blocked := make(map[string]bool)
 		for _, op := range prunedOps {
@@ -321,15 +300,14 @@ func (r *JobRepository) DeleteOrganizedOlderThan(ctx context.Context, date time.
 			for id := range blocked {
 				ids = append(ids, id)
 			}
-			for start := 0; start < len(ids); start += pruneDeleteBatchSize {
-				end := start + pruneDeleteBatchSize
-				if end > len(ids) {
-					end = len(ids)
-				}
-				if err := tx.Model(&models.Job{}).Where("id IN ? AND status = ?", ids[start:end], pruningJobStatus).
+			if err := forEachChunk(ids, pruneDeleteBatchSize, func(idChunk []string) error {
+				if err := tx.Model(&models.Job{}).Where("id IN ? AND status = ?", idChunk, pruningJobStatus).
 					Update("status", models.JobStatusOrganized).Error; err != nil {
 					return wrapDBErr("release", "primary Undo retention claims", err)
 				}
+				return nil
+			}); err != nil {
+				return err
 			}
 			eligibleJobs := make([]models.Job, 0, len(prunedJobs))
 			for _, job := range prunedJobs {
@@ -364,17 +342,9 @@ func (r *JobRepository) DeleteOrganizedOlderThan(ctx context.Context, date time.
 	}
 
 	return r.GetDB().WithContext(ctx).Transaction(func(tx *gorm.DB) error {
-		for start := 0; start < len(prunedJobs); start += pruneDeleteBatchSize {
-			end := start + pruneDeleteBatchSize
-			if end > len(prunedJobs) {
-				end = len(prunedJobs)
-			}
-			jobChunk := prunedJobs[start:end]
-			if err := deletePrunedJobChunk(tx, jobChunk); err != nil {
-				return err
-			}
-		}
-		return nil
+		return forEachChunk(prunedJobs, pruneDeleteBatchSize, func(jobChunk []models.Job) error {
+			return deletePrunedJobChunk(tx, jobChunk)
+		})
 	})
 }
 

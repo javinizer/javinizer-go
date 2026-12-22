@@ -104,12 +104,6 @@ func normalizeSQLiteDSN(dsn string) string {
 }
 
 func dsnParamSep(dsn string) byte {
-	if strings.HasPrefix(strings.ToLower(dsn), "file:") {
-		if strings.Contains(dsn, "?") {
-			return '&'
-		}
-		return '?'
-	}
 	if strings.Contains(dsn, "?") {
 		return '&'
 	}

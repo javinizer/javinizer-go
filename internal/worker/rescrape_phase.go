@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"path/filepath"
+	"slices"
 	"strings"
 
 	"github.com/javinizer/javinizer-go/internal/database"
@@ -133,18 +134,22 @@ func withRescrapeStatus(lc rescrapeLifecycle, fn func(tx *posterTx) (*RescrapeRe
 		}
 		return nil
 	}
+	auditFailure := func(auditErr error) {
+		if lc.inputs.HistoryRepo == nil {
+			return
+		}
+		movieID := lc.lookup.OldMovieID
+		if movieResult != nil && movieResult.Movie != nil {
+			movieID = movieResult.Movie.ID
+		}
+		auditRescrapeFailure(lc.inputs, movieID, lc.lookup.FilePath, auditErr)
+	}
 	if err != nil {
 		var cfe *EditAdmissionConflictError
 		if !errors.As(err, &cfe) {
 			tx.Closeout(movieResult, cleanupMovie())
 		}
-		if lc.inputs.HistoryRepo != nil {
-			movieID := lc.lookup.OldMovieID
-			if movieResult != nil && movieResult.Movie != nil {
-				movieID = movieResult.Movie.ID
-			}
-			auditRescrapeFailure(lc.inputs, movieID, lc.lookup.FilePath, err)
-		}
+		auditFailure(err)
 		return nil, err
 	}
 
@@ -157,17 +162,11 @@ func withRescrapeStatus(lc rescrapeLifecycle, fn func(tx *posterTx) (*RescrapeRe
 		CleanupMoviePosters(lc.inputs.Fs, lc.inputs.TempDir, lc.inputs.JobID, cleanupMovie())
 	case models.RescrapeStatusConflict:
 		tx.Closeout(movieResult, cleanupMovie())
-		if lc.inputs.HistoryRepo != nil {
-			movieID := lc.lookup.OldMovieID
-			if movieResult != nil && movieResult.Movie != nil {
-				movieID = movieResult.Movie.ID
-			}
-			errMsg := outcome.Error
-			if errMsg == "" {
-				errMsg = fmt.Sprintf("rescrape %s", outcome.Status)
-			}
-			auditRescrapeFailure(lc.inputs, movieID, lc.lookup.FilePath, errors.New(errMsg))
+		errMsg := outcome.Error
+		if errMsg == "" {
+			errMsg = fmt.Sprintf("rescrape %s", outcome.Status)
 		}
+		auditFailure(errors.New(errMsg))
 		return outcome, nil
 	}
 
@@ -211,15 +210,13 @@ func withRescrapeStatus(lc rescrapeLifecycle, fn func(tx *posterTx) (*RescrapeRe
 }
 
 func replaceRescrapeResult(outcome *RescrapeResult, filePath string, movieResult *resultstore.MovieResult, prov *resultstore.ProvenanceData) {
+	outcome.Movie = movieResult.Movie
 	if prov != nil {
-		outcome.Movie = movieResult.Movie
 		prov = prov.Clone()
 		outcome.OfflineEvidence = prov.OfflineEvidence
 		outcome.FieldSources = prov.FieldSources
 		outcome.ActressSources = prov.ActressSources
 		outcome.ScraperResults = prov.ScraperResults
-	} else {
-		outcome.Movie = movieResult.Movie
 	}
 	outcome.FilePath = filePath
 	if movieResult.TranslationWarning != nil {
@@ -250,19 +247,10 @@ func (p *rescrapePhase) Rescrape(ctx context.Context, inputs rescrapePhaseInputs
 
 	var lookup *resultstore.FileLookupResult
 	if cmd.FilePath != "" {
-		var capturedRevision uint64
-		var oldMovieID string
+		lookup = &resultstore.FileLookupResult{FilePath: cmd.FilePath}
 		if inputs.ResultMap != nil {
-			capturedRevision = inputs.ResultMap.GetRevision(cmd.FilePath)
-			currentMovieID := inputs.ResultMap.GetCurrentMovieID(cmd.FilePath)
-			if currentMovieID != "" {
-				oldMovieID = currentMovieID
-			}
-		}
-		lookup = &resultstore.FileLookupResult{
-			FilePath:         cmd.FilePath,
-			OldMovieID:       oldMovieID,
-			CapturedRevision: capturedRevision,
+			lookup.CapturedRevision = inputs.ResultMap.GetRevision(cmd.FilePath)
+			lookup.OldMovieID = inputs.ResultMap.GetCurrentMovieID(cmd.FilePath)
 		}
 	} else {
 		var err error
@@ -323,8 +311,8 @@ func (p *rescrapePhase) Rescrape(ctx context.Context, inputs rescrapePhaseInputs
 		var scrapedCredits []models.MovieCredit
 		if cmd.MergeEnabled && movieResult.Movie != nil && inputs.ResultMap != nil {
 			if existing, getErr := inputs.ResultMap.GetMovieResult(lookup.FilePath); getErr == nil && existing != nil && existing.Movie != nil {
-				scrapedActresses = append([]models.Actress(nil), movieResult.Movie.Actresses...)
-				scrapedCredits = append([]models.MovieCredit(nil), movieResult.Movie.Credits...)
+				scrapedActresses = slices.Clone(movieResult.Movie.Actresses)
+				scrapedCredits = slices.Clone(movieResult.Movie.Credits)
 				movieResult.Movie = mergeRescrapeMovie(existing.Movie, movieResult.Movie, cmd.Merge, lookup.FilePath)
 				baselineFromScraped = false
 			}
@@ -376,7 +364,7 @@ func persistMergedRescrapeMovie(ctx context.Context, repo database.MovieReposito
 		return
 	}
 	movie.RenderGeneration = saved.RenderGeneration
-	movie.Credits = append([]models.MovieCredit(nil), saved.Credits...)
+	movie.Credits = slices.Clone(saved.Credits)
 	if hasRenderCredits {
 		movie.SetRenderCredits(renderCredits)
 	}
@@ -397,18 +385,20 @@ func mergeRescrapeMovie(existing, scraped *models.Movie, opts workflow.MergeOpti
 		}
 	}
 
+	coverURL := strings.TrimSpace(scraped.Poster.CoverURL)
+	posterURL := strings.TrimSpace(scraped.Poster.PosterURL)
 	takeScraperImages := false
 	if existing != nil && scraped.ID != "" && scraped.ID != existing.ID {
-		merged.Merged.Poster.CoverURL = strings.TrimSpace(scraped.Poster.CoverURL)
-		merged.Merged.Poster.PosterURL = strings.TrimSpace(scraped.Poster.PosterURL)
+		merged.Merged.Poster.CoverURL = coverURL
+		merged.Merged.Poster.PosterURL = posterURL
 		takeScraperImages = true
 	} else {
-		if strings.TrimSpace(scraped.Poster.CoverURL) != "" {
-			merged.Merged.Poster.CoverURL = strings.TrimSpace(scraped.Poster.CoverURL)
+		if coverURL != "" {
+			merged.Merged.Poster.CoverURL = coverURL
 			takeScraperImages = true
 		}
-		if strings.TrimSpace(scraped.Poster.PosterURL) != "" {
-			merged.Merged.Poster.PosterURL = strings.TrimSpace(scraped.Poster.PosterURL)
+		if posterURL != "" {
+			merged.Merged.Poster.PosterURL = posterURL
 			takeScraperImages = true
 		}
 	}

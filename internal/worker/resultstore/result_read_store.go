@@ -2,6 +2,8 @@ package resultstore
 
 import (
 	"fmt"
+	"maps"
+	"slices"
 	"sort"
 
 	"github.com/javinizer/javinizer-go/internal/models"
@@ -150,27 +152,32 @@ func (rt *ResultTracker) allFilesExcludedLocked() bool {
 	return true
 }
 
+func (rt *ResultTracker) primaryFileForMovieIDLocked(movieID string) (string, *MovieResult, bool, bool) {
+	filePaths := rt.lookupFilePathsForMovieIDLocked(movieID)
+	if len(filePaths) == 0 {
+		return "", nil, false, false
+	}
+	sorted := slices.Clone(filePaths)
+	sort.Strings(sorted)
+	fp := sorted[0]
+	r, ok := rt.Results[fp]
+	return fp, r, true, ok && r != nil
+}
+
 // FindFileForMovieID resolves a movie ID to its primary file path and revision.
 func (rt *ResultTracker) FindFileForMovieID(movieID string) (*FileLookupResult, error) {
 	rt.mu.RLock()
 	defer rt.mu.RUnlock()
-	filePaths := rt.lookupFilePathsForMovieIDLocked(movieID)
-	if len(filePaths) == 0 {
+	foundFilePath, result, hasPaths, hasResult := rt.primaryFileForMovieIDLocked(movieID)
+	if !hasPaths {
 		return nil, fmt.Errorf("movie ID %q not found in results", movieID)
 	}
-	sorted := make([]string, len(filePaths))
-	copy(sorted, filePaths)
-	sort.Strings(sorted)
-	foundFilePath := sorted[0]
-	result, ok := rt.Results[foundFilePath]
-	if !ok || result == nil {
+	if !hasResult {
 		return nil, fmt.Errorf("result not found for movie ID %q at path %q", movieID, foundFilePath)
 	}
-	var oldMovieID string
+	oldMovieID := result.FileMatchInfo.MovieID
 	if result.Movie != nil {
 		oldMovieID = result.Movie.ID
-	} else {
-		oldMovieID = result.FileMatchInfo.MovieID
 	}
 	return &FileLookupResult{
 		FilePath:         foundFilePath,
@@ -197,29 +204,24 @@ func (rt *ResultTracker) FindFilePathsForMovieID(movieID string) []string {
 	if len(paths) == 0 {
 		return nil
 	}
-	cp := make([]string, len(paths))
-	copy(cp, paths)
-	return cp
+	return slices.Clone(paths)
 }
 
 // FindMovieResultForMovieID returns the MovieResult for the primary file path associated with a movie ID.
 func (rt *ResultTracker) FindMovieResultForMovieID(movieID string) (*MovieResult, error) {
 	rt.mu.RLock()
 	defer rt.mu.RUnlock()
-	filePaths := rt.lookupFilePathsForMovieIDLocked(movieID)
-	if len(filePaths) == 0 {
+	fp, r, hasPaths, hasResult := rt.primaryFileForMovieIDLocked(movieID)
+	if !hasPaths {
 		return nil, fmt.Errorf("movie ID %q not found in results", movieID)
 	}
-	sorted := make([]string, len(filePaths))
-	copy(sorted, filePaths)
-	sort.Strings(sorted)
-	if r := rt.Results[sorted[0]]; r != nil {
-		if r.Movie == nil {
-			return nil, fmt.Errorf("no movie result found for movie ID %q at path %q", movieID, sorted[0])
-		}
-		return r.Clone(), nil
+	if !hasResult {
+		return nil, fmt.Errorf("no result for movie ID %q at path %q", movieID, fp)
 	}
-	return nil, fmt.Errorf("no result for movie ID %q at path %q", movieID, sorted[0])
+	if r.Movie == nil {
+		return nil, fmt.Errorf("no movie result found for movie ID %q at path %q", movieID, fp)
+	}
+	return r.Clone(), nil
 }
 
 // GetMovieResultsForMovieID returns all MovieResults for a given movie ID.
@@ -297,37 +299,20 @@ func (rt *ResultTracker) SnapshotData() ResultSnapshot {
 }
 
 func (rt *ResultTracker) snapshotDataLocked() ResultSnapshot {
+	files := make([]string, len(rt.Files))
+	copy(files, rt.Files)
+	excluded := make(map[string]bool, len(rt.Excluded))
+	maps.Copy(excluded, rt.Excluded)
+	prov := make(map[string]*ProvenanceData, len(rt.Provenance))
+	for k, v := range rt.Provenance {
+		prov[k] = v.Clone()
+	}
 	return ResultSnapshot{
-		Results: rt.cloneResultsLocked(),
-		Files: func() []string {
-			clone := make([]string, len(rt.Files))
-			copy(clone, rt.Files)
-			return clone
-		}(),
-		Excluded: func() map[string]bool {
-			clone := make(map[string]bool, len(rt.Excluded))
-			for k, v := range rt.Excluded {
-				clone[k] = v
-			}
-			return clone
-		}(),
+		Results:       rt.cloneResultsLocked(),
+		Files:         files,
+		Excluded:      excluded,
 		FileMatchInfo: rt.cloneFileMatchInfoLocked(),
-		Provenance: func() map[string]*ProvenanceData {
-			clone := make(map[string]*ProvenanceData, len(rt.Provenance))
-			for k, v := range rt.Provenance {
-				clone[k] = v.Clone()
-			}
-			return clone
-		}(),
-		ResultIDIndex: func() map[string]string {
-			if rt.resultIDIndex == nil {
-				return nil
-			}
-			clone := make(map[string]string, len(rt.resultIDIndex))
-			for k, v := range rt.resultIDIndex {
-				clone[k] = v
-			}
-			return clone
-		}(),
+		Provenance:    prov,
+		ResultIDIndex: maps.Clone(rt.resultIDIndex),
 	}
 }

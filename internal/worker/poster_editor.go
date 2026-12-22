@@ -4,7 +4,9 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"maps"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 
@@ -228,14 +230,8 @@ func (m *LockedMovieOps) legacyDBLegs(ctx context.Context, plan *EditCommitPlan)
 		if err := m.legacyRenames(ctx, plan); err != nil {
 			return err
 		}
-		var err error
-		if plan.RenderDisplayTitle != nil {
-			_, err = database.UpsertWithDisplayTitle(ctx, repo, plan.UpsertMovie, nil, nil, plan.RenderDisplayTitle)
-		} else {
-			_, err = repo.Upsert(ctx, plan.UpsertMovie)
-		}
-		if err != nil {
-			return fmt.Errorf("persist movie update: %w", err)
+		if _, err := upsertPlanMovie(ctx, repo, plan); err != nil {
+			return err
 		}
 	}
 	if plan.MutateMovie != nil && plan.MutateMovieID != "" && repo != nil {
@@ -266,33 +262,7 @@ func (m *LockedMovieOps) legacyRenames(ctx context.Context, plan *EditCommitPlan
 	if actressRepo == nil {
 		return nil
 	}
-	for _, rn := range plan.Renames {
-		existing, err := actressRepo.FindByID(ctx, rn.ID)
-		if err != nil {
-			if database.IsNotFound(err) {
-				continue
-			}
-			return fmt.Errorf("load actress for rename: %w", err)
-		}
-		if existing == nil {
-			continue
-		}
-		namesUnchanged := existing.FirstName == rn.FirstName && existing.LastName == rn.LastName && existing.JapaneseName == rn.JapaneseName
-		thumbChanged := rn.ThumbEdited
-		if namesUnchanged && !thumbChanged {
-			continue
-		}
-		if thumbChanged {
-			if err := actressRepo.RenameIdentityFields(ctx, rn.ID, rn.FirstName, rn.LastName, rn.JapaneseName, rn.ThumbURL); err != nil {
-				return fmt.Errorf("persist actress identity edit: %w", err)
-			}
-			continue
-		}
-		if err := actressRepo.RenameNameFields(ctx, rn.ID, rn.FirstName, rn.LastName, rn.JapaneseName); err != nil {
-			return fmt.Errorf("persist actress name edit: %w", err)
-		}
-	}
-	return nil
+	return applyActressRenames(ctx, actressRepo, plan.Renames, false)
 }
 
 func actressThumbEdited(a models.Actress) bool {
@@ -319,7 +289,7 @@ func (m *LockedMovieOps) evictStalePosterPair(posterID, wpath string) {
 	}
 	dir := poster.TempPosterDir(env.tempDir, env.jobID)
 	failed := false
-	for _, name := range []string{posterID + fullImageSuffix, posterID + jpgExtension} {
+	for _, name := range posterPairNames(posterID) {
 		if err := env.fs.Remove(filepath.Join(dir, name)); err != nil && !errors.Is(err, afero.ErrFileNotFound) {
 			failed = true
 			logging.Warnf("stale poster evict %s: %v (witness kept for startup)", name, err)
@@ -332,20 +302,13 @@ func (m *LockedMovieOps) evictStalePosterPair(posterID, wpath string) {
 	}
 }
 
-// UpdatePosterCrop updates the cropped poster URL and manual crop geometry for the whole family.
-func (m *LockedMovieOps) UpdatePosterCrop(croppedURL string, bounds *models.CropBounds, sourceFull bool) error {
+func (m *LockedMovieOps) mutateAndCommitPoster(ctx context.Context, mutator func(movie *models.Movie), clearRecrop bool, legs func(plan *EditCommitPlan)) error {
 	filePaths, err := m.familyFilePaths()
 	if err != nil {
 		return err
 	}
-	candidates := m.mutateCandidates(filePaths, func(movie *models.Movie) {
-		backupPosterOriginals(movie)
-		movie.Poster.CroppedPosterURL = croppedURL
-		movie.Poster.ShouldCropPoster = false
-		movie.Poster.PosterCropBounds = bounds
-		movie.Poster.PosterCropSourceFull = sourceFull
-	})
-	if resolvesPosterRecrop(croppedURL, bounds, sourceFull) {
+	candidates := m.mutateCandidates(filePaths, mutator)
+	if clearRecrop {
 		for _, candidate := range candidates {
 			clearPosterRecrop(candidate)
 		}
@@ -353,33 +316,33 @@ func (m *LockedMovieOps) UpdatePosterCrop(croppedURL string, bounds *models.Crop
 	if len(candidates) == 0 {
 		return fmt.Errorf("%w: %s", ErrMovieFamilyEmpty, m.movieID)
 	}
-	return m.commitCandidate(context.Background(), candidates, nil, nil)
+	return m.commitCandidate(ctx, candidates, nil, legs)
+}
+
+// UpdatePosterCrop updates the cropped poster URL and manual crop geometry for the whole family.
+func (m *LockedMovieOps) UpdatePosterCrop(croppedURL string, bounds *models.CropBounds, sourceFull bool) error {
+	return m.mutateAndCommitPoster(context.Background(), func(movie *models.Movie) {
+		backupPosterOriginals(movie)
+		movie.Poster.CroppedPosterURL = croppedURL
+		movie.Poster.ShouldCropPoster = false
+		movie.Poster.PosterCropBounds = bounds
+		movie.Poster.PosterCropSourceFull = sourceFull
+	}, resolvesPosterRecrop(croppedURL, bounds, sourceFull), nil)
 }
 
 // UpdatePosterFromURL updates the poster URL + cropped URL for the family and persists the poster change to the movie row.
 func (m *LockedMovieOps) UpdatePosterFromURL(ctx context.Context, posterURL string, croppedURL string) error {
-	filePaths, err := m.familyFilePaths()
-	if err != nil {
-		return err
+	posterID := m.movieID
+	if mr, _ := m.pe.store.FindMovieResultForMovieID(m.movieID); mr != nil && mr.Movie != nil && mr.Movie.ID != "" {
+		posterID = mr.Movie.ID
 	}
-	candidates := m.mutateCandidates(filePaths, func(movie *models.Movie) {
+	return m.mutateAndCommitPoster(ctx, func(movie *models.Movie) {
 		backupPosterOriginals(movie)
 		movie.Poster.PosterURL = posterURL
 		movie.Poster.CroppedPosterURL = croppedURL
 		movie.Poster.ShouldCropPoster = false
 		clearPosterCropGeometry(movie)
-	})
-	for _, candidate := range candidates {
-		clearPosterRecrop(candidate)
-	}
-	if len(candidates) == 0 {
-		return fmt.Errorf("%w: %s", ErrMovieFamilyEmpty, m.movieID)
-	}
-	posterID := m.movieID
-	if mr, _ := m.pe.store.FindMovieResultForMovieID(m.movieID); mr != nil && mr.Movie != nil && mr.Movie.ID != "" {
-		posterID = mr.Movie.ID
-	}
-	return m.commitCandidate(ctx, candidates, nil, func(plan *EditCommitPlan) {
+	}, true, func(plan *EditCommitPlan) {
 		plan.MutateMovieID = posterID
 		plan.MutateMovie = func(mv *models.Movie) {
 			mv.Poster.PosterURL = posterURL
@@ -389,17 +352,32 @@ func (m *LockedMovieOps) UpdatePosterFromURL(ctx context.Context, posterURL stri
 	})
 }
 
-// UpdateMovieFamily applies a whole-movie save to every file in the family.
-func (m *LockedMovieOps) UpdateMovieFamily(ctx context.Context, movie *models.Movie) error {
-	return m.updateMovieFamily(ctx, movie, nil, nil)
-}
-
-func (m *LockedMovieOps) updateMovieFamily(ctx context.Context, movie *models.Movie, guard *ActressEditGuard, render database.DisplayTitleRenderer) error {
+func validateMovieEditInput(movie *models.Movie) error {
 	if movie == nil {
 		return fmt.Errorf("movie is required")
 	}
 	if strings.TrimSpace(movie.ID) == "" {
 		return &EditAdmissionConflictError{Message: "movie ID must not be empty — identity changes belong to rescrape/clear flows"}
+	}
+	return nil
+}
+
+// UpdateMovieFamily applies a whole-movie save to every file in the family.
+func (m *LockedMovieOps) UpdateMovieFamily(ctx context.Context, movie *models.Movie) error {
+	return m.updateMovieFamily(ctx, movie, nil, nil)
+}
+
+func capturePosterBaseline(cur, next *models.Movie) (bool, string, string, bool) {
+	if cur == nil {
+		return false, "", "", false
+	}
+	backupCoverOriginal(cur, next)
+	return true, cur.Poster.PosterURL, cur.Poster.CoverURL, cur.Poster.ShouldCropPoster
+}
+
+func (m *LockedMovieOps) updateMovieFamily(ctx context.Context, movie *models.Movie, guard *ActressEditGuard, render database.DisplayTitleRenderer) error {
+	if err := validateMovieEditInput(movie); err != nil {
+		return err
 	}
 	filePaths, err := m.familyFilePaths()
 	if err != nil {
@@ -409,36 +387,22 @@ func (m *LockedMovieOps) updateMovieFamily(ctx context.Context, movie *models.Mo
 		return err
 	}
 
-	renames := make([]ActressRenamePlan, 0, len(movie.Actresses))
-	for _, a := range movie.Actresses {
-		if (guard != nil && guard.PreserveCurrent) || a.ID == 0 {
-			continue
-		}
-		renames = append(renames, ActressRenamePlan{ID: a.ID, FirstName: a.FirstName, LastName: a.LastName, JapaneseName: a.JapaneseName, ThumbURL: a.ThumbURL, ThumbEdited: actressThumbEdited(a)})
-	}
+	renames := actressRenamePlans(movie.Actresses, guard != nil && guard.PreserveCurrent)
 
+	firstRes := fileFirstMovieResult(m, filePaths)
 	var have bool
 	var curPosterURL, curCoverURL string
 	var curShouldCrop bool
-	for _, fp := range filePaths {
-		cur, err := m.pe.store.GetMovieResult(fp)
-		if err != nil || cur == nil || cur.Movie == nil {
-			continue
-		}
+	if firstRes != nil {
 		if movie.Poster.OriginalPosterURL == "" && movie.Poster.OriginalShouldCropPoster == nil {
-			movie.Poster.OriginalPosterURL = cur.Movie.Poster.OriginalPosterURL
-			movie.Poster.OriginalCroppedPosterURL = cur.Movie.Poster.OriginalCroppedPosterURL
-			movie.Poster.OriginalShouldCropPoster = cur.Movie.Poster.OriginalShouldCropPoster
+			movie.Poster.OriginalPosterURL = firstRes.Movie.Poster.OriginalPosterURL
+			movie.Poster.OriginalCroppedPosterURL = firstRes.Movie.Poster.OriginalCroppedPosterURL
+			movie.Poster.OriginalShouldCropPoster = firstRes.Movie.Poster.OriginalShouldCropPoster
 		}
-		backupCoverOriginal(cur.Movie, movie)
-		if movie.ContentID == "" && cur.Movie.ContentID != "" {
-			movie.ContentID = cur.Movie.ContentID
+		if movie.ContentID == "" && firstRes.Movie.ContentID != "" {
+			movie.ContentID = firstRes.Movie.ContentID
 		}
-		have = true
-		curPosterURL = cur.Movie.Poster.PosterURL
-		curCoverURL = cur.Movie.Poster.CoverURL
-		curShouldCrop = cur.Movie.Poster.ShouldCropPoster
-		break
+		have, curPosterURL, curCoverURL, curShouldCrop = capturePosterBaseline(firstRes.Movie, movie)
 	}
 	if !m.resolveRecrop || movie.Poster.PosterCropBounds == nil {
 		sanitizePosterCropGeometry(movie, have, curPosterURL, curCoverURL, curShouldCrop)
@@ -451,27 +415,24 @@ func (m *LockedMovieOps) updateMovieFamily(ctx context.Context, movie *models.Mo
 	canonicalOldPosterID := m.movieID
 	prevRevision := uint64(0)
 	ownerResultID := ""
-	if res := fileFirstMovieResult(m, filePaths); res != nil && res.Movie != nil && res.Movie.ID != "" {
-		canonicalOldPosterID = res.Movie.ID
-		prevRevision = res.Revision
-		ownerResultID = res.ResultID
+	if firstRes != nil && firstRes.Movie.ID != "" {
+		canonicalOldPosterID = firstRes.Movie.ID
+		prevRevision = firstRes.Revision
+		ownerResultID = firstRes.ResultID
 	}
 	sourceChanged := have && effectivePosterSourceOf(movie.Poster.PosterURL, movie.Poster.CoverURL) != effectivePosterSourceOf(curPosterURL, curCoverURL)
-	if movie != nil {
-		newID := strings.TrimSpace(movie.ID)
-		if newID != "" && !poster.IsSafePosterFileID(newID) {
-			return &EditAdmissionConflictError{Message: fmt.Sprintf("movie ID %q is not a safe file name for rekey relocation", newID)}
-		}
-		movie.ID = newID
+	newID := strings.TrimSpace(movie.ID)
+	if !poster.IsSafePosterFileID(newID) {
+		return &EditAdmissionConflictError{Message: fmt.Sprintf("movie ID %q is not a safe file name for rekey relocation", newID)}
 	}
+	movie.ID = newID
 	stalePosterID := ""
 	if sourceChanged {
+		stalePosterID = m.movieID
 		if mr, _ := m.pe.store.FindMovieResultForMovieID(m.movieID); mr != nil && mr.Movie != nil && mr.Movie.ID != "" {
 			stalePosterID = mr.Movie.ID
-		} else {
-			stalePosterID = m.movieID
 		}
-		if movie != nil && movie.Poster.CroppedPosterURL != "" && movie.Poster.PosterCropBounds == nil {
+		if movie.Poster.CroppedPosterURL != "" && movie.Poster.PosterCropBounds == nil {
 			movie.Poster.CroppedPosterURL = ""
 		}
 	}
@@ -486,94 +447,84 @@ func (m *LockedMovieOps) updateMovieFamily(ctx context.Context, movie *models.Mo
 		cand.Movie = movie
 		retainMovieAlias(cand, movie.ID)
 	}
+	env := m.pe.currentEnv()
 	canonicalPairSafe := poster.IsSafePosterFileID(canonicalOldPosterID)
 	if !canonicalPairSafe {
 		logging.Warnf("poster rekey relocation skipped: stored canonical ID %q is not a safe file name", canonicalOldPosterID)
 	}
-	if err := posterWitnessFence(m.pe.currentEnv(), canonicalOldPosterID); err != nil {
+	if err := posterWitnessFence(env, canonicalOldPosterID); err != nil {
 		return err
 	}
 	var relocatedPosterPair []struct{ src, dst string }
-	relocatedNewID, relocatedJobID := "", ""
-	rekeyWitnessPath := ""
+	relocatedNewID, relocatedJobID, rekeyWitnessPath := "", "", ""
 	trOld := strings.TrimSpace(canonicalOldPosterID)
-	relocateArmed := func(env *posterEditEnv, dir, newID string) bool {
+	relocateArmed := func(dir string) bool {
 		if strings.EqualFold(newID, trOld) {
 			ciProbe := env.ciProbe
 			if ciProbe == nil {
 				ciProbe = fscase.NewFSCaseCache(env.fs).IsCaseInsensitive
 			}
-			if ciProbe(dir) {
-				return false
-			}
+			return !ciProbe(dir)
 		}
 		return true
 	}
-	if newID := strings.TrimSpace(movie.ID); newID != "" && canonicalPairSafe && newID != trOld {
-		if env := m.pe.currentEnv(); env != nil && env.fs != nil && env.tempDir != "" && env.jobID != "" {
-			dir := filepath.Join(env.tempDir, "posters", env.jobID)
-			if relocateArmed(env, dir, newID) {
-				witnessPath := filepath.Join(dir, poster.RekeyWitnessPrefix+canonicalOldPosterID+witnessJSONExt)
-				if hit, derr := poster.HasPendingRekeyWitness(env.fs, dir, newID); derr != nil {
-					return fmt.Errorf("poster rekey destination check: %w", derr)
-				} else if hit {
-					return &EditAdmissionConflictError{Message: fmt.Sprintf("poster rekey destination %s has an unresolved witness — restart to reconcile", newID)}
+	if newID != "" && canonicalPairSafe && newID != trOld {
+		if fs, dir, ok := envPosterDir(env); ok && relocateArmed(dir) {
+			witnessPath := filepath.Join(dir, poster.RekeyWitnessPrefix+canonicalOldPosterID+witnessJSONExt)
+			if hit, derr := poster.HasPendingRekeyWitness(fs, dir, newID); derr != nil {
+				return fmt.Errorf("poster rekey destination check: %w", derr)
+			} else if hit {
+				return &EditAdmissionConflictError{Message: fmt.Sprintf("poster rekey destination %s has an unresolved witness — restart to reconcile", newID)}
+			}
+			for _, sib := range m.pe.store.SnapshotData().Results {
+				if sib == nil || sib.Movie == nil || !strings.EqualFold(strings.TrimSpace(sib.Movie.ID), canonicalOldPosterID) {
+					continue
 				}
-				for _, sib := range m.pe.store.SnapshotData().Results {
-					if sib == nil || sib.Movie == nil || !strings.EqualFold(strings.TrimSpace(sib.Movie.ID), canonicalOldPosterID) {
-						continue
-					}
-					famAlias := strings.TrimSpace(sib.FileMatchInfo.MovieID)
-					if famAlias == "" || strings.EqualFold(famAlias, m.movieID) {
-						continue
-					}
+				if famAlias := strings.TrimSpace(sib.FileMatchInfo.MovieID); famAlias != "" && !strings.EqualFold(famAlias, m.movieID) {
 					return &EditAdmissionConflictError{Message: fmt.Sprintf("poster pair %s is shared with family %s — rekey refused while a sibling references it", canonicalOldPosterID, famAlias)}
 				}
-				inFlight2, bErr2 := poster.HasParkedRescrapeConflict(env.fs, dir, newID)
-				if bErr2 != nil {
-					return fmt.Errorf("poster rekey backup-scan %s: %w", dir, bErr2)
-				}
-				if inFlight2 {
-					return &EditAdmissionConflictError{Message: fmt.Sprintf("poster rekey target %s has an in-flight rescrape — retry after it completes", newID)}
-				}
-				if err := env.fs.MkdirAll(dir, 0o755); err != nil {
-					return fmt.Errorf("poster rekey witness dir %s: %w", dir, err)
-				}
-				if err := poster.WriteWitnessAtomic(env.fs, witnessPath, "poster rekey witness", poster.RekeyWitness{OldID: canonicalOldPosterID, NewID: newID, PrevRevision: prevRevision, ResultID: ownerResultID}); err != nil {
-					return err
-				}
-				rekeyWitnessPath = witnessPath
-				failedErr := error(nil)
-				for _, suffix := range []string{fullImageSuffix, jpgExtension} {
-					src := filepath.Join(dir, canonicalOldPosterID+suffix)
-					dst := filepath.Join(dir, newID+suffix)
-					if _, err := env.fs.Stat(src); err != nil {
-						if errors.Is(err, afero.ErrFileNotFound) {
-							continue
-						}
-						failedErr = fmt.Errorf("poster rekey source stat %s: %w", src, err)
-						break
+			}
+			if inFlight2, bErr2 := poster.HasParkedRescrapeConflict(fs, dir, newID); bErr2 != nil {
+				return fmt.Errorf("poster rekey backup-scan %s: %w", dir, bErr2)
+			} else if inFlight2 {
+				return &EditAdmissionConflictError{Message: fmt.Sprintf("poster rekey target %s has an in-flight rescrape — retry after it completes", newID)}
+			}
+			if err := fs.MkdirAll(dir, 0o755); err != nil {
+				return fmt.Errorf("poster rekey witness dir %s: %w", dir, err)
+			}
+			if err := poster.WriteWitnessAtomic(fs, witnessPath, "poster rekey witness", poster.RekeyWitness{OldID: canonicalOldPosterID, NewID: newID, PrevRevision: prevRevision, ResultID: ownerResultID}); err != nil {
+				return err
+			}
+			rekeyWitnessPath = witnessPath
+			var failedErr error
+			for _, suffix := range []string{fullImageSuffix, jpgExtension} {
+				src, dst := filepath.Join(dir, canonicalOldPosterID+suffix), filepath.Join(dir, newID+suffix)
+				if _, err := fs.Stat(src); err != nil {
+					if errors.Is(err, afero.ErrFileNotFound) {
+						continue
 					}
-					if _, err := env.fs.Stat(dst); err == nil {
-						failedErr = fmt.Errorf("poster target %s already exists", dst)
-						break
-					} else if !errors.Is(err, afero.ErrFileNotFound) {
-						failedErr = fmt.Errorf("poster rekey target stat %s: %w", dst, err)
-						break
-					}
-					if err := env.fs.Rename(src, dst); err != nil {
-						failedErr = fmt.Errorf("poster rekey move %s→%s: %w", src, dst, err)
-						break
-					}
-					relocatedPosterPair = append(relocatedPosterPair, struct{ src, dst string }{src, dst})
+					failedErr = fmt.Errorf("poster rekey source stat %s: %w", src, err)
+					break
 				}
-				if failedErr != nil {
-					rollbackRelocatedPosterPair(env, relocatedPosterPair, witnessPath)
-					return failedErr
+				if _, err := fs.Stat(dst); err == nil {
+					failedErr = fmt.Errorf("poster target %s already exists", dst)
+					break
+				} else if !errors.Is(err, afero.ErrFileNotFound) {
+					failedErr = fmt.Errorf("poster rekey target stat %s: %w", dst, err)
+					break
 				}
-				if len(relocatedPosterPair) > 0 {
-					relocatedNewID, relocatedJobID = newID, env.jobID
+				if err := fs.Rename(src, dst); err != nil {
+					failedErr = fmt.Errorf("poster rekey move %s→%s: %w", src, dst, err)
+					break
 				}
+				relocatedPosterPair = append(relocatedPosterPair, struct{ src, dst string }{src, dst})
+			}
+			if failedErr != nil {
+				rollbackRelocatedPosterPair(env, relocatedPosterPair, witnessPath)
+				return failedErr
+			}
+			if len(relocatedPosterPair) > 0 {
+				relocatedNewID, relocatedJobID = newID, env.jobID
 			}
 		}
 	}
@@ -583,14 +534,13 @@ func (m *LockedMovieOps) updateMovieFamily(ctx context.Context, movie *models.Mo
 	}
 
 	evictWitnessPath := ""
+	evictTarget := stalePosterID
+	if len(relocatedPosterPair) > 0 && movie.ID != "" {
+		evictTarget = movie.ID
+	}
 	if stalePosterID != "" {
-		if env := m.pe.currentEnv(); env != nil && env.fs != nil && env.tempDir != "" && env.jobID != "" {
-			dir := filepath.Join(env.tempDir, "posters", env.jobID)
-			evictID := stalePosterID
-			if len(relocatedPosterPair) > 0 && strings.TrimSpace(movie.ID) != "" {
-				evictID = strings.TrimSpace(movie.ID)
-			}
-			evictWitnessPath, err = writeEvictWitness(env.fs, dir, evictID, effectivePosterSourceOf(movie.Poster.PosterURL, movie.Poster.CoverURL), filePaths[0])
+		if fs, dir, ok := envPosterDir(env); ok {
+			evictWitnessPath, err = writeEvictWitness(fs, dir, evictTarget, effectivePosterSourceOf(movie.Poster.PosterURL, movie.Poster.CoverURL), filePaths[0])
 			if err != nil {
 				rollbackRelocatedPosterPair(env, relocatedPosterPair, rekeyWitnessPath)
 				return fmt.Errorf("stale poster eviction witness %s: %w", evictWitnessPath, err)
@@ -608,30 +558,22 @@ func (m *LockedMovieOps) updateMovieFamily(ctx context.Context, movie *models.Mo
 			}
 		}
 	})
-	if err != nil && evictWitnessPath != "" {
-		if env := m.pe.currentEnv(); env != nil && env.fs != nil {
+	if err != nil {
+		if evictWitnessPath != "" && env != nil && env.fs != nil {
 			sweepEvictionWitness(env.fs, evictWitnessPath)
 		}
-	}
-	if err != nil && (len(relocatedPosterPair) > 0 || rekeyWitnessPath != "") {
-		rollbackRelocatedPosterPair(m.pe.currentEnv(), relocatedPosterPair, rekeyWitnessPath)
+		if len(relocatedPosterPair) > 0 || rekeyWitnessPath != "" {
+			rollbackRelocatedPosterPair(env, relocatedPosterPair, rekeyWitnessPath)
+		}
 		return err
 	}
-	if err == nil && rekeyWitnessPath != "" {
-		if env := m.pe.currentEnv(); env != nil && env.fs != nil {
-			if rmErr := poster.RemoveWitnessWithRetry(env.fs, rekeyWitnessPath); rmErr != nil && !errors.Is(rmErr, afero.ErrFileNotFound) {
-				logging.Warnf("poster rekey witness sweep %s: %v", rekeyWitnessPath, rmErr)
-			}
-		}
+	if rekeyWitnessPath != "" && env != nil && env.fs != nil {
+		sweepRekeyWitness(env.fs, rekeyWitnessPath)
 	}
-	if err == nil && stalePosterID != "" {
-		evictTarget := stalePosterID
-		if len(relocatedPosterPair) > 0 && strings.TrimSpace(movie.ID) != "" {
-			evictTarget = strings.TrimSpace(movie.ID)
-		}
+	if stalePosterID != "" {
 		m.evictStalePosterPair(evictTarget, evictWitnessPath)
 	}
-	return err
+	return nil
 }
 
 func rollbackRelocatedPosterPair(env *posterEditEnv, relocated []struct{ src, dst string }, witnessPath string) {
@@ -646,9 +588,7 @@ func rollbackRelocatedPosterPair(env *posterEditEnv, relocated []struct{ src, ds
 		}
 	}
 	if rollbackComplete && witnessPath != "" {
-		if rmErr := poster.RemoveWitnessWithRetry(env.fs, witnessPath); rmErr != nil && !errors.Is(rmErr, afero.ErrFileNotFound) {
-			logging.Warnf("poster rekey witness sweep %s: %v", witnessPath, rmErr)
-		}
+		sweepRekeyWitness(env.fs, witnessPath)
 	}
 }
 
@@ -679,7 +619,8 @@ func (m *LockedMovieOps) ApplyFieldOverride(ctx context.Context, resultID, field
 
 	stalePosterID := ""
 	evictWitnessPath := ""
-	if effectivePosterSourceOf(movie.Poster.PosterURL, movie.Poster.CoverURL) != effectivePosterSourceOf(result.Movie.Poster.PosterURL, result.Movie.Poster.CoverURL) {
+	overrideChangedSource := effectivePosterSourceOf(movie.Poster.PosterURL, movie.Poster.CoverURL) != effectivePosterSourceOf(result.Movie.Poster.PosterURL, result.Movie.Poster.CoverURL)
+	if overrideChangedSource {
 		stalePosterID = strings.TrimSpace(result.Movie.ID)
 		if stalePosterID == "" {
 			stalePosterID = m.movieID
@@ -690,33 +631,21 @@ func (m *LockedMovieOps) ApplyFieldOverride(ctx context.Context, resultID, field
 		}
 		if stalePosterID != "" && m.pe.store != nil {
 			oldEffective := effectivePosterSourceOf(result.Movie.Poster.PosterURL, result.Movie.Poster.CoverURL)
-			snap := m.pe.store.SnapshotData()
-			bysider := ""
-			for fp, row := range snap.Results {
+			for fp, row := range m.pe.store.SnapshotData().Results {
 				if fp == filePath || row == nil || row.Movie == nil {
 					continue
 				}
-				rowID := strings.TrimSpace(row.Movie.ID)
-				if rowID == "" {
-					rowID = strings.TrimSpace(row.FileMatchInfo.MovieID)
-				}
-				if !strings.EqualFold(rowID, stalePosterID) {
-					continue
-				}
-				if effectivePosterSourceOf(row.Movie.Poster.PosterURL, row.Movie.Poster.CoverURL) == oldEffective {
-					bysider = fp
+				if strings.EqualFold(effectiveResultMovieID(row), stalePosterID) &&
+					effectivePosterSourceOf(row.Movie.Poster.PosterURL, row.Movie.Poster.CoverURL) == oldEffective {
+					logging.Infof("override source-change eviction skipped for %s: %s still uses the old source", stalePosterID, fp)
+					stalePosterID = ""
 					break
 				}
 			}
-			if bysider != "" {
-				logging.Infof("override source-change eviction skipped for %s: %s still uses the old source", stalePosterID, bysider)
-				stalePosterID = ""
-			}
 		}
 		if stalePosterID != "" {
-			if env := m.pe.currentEnv(); env != nil && env.fs != nil && env.tempDir != "" && env.jobID != "" {
-				dir := filepath.Join(env.tempDir, "posters", env.jobID)
-				wp, werr := writeEvictWitness(env.fs, dir, stalePosterID, effectivePosterSourceOf(movie.Poster.PosterURL, movie.Poster.CoverURL), filePath)
+			if fs, dir, ok := envPosterDir(m.pe.currentEnv()); ok {
+				wp, werr := writeEvictWitness(fs, dir, stalePosterID, effectivePosterSourceOf(movie.Poster.PosterURL, movie.Poster.CoverURL), filePath)
 				if werr != nil {
 					return nil, nil, fmt.Errorf("stale poster eviction witness %s: %w", wp, werr)
 				}
@@ -728,7 +657,6 @@ func (m *LockedMovieOps) ApplyFieldOverride(ctx context.Context, resultID, field
 	cand := result.Clone()
 	cand.Movie = movie
 	retainMovieAlias(cand, movie.ID)
-	overrideChangedSource := effectivePosterSourceOf(movie.Poster.PosterURL, movie.Poster.CoverURL) != effectivePosterSourceOf(result.Movie.Poster.PosterURL, result.Movie.Poster.CoverURL)
 	overrideChangedIntent := movie.Poster.ShouldCropPoster != result.Movie.Poster.ShouldCropPoster
 	if overrideChangedSource || overrideChangedIntent {
 		clearPosterRecrop(cand)
@@ -736,13 +664,7 @@ func (m *LockedMovieOps) ApplyFieldOverride(ctx context.Context, resultID, field
 	cand.Revision = result.Revision + 1
 	candidates := map[string]*resultstore.MovieResult{filePath: cand}
 
-	renames := make([]ActressRenamePlan, 0, len(movie.Actresses))
-	for _, a := range movie.Actresses {
-		if a.ID == 0 {
-			continue
-		}
-		renames = append(renames, ActressRenamePlan{ID: a.ID, FirstName: a.FirstName, LastName: a.LastName, JapaneseName: a.JapaneseName, ThumbURL: a.ThumbURL, ThumbEdited: actressThumbEdited(a)})
-	}
+	renames := actressRenamePlans(movie.Actresses, false)
 	if err := m.commitCandidate(ctx, candidates, map[string]*resultstore.ProvenanceData{filePath: prov}, func(plan *EditCommitPlan) {
 		plan.UpsertMovie = movie
 		plan.Renames = renames
@@ -791,6 +713,21 @@ func allExcludedTerminal(lc *JobLifecycle, excluded map[string]bool, store resul
 	return true
 }
 
+func cancelIfAllExcluded(lc *JobLifecycle, store resultstore.Store, includeMarkerFlip bool) bool {
+	if lc == nil || !store.IsAllExcluded() {
+		return false
+	}
+	lc.mu.RLock()
+	markerFlipped := includeMarkerFlip && lc.Status == models.JobStatusCancelled && !lc.cancelled
+	status := lc.Status
+	lc.mu.RUnlock()
+	if status == models.JobStatusPending || status == models.JobStatusRunning || markerFlipped {
+		lc.Cancel()
+		return true
+	}
+	return false
+}
+
 // ExcludeFamily marks every file of the family excluded and auto-cancels the job when nothing remains (legacy ExcludeFile semantics, family-scoped).
 func (m *LockedMovieOps) ExcludeFamily(ctx context.Context) error {
 	filePaths, err := m.familyFilePaths()
@@ -804,24 +741,10 @@ func (m *LockedMovieOps) ExcludeFamily(ctx context.Context) error {
 		}
 	}
 	cancelIfAll := func() bool {
-		var lc *JobLifecycle
-		if env != nil {
-			lc = env.lifecycle
-		}
-		if lc == nil {
+		if env == nil {
 			return false
 		}
-		if m.pe.store.IsAllExcluded() {
-			lc.mu.RLock()
-			markerFlipped := lc.Status == models.JobStatusCancelled && !lc.cancelled
-			lc.mu.RUnlock()
-			status := lc.GetJobStatus()
-			if status == models.JobStatusPending || status == models.JobStatusRunning || markerFlipped {
-				lc.Cancel()
-				return true
-			}
-		}
-		return false
+		return cancelIfAllExcluded(env.lifecycle, m.pe.store, true)
 	}
 	if env != nil && env.committer != nil && env.envelope != nil {
 		err := env.committer.Commit(ctx, &EditCommitPlan{
@@ -864,10 +787,9 @@ func (m *LockedMovieOps) ExcludeFamily(ctx context.Context) error {
 }
 
 func (m *LockedMovieOps) excludedSnapshot(filePaths []string) map[string]bool {
-	excluded := map[string]bool{}
-	for k, v := range m.pe.store.SnapshotData().Excluded {
-		excluded[k] = v
-	}
+	snapExcluded := m.pe.store.SnapshotData().Excluded
+	excluded := make(map[string]bool, len(snapExcluded)+len(filePaths))
+	maps.Copy(excluded, snapExcluded)
 	for _, fp := range filePaths {
 		excluded[fp] = true
 	}
@@ -913,19 +835,10 @@ func (m *LockedMovieOps) rejectIdentityChangeLocked(filePaths []string, movie *m
 }
 
 func (m *LockedMovieOps) updateMovieSingleLocked(ctx context.Context, filePath string, movie *models.Movie) error {
-	if movie == nil {
-		return fmt.Errorf("movie is required")
+	if err := validateMovieEditInput(movie); err != nil {
+		return err
 	}
-	if strings.TrimSpace(movie.ID) == "" {
-		return &EditAdmissionConflictError{Message: "movie ID must not be empty — identity changes belong to rescrape/clear flows"}
-	}
-	renames := make([]ActressRenamePlan, 0, len(movie.Actresses))
-	for _, a := range movie.Actresses {
-		if a.ID == 0 {
-			continue
-		}
-		renames = append(renames, ActressRenamePlan{ID: a.ID, FirstName: a.FirstName, LastName: a.LastName, JapaneseName: a.JapaneseName, ThumbURL: a.ThumbURL, ThumbEdited: actressThumbEdited(a)})
-	}
+	renames := actressRenamePlans(movie.Actresses, false)
 	current, err := m.pe.store.GetMovieResult(filePath)
 	if err != nil || current == nil {
 		return fmt.Errorf("%w: %s", ErrMovieFamilyEmpty, filePath)
@@ -941,16 +854,7 @@ func (m *LockedMovieOps) updateMovieSingleLocked(ctx context.Context, filePath s
 			return err
 		}
 	}
-	backupCoverOriginal(current.Movie, movie)
-	var have bool
-	var curPosterURL, curCoverURL string
-	var curShouldCrop bool
-	if current.Movie != nil {
-		have = true
-		curPosterURL = current.Movie.Poster.PosterURL
-		curCoverURL = current.Movie.Poster.CoverURL
-		curShouldCrop = current.Movie.Poster.ShouldCropPoster
-	}
+	have, curPosterURL, curCoverURL, curShouldCrop := capturePosterBaseline(current.Movie, movie)
 	sanitizePosterCropGeometry(movie, have, curPosterURL, curCoverURL, curShouldCrop)
 	cand := current.Clone()
 	cand.Movie = movie
@@ -993,16 +897,10 @@ func validateActressEdit(ctx context.Context, u database.EditUnit, movie *models
 		contentID = strings.TrimSpace(movie.ID)
 	}
 	current, err := u.Movies.FindByContentID(ctx, contentID)
-	if err != nil {
-		if database.IsNotFound(err) {
-			if guard.KnownPersisted {
-				return &EditAdmissionConflictError{Message: "persisted movie missing in database; refresh and retry"}
-			}
-			return nil
-		}
+	if err != nil && !database.IsNotFound(err) {
 		return err
 	}
-	if current == nil {
+	if err != nil || current == nil {
 		if guard.KnownPersisted {
 			return &EditAdmissionConflictError{Message: "persisted movie missing in database; refresh and retry"}
 		}
@@ -1046,35 +944,28 @@ func (pe *PosterEditor) UpdateMovieFamilyWithEcho(ctx context.Context, movieID, 
 	var echoRev *uint64
 	var echoFam map[string]uint64
 	err := pe.withKeyedSection(movieID, movie, func(m *LockedMovieOps) error {
-		if cur, _, ok := m.pe.store.GetFileResultByResultID(resultID); ok && cur != nil {
-			curFam := strings.TrimSpace(cur.FileMatchInfo.MovieID)
-			if curFam == "" && cur.Movie != nil {
-				curFam = strings.TrimSpace(cur.Movie.ID)
-			}
-			if curFam != "" && !strings.EqualFold(curFam, strings.TrimSpace(movieID)) {
+		cur, _, curFound := m.pe.store.GetFileResultByResultID(resultID)
+		if curFound && cur != nil {
+			if curFam := effectiveFamilyMovieID(cur); curFam != "" && !strings.EqualFold(curFam, strings.TrimSpace(movieID)) {
 				return &EditAdmissionConflictError{Message: fmt.Sprintf("result %s moved to family %s during save; retry", resultID, curFam)}
 			}
 		}
 		if opts.PreserveCachedActresses {
 			opts.ActressEditGuard = &ActressEditGuard{PreserveCurrent: true}
 		}
-		if opts.ActressEditGuard != nil {
-			if cur, _, ok := m.pe.store.GetFileResultByResultID(resultID); ok && cur != nil {
-				opts.ActressEditGuard.KnownPersisted = cur.PersistedMovie
-			}
+		if opts.ActressEditGuard != nil && curFound && cur != nil {
+			opts.ActressEditGuard.KnownPersisted = cur.PersistedMovie
 		}
-		if opts.ExpectedResultRevision != nil {
-			if cur, _, ok := m.pe.store.GetFileResultByResultID(resultID); ok && cur.Revision != *opts.ExpectedResultRevision {
-				return &EditAdmissionConflictError{Message: fmt.Sprintf("result revision stale: expected %d, found %d", *opts.ExpectedResultRevision, cur.Revision)}
-			}
+		if opts.ExpectedResultRevision != nil && curFound && cur.Revision != *opts.ExpectedResultRevision {
+			return &EditAdmissionConflictError{Message: fmt.Sprintf("result revision stale: expected %d, found %d", *opts.ExpectedResultRevision, cur.Revision)}
 		}
 		for rid, expected := range opts.ExpectedResultRevisions {
-			cur, _, ok := m.pe.store.GetFileResultByResultID(rid)
-			if !ok || cur == nil {
+			r, _, ok := m.pe.store.GetFileResultByResultID(rid)
+			if !ok || r == nil {
 				return &EditAdmissionConflictError{Message: fmt.Sprintf("result %s vanished for CAS check", rid)}
 			}
-			if cur.Revision != expected {
-				return &EditAdmissionConflictError{Message: fmt.Sprintf("result %s revision stale: expected %d, found %d", rid, expected, cur.Revision)}
+			if r.Revision != expected {
+				return &EditAdmissionConflictError{Message: fmt.Sprintf("result %s revision stale: expected %d, found %d", rid, expected, r.Revision)}
 			}
 		}
 		if opts.ExpectedResultRevision != nil || len(opts.ExpectedResultRevisions) > 0 {
@@ -1089,23 +980,21 @@ func (pe *PosterEditor) UpdateMovieFamilyWithEcho(ctx context.Context, movieID, 
 				guardSet[rid] = struct{}{}
 			}
 			for _, fp := range m.pe.store.FindFilePathsForMovieID(strings.TrimSpace(movieID)) {
-				cur, gerr := m.pe.store.GetMovieResult(fp)
-				if gerr != nil || cur == nil || cur.ResultID == "" {
+				r, gerr := m.pe.store.GetMovieResult(fp)
+				if gerr != nil || r == nil || r.ResultID == "" {
 					continue
 				}
-				if _, ok := guardSet[cur.ResultID]; !ok {
-					return &EditAdmissionConflictError{Message: fmt.Sprintf("result set of family %s changed during save (unexpected member %s); retry", movieID, cur.ResultID)}
+				if _, ok := guardSet[r.ResultID]; !ok {
+					return &EditAdmissionConflictError{Message: fmt.Sprintf("result set of family %s changed during save (unexpected member %s); retry", movieID, r.ResultID)}
 				}
 			}
 		}
 		m.resolveRecrop = !opts.CarryCropGeometry && movie != nil && resolvesPosterRecrop("", movie.Poster.PosterCropBounds, movie.Poster.PosterCropSourceFull)
-		if opts.CarryCropGeometry && movie != nil && movie.Poster.PosterCropBounds == nil {
-			if cur, _, ok := m.pe.store.GetFileResultByResultID(resultID); ok && cur.Movie != nil {
-				if stored := cur.Movie.Poster.PosterCropBounds; stored != nil {
-					b := *stored
-					movie.Poster.PosterCropBounds = &b
-					movie.Poster.PosterCropSourceFull = cur.Movie.Poster.PosterCropSourceFull
-				}
+		if opts.CarryCropGeometry && movie != nil && movie.Poster.PosterCropBounds == nil && curFound && cur.Movie != nil {
+			if stored := cur.Movie.Poster.PosterCropBounds; stored != nil {
+				b := *stored
+				movie.Poster.PosterCropBounds = &b
+				movie.Poster.PosterCropSourceFull = cur.Movie.Poster.PosterCropSourceFull
 			}
 		}
 		if opts.PreserveCachedActresses {
@@ -1113,10 +1002,8 @@ func (pe *PosterEditor) UpdateMovieFamilyWithEcho(ctx context.Context, movieID, 
 			found := false
 			if repo := m.pe.currentMovieRepo(); repo != nil {
 				contentID := strings.TrimSpace(movie.ContentID)
-				if contentID == "" {
-					if current, _, ok := m.pe.store.GetFileResultByResultID(resultID); ok && current != nil && current.Movie != nil {
-						contentID = strings.TrimSpace(current.Movie.ContentID)
-					}
+				if contentID == "" && curFound && cur != nil && cur.Movie != nil {
+					contentID = strings.TrimSpace(cur.Movie.ContentID)
 				}
 				if contentID == "" {
 					contentID = strings.TrimSpace(movie.ID)
@@ -1129,15 +1016,12 @@ func (pe *PosterEditor) UpdateMovieFamilyWithEcho(ctx context.Context, movieID, 
 					return readErr
 				}
 			}
-			if !found {
-				if current, _, ok := m.pe.store.GetFileResultByResultID(resultID); ok && current != nil && current.Movie != nil {
-					authoritative = current.Movie.Actresses
-					found = true
-				}
+			if !found && curFound && cur != nil && cur.Movie != nil {
+				authoritative = cur.Movie.Actresses
+				found = true
 			}
 			if found {
-				movie.Actresses = make([]models.Actress, len(authoritative))
-				copy(movie.Actresses, authoritative)
+				movie.Actresses = slices.Clone(authoritative)
 			}
 		}
 		if err := m.updateMovieFamily(ctx, movie, opts.ActressEditGuard, opts.RenderDisplayTitle); err != nil {
@@ -1146,11 +1030,7 @@ func (pe *PosterEditor) UpdateMovieFamilyWithEcho(ctx context.Context, movieID, 
 		if stored, _, ok := m.pe.store.GetFileResultByResultID(resultID); ok && stored != nil {
 			rv := stored.Revision
 			echoRev = &rv
-			famID := strings.TrimSpace(stored.FileMatchInfo.MovieID)
-			if famID == "" && stored.Movie != nil {
-				famID = strings.TrimSpace(stored.Movie.ID)
-			}
-			echoFam = m.pe.family().Snapshot(famID)
+			echoFam = m.pe.family().Snapshot(effectiveFamilyMovieID(stored))
 		}
 		return nil
 	})
@@ -1180,16 +1060,8 @@ func (pe *PosterEditor) UpdateMovieSingle(ctx context.Context, filePath string, 
 // ExcludeFile marks a file as excluded and cancels the job if all files are excluded while Pending or Running.
 func (pe *PosterEditor) ExcludeFile(filePath string) {
 	pe.store.MarkExcluded(filePath)
-	env := pe.currentEnv()
-	if env == nil || env.lifecycle == nil {
-		return
-	}
-	env.lifecycle.mu.RLock()
-	status := env.lifecycle.Status
-	env.lifecycle.mu.RUnlock()
-	if pe.store.IsAllExcluded() &&
-		(status == models.JobStatusPending || status == models.JobStatusRunning) {
-		env.lifecycle.Cancel()
+	if env := pe.currentEnv(); env != nil {
+		cancelIfAllExcluded(env.lifecycle, pe.store, false)
 	}
 }
 
