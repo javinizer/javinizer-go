@@ -32,14 +32,17 @@ func TestDedupHelpers_Coverage(t *testing.T) {
 	})
 
 	t.Run("revert log invalid opID edge branches", func(t *testing.T) {
-		rl := &dbRevertLog{}
+		rl := &dbRevertLog{repo: &dedupMockBatchOpRepo{}}
 		err := rl.FinalizeDeleteIntentCopyDigest(ctx, "not-a-num", "", "")
 		require.Error(t, err)
 		err = rl.RecordMoveIntent(ctx, "not-a-num", "", "")
 		require.Error(t, err)
 		require.NoError(t, rl.RecordDeleteIntent(ctx, "1", nil))
+		rl.CaptureSnapshot(ctx, "", ApplyCmd{})
 		rl.CaptureSnapshot(ctx, "", ApplyCmd{Movie: &models.Movie{ID: "ABC-1"}})
 		rl.CaptureSnapshot(ctx, "not-a-num", ApplyCmd{Movie: &models.Movie{ID: "ABC-1"}})
+		_, err = rl.mergeJournalInTx(ctx, 1, "1", "test", "", "")
+		require.Error(t, err)
 	})
 
 	t.Run("scrape orchestrator persists translation output", func(t *testing.T) {
@@ -68,4 +71,12 @@ type dedupMockMovieRepo struct {
 func (m *dedupMockMovieRepo) UpsertWithTranslations(_ context.Context, movie *models.Movie, _ []models.GenreTranslationData, _ []models.ActressTranslationData) (*models.Movie, error) {
 	m.upserted = movie
 	return movie, nil
+}
+
+type dedupMockBatchOpRepo struct {
+	database.BatchFileOperationRepositoryInterface
+}
+
+func (*dedupMockBatchOpRepo) UpdateJournalInTx(context.Context, uint, database.JournalUpdateFn) error {
+	return database.ErrNotFound
 }
