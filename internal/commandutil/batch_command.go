@@ -192,6 +192,21 @@ func hasAnyDownloadEnabled(cfg *config.Config) bool {
 	return d.DownloadCover || d.DownloadPoster || d.DownloadExtrafanart || d.DownloadTrailer || d.DownloadActress
 }
 
+func resolveOperationLabel(moveFiles bool, resolved *workflow.ResolvedSeamStrings) string {
+	if moveFiles {
+		return "MOVE"
+	}
+	if resolved != nil {
+		if resolved.LinkMode == organizer.LinkModeHard {
+			return "HARDLINK"
+		}
+		if resolved.LinkMode == organizer.LinkModeSoft {
+			return "SOFTLINK"
+		}
+	}
+	return "COPY"
+}
+
 func resolveBatchProfiles(ctx context.Context, baseCfg *config.Config, profileKey, organizeProfileKey string) (*profile.Profile, *profile.Profile, error) {
 	scrapeKey := strings.TrimSpace(profileKey)
 	orgKey := strings.TrimSpace(organizeProfileKey)
@@ -281,15 +296,7 @@ func RunBatchCommand(ctx context.Context, w io.Writer, opts BatchCommandOptions)
 	}
 
 	if !opts.SkipOrganize && hasProfile {
-		if opts.MoveFiles {
-			opts.OperationLabel = "MOVE"
-		} else if opts.Resolved != nil && opts.Resolved.LinkMode == organizer.LinkModeHard {
-			opts.OperationLabel = "HARDLINK"
-		} else if opts.Resolved != nil && opts.Resolved.LinkMode == organizer.LinkModeSoft {
-			opts.OperationLabel = "SOFTLINK"
-		} else {
-			opts.OperationLabel = "COPY"
-		}
+		opts.OperationLabel = resolveOperationLabel(opts.MoveFiles, opts.Resolved)
 	}
 
 	if opts.GenerateNFOOverride != nil {

@@ -85,18 +85,15 @@ func (m *actressMerger) Merge(sources []actressSource, opts actressMergeOptions)
 					}
 					actressByDMMID[info.DMMID] = existing
 				}
-				if existing.FirstName == "" && info.FirstName != "" {
-					existing.FirstName = info.FirstName
+				fillIfEmpty := func(dst *string, src string) {
+					if *dst == "" && src != "" {
+						*dst = src
+					}
 				}
-				if existing.LastName == "" && info.LastName != "" {
-					existing.LastName = info.LastName
-				}
-				if existing.JapaneseName == "" && info.JapaneseName != "" {
-					existing.JapaneseName = info.JapaneseName
-				}
-				if existing.ThumbURL == "" && info.ThumbURL != "" {
-					existing.ThumbURL = info.ThumbURL
-				}
+				fillIfEmpty(&existing.FirstName, info.FirstName)
+				fillIfEmpty(&existing.LastName, info.LastName)
+				fillIfEmpty(&existing.JapaneseName, info.JapaneseName)
+				fillIfEmpty(&existing.ThumbURL, info.ThumbURL)
 			} else {
 				actress := &models.Actress{
 					DMMID:        info.DMMID,

@@ -3,6 +3,7 @@ package models
 import (
 	"database/sql/driver"
 	"encoding/json"
+	"slices"
 	"time"
 
 	"gorm.io/gorm"
@@ -292,58 +293,31 @@ func (m *Movie) Clone() *Movie {
 		t := *m.ReleaseDate
 		clone.ReleaseDate = &t
 	}
-	if m.Actresses != nil {
-		clone.Actresses = make([]Actress, len(m.Actresses))
-		copy(clone.Actresses, m.Actresses)
-		for i := range clone.Actresses {
-			if m.Actresses[i].Translations != nil {
-				clone.Actresses[i].Translations = make([]ActressTranslation, len(m.Actresses[i].Translations))
-				copy(clone.Actresses[i].Translations, m.Actresses[i].Translations)
-			}
-		}
-	}
+	clone.Actresses = cloneActresses(m.Actresses)
 	if m.Credits != nil {
-		clone.Credits = make([]MovieCredit, len(m.Credits))
-		copy(clone.Credits, m.Credits)
+		clone.Credits = slices.Clone(m.Credits)
 		for i := range clone.Credits {
 			if pos := m.Credits[i].ManualOrder; pos != nil {
-				value := *pos
-				clone.Credits[i].ManualOrder = &value
+				v := *pos
+				clone.Credits[i].ManualOrder = &v
 			}
-			if clone.Credits[i].Scraped.Translations != nil {
-				clone.Credits[i].Scraped.Translations = append([]ActressTranslation(nil), clone.Credits[i].Scraped.Translations...)
-			}
+			clone.Credits[i].Scraped.Translations = slices.Clone(clone.Credits[i].Scraped.Translations)
 			if m.Credits[i].Actress != nil {
-				actress := *m.Credits[i].Actress
-				if actress.Translations != nil {
-					actress.Translations = append([]ActressTranslation(nil), actress.Translations...)
-				}
-				clone.Credits[i].Actress = &actress
+				a := *m.Credits[i].Actress
+				a.Translations = slices.Clone(a.Translations)
+				clone.Credits[i].Actress = &a
 			}
 		}
 	}
 	if m.Genres != nil {
-		clone.Genres = make([]Genre, len(m.Genres))
-		copy(clone.Genres, m.Genres)
+		clone.Genres = slices.Clone(m.Genres)
 		for i := range clone.Genres {
-			if m.Genres[i].Translations != nil {
-				clone.Genres[i].Translations = make([]GenreTranslation, len(m.Genres[i].Translations))
-				copy(clone.Genres[i].Translations, m.Genres[i].Translations)
-			}
+			clone.Genres[i].Translations = slices.Clone(m.Genres[i].Translations)
 		}
 	}
-	if m.TrustedCollisionSources != nil {
-		clone.TrustedCollisionSources = make([]string, len(m.TrustedCollisionSources))
-		copy(clone.TrustedCollisionSources, m.TrustedCollisionSources)
-	}
-	if m.Screenshots != nil {
-		clone.Screenshots = make([]string, len(m.Screenshots))
-		copy(clone.Screenshots, m.Screenshots)
-	}
-	if m.Translations != nil {
-		clone.Translations = make([]MovieTranslation, len(m.Translations))
-		copy(clone.Translations, m.Translations)
-	}
+	clone.TrustedCollisionSources = slices.Clone(m.TrustedCollisionSources)
+	clone.Screenshots = slices.Clone(m.Screenshots)
+	clone.Translations = slices.Clone(m.Translations)
 	if m.actorRenderState != nil {
 		clone.actorRenderState = &actorRenderState{
 			source:     m.actorRenderState.source.Clone(),
@@ -352,75 +326,58 @@ func (m *Movie) Clone() *Movie {
 		}
 	}
 	if m.nfoActorLinks != nil {
-		clone.nfoActorLinks = &nfoActorLinkState{actors: (&Movie{Actresses: m.nfoActorLinks.actors}).Clone().Actresses, links: cloneActorLinks(m.nfoActorLinks.links)}
+		clone.nfoActorLinks = &nfoActorLinkState{actors: cloneActresses(m.nfoActorLinks.actors), links: cloneActorLinks(m.nfoActorLinks.links)}
 	}
 	return &clone
+}
+
+func cloneActresses(src []Actress) []Actress {
+	if src == nil {
+		return nil
+	}
+	dst := slices.Clone(src)
+	for i := range dst {
+		dst[i].Translations = slices.Clone(src[i].Translations)
+	}
+	return dst
+}
+
+type moviePosterWire struct {
+	PosterCropBounds         *CropBounds `json:"poster_crop_bounds,omitempty"`
+	PosterCropSourceFull     bool        `json:"poster_crop_source_full,omitempty"`
+	PosterURL                string      `json:"poster_url"`
+	CoverURL                 string      `json:"cover_url"`
+	CroppedPosterURL         string      `json:"cropped_poster_url"`
+	ShouldCropPoster         bool        `json:"should_crop_poster"`
+	OriginalPosterURL        string      `json:"original_poster_url"`
+	OriginalCroppedPosterURL string      `json:"original_cropped_poster_url"`
+	OriginalShouldCropPoster *bool       `json:"original_should_crop_poster"`
+	OriginalCoverURL         string      `json:"original_cover_url"`
 }
 
 // MarshalJSON flattens PosterState fields into Movie JSON output, preserving the pre-extraction flat wire format.
 func (m Movie) MarshalJSON() ([]byte, error) {
 	type Alias Movie
-	aux := &struct {
-		PosterCropBounds         *CropBounds `json:"poster_crop_bounds,omitempty"`
-		PosterCropSourceFull     bool        `json:"poster_crop_source_full,omitempty"`
-		PosterURL                string      `json:"poster_url"`
-		CoverURL                 string      `json:"cover_url"`
-		CroppedPosterURL         string      `json:"cropped_poster_url"`
-		ShouldCropPoster         bool        `json:"should_crop_poster"`
-		OriginalPosterURL        string      `json:"original_poster_url"`
-		OriginalCroppedPosterURL string      `json:"original_cropped_poster_url"`
-		OriginalShouldCropPoster *bool       `json:"original_should_crop_poster"`
-		OriginalCoverURL         string      `json:"original_cover_url"`
+	return json.Marshal(&struct {
+		moviePosterWire
 		*Alias
 	}{
-		PosterCropBounds:         m.Poster.PosterCropBounds,
-		PosterCropSourceFull:     m.Poster.PosterCropSourceFull,
-		PosterURL:                m.Poster.PosterURL,
-		CoverURL:                 m.Poster.CoverURL,
-		CroppedPosterURL:         m.Poster.CroppedPosterURL,
-		ShouldCropPoster:         m.Poster.ShouldCropPoster,
-		OriginalPosterURL:        m.Poster.OriginalPosterURL,
-		OriginalCroppedPosterURL: m.Poster.OriginalCroppedPosterURL,
-		OriginalShouldCropPoster: m.Poster.OriginalShouldCropPoster,
-		OriginalCoverURL:         m.Poster.OriginalCoverURL,
-		Alias:                    (*Alias)(&m),
-	}
-	return json.Marshal(aux)
+		moviePosterWire: moviePosterWire(m.Poster),
+		Alias:           (*Alias)(&m),
+	})
 }
 
 // UnmarshalJSON populates PosterState from flat JSON fields, preserving the pre-extraction flat wire format.
 func (m *Movie) UnmarshalJSON(data []byte) error {
 	type Alias Movie
 	aux := &struct {
-		PosterCropBounds         *CropBounds `json:"poster_crop_bounds,omitempty"`
-		PosterCropSourceFull     bool        `json:"poster_crop_source_full,omitempty"`
-		PosterURL                string      `json:"poster_url"`
-		CoverURL                 string      `json:"cover_url"`
-		CroppedPosterURL         string      `json:"cropped_poster_url"`
-		ShouldCropPoster         bool        `json:"should_crop_poster"`
-		OriginalPosterURL        string      `json:"original_poster_url"`
-		OriginalCroppedPosterURL string      `json:"original_cropped_poster_url"`
-		OriginalShouldCropPoster *bool       `json:"original_should_crop_poster"`
-		OriginalCoverURL         string      `json:"original_cover_url"`
+		moviePosterWire
 		*Alias
-	}{
-		Alias: (*Alias)(m),
-	}
+	}{Alias: (*Alias)(m)}
 	if err := json.Unmarshal(data, aux); err != nil {
 		return err
 	}
-	m.Poster = PosterState{
-		PosterCropBounds:         aux.PosterCropBounds,
-		PosterCropSourceFull:     aux.PosterCropSourceFull,
-		PosterURL:                aux.PosterURL,
-		CoverURL:                 aux.CoverURL,
-		CroppedPosterURL:         aux.CroppedPosterURL,
-		ShouldCropPoster:         aux.ShouldCropPoster,
-		OriginalPosterURL:        aux.OriginalPosterURL,
-		OriginalCroppedPosterURL: aux.OriginalCroppedPosterURL,
-		OriginalShouldCropPoster: aux.OriginalShouldCropPoster,
-		OriginalCoverURL:         aux.OriginalCoverURL,
-	}
+	m.Poster = PosterState(aux.moviePosterWire)
 	return nil
 }
 

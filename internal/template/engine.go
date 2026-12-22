@@ -12,6 +12,7 @@ import (
 )
 
 var (
+	datePatternReplacer        = strings.NewReplacer("YYYY", "2006", "YY", "06", "MM", "01", "DD", "02", "HH", "15", "mm", "04", "ss", "05")
 	cjkRegex                   = regexp.MustCompile(`[\p{Han}\p{Hiragana}\p{Katakana}\p{Hangul}]`)
 	conditionalTokenRegex      = regexp.MustCompile(`(?i)<IF:[A-Z_]+>|</IF>`)
 	conditionalStructureRegex  = regexp.MustCompile(`(?i)<IF:[A-Z_]+>|</IF>|<ELSE>`)
@@ -54,7 +55,6 @@ type Engine struct {
 	conditionalPattern  *regexp.Regexp
 	options             engineOptions
 	tagRegistry         map[string]tagResolver
-	modifierPipeline    []modifierStep
 	translationResolver *translationResolver
 }
 
@@ -90,15 +90,13 @@ func newEngineWithOptions(opts engineOptions) *Engine {
 	opts.DefaultLanguage = normalizeLanguageCode(opts.DefaultLanguage)
 	opts.FallbackLanguages = normalizeLanguageList(opts.FallbackLanguages)
 
-	eng := &Engine{
+	return &Engine{
 		tagPattern:          regexp.MustCompile(`(?i)<([A-Z_]+)(?::([^>]+))?>`),
 		conditionalPattern:  regexp.MustCompile(`(?is)<IF:([A-Z_]+)>(.*?)(?:<ELSE>(.*?))?</IF>`),
 		options:             opts,
 		tagRegistry:         newTagRegistry(),
 		translationResolver: newTranslationResolver(opts),
 	}
-	eng.modifierPipeline = newModifierPipeline(eng)
-	return eng
 }
 
 // Execute processes a template string with the given context
@@ -148,17 +146,9 @@ func (e *Engine) clampResult(tmpl string, ctx *Context, result string, maxBytes 
 		}
 		return candidate, len(candidate), nil
 	}
-	maxBudget := len(ctx.Title)
-	if len(ctx.OriginalTitle) > maxBudget {
-		maxBudget = len(ctx.OriginalTitle)
-	}
+	maxBudget := max(len(ctx.Title), len(ctx.OriginalTitle))
 	for _, tr := range ctx.Translations {
-		if len(tr.Title) > maxBudget {
-			maxBudget = len(tr.Title)
-		}
-		if len(tr.OriginalTitle) > maxBudget {
-			maxBudget = len(tr.OriginalTitle)
-		}
+		maxBudget = max(maxBudget, len(tr.Title), len(tr.OriginalTitle))
 	}
 	shortestLen := len(result)
 	if shortestLen == 0 {
@@ -431,9 +421,16 @@ func strictDigitModifier(modifier string) bool {
 	return err == nil && n >= 1 && n <= 9
 }
 
+func isActressListTag(tagName string) bool {
+	return tagName == "ACTORS" || tagName == "ACTRESSES"
+}
+
+func isActressNameTag(tagName string) bool {
+	return tagName == "ACTRESS" || tagName == "ACTORNAME" || tagName == "ACTRESSNAME"
+}
+
 func (e *Engine) isKnownTag(tagName string) bool {
-	switch tagName {
-	case "ACTORS", "ACTRESSES", "ACTRESS", "ACTORNAME", "ACTRESSNAME":
+	if isActressListTag(tagName) || isActressNameTag(tagName) {
 		return true
 	}
 	_, ok := e.tagRegistry[tagName]
@@ -457,10 +454,10 @@ func (e *Engine) checkExecutionContext(execCtx context.Context) error {
 }
 
 func (e *Engine) resolveTag(tagName, modifier string, ctx *Context) (string, error) {
-	switch tagName {
-	case "ACTORS", "ACTRESSES":
+	if isActressListTag(tagName) {
 		return e.resolveActressListTag(modifier, ctx), nil
-	case "ACTRESS", "ACTORNAME", "ACTRESSNAME":
+	}
+	if isActressNameTag(tagName) {
 		return e.resolveActressNameTag(modifier, ctx), nil
 	}
 
@@ -476,94 +473,48 @@ func (e *Engine) resolveTag(tagName, modifier string, ctx *Context) (string, err
 
 	parsed := e.translationResolver.parseModifier(tagName, modifier)
 	if e.translationResolver.isTranslatableTag(tagName) && !parsed.rejectedLanguage {
-		translated := e.translationResolver.resolveTranslatedTag(tagName, parsed.languageSpec, ctx)
-		if translated != "" {
+		if translated := e.translationResolver.resolveTranslatedTag(tagName, parsed.languageSpec, ctx); translated != "" {
 			value = translated
 		}
 	}
 
-	value = e.applyModifier(value, modifier, tagName, parsed)
-
-	return value, nil
+	return e.applyModifier(value, modifier, tagName, parsed), nil
 }
 
-type modifierStep func(value, modifier, tagName string, parsed parsedModifier) (string, bool)
-
 func (e *Engine) applyModifier(value, modifier, tagName string, parsed parsedModifier) string {
-	for _, step := range e.modifierPipeline {
-		if result, handled := step(value, modifier, tagName, parsed); handled {
-			return result
+	if (isActressListTag(tagName) || tagName == "GENRES") && strings.Contains(value, listDelimiterSentinel) {
+		delimiter := ", "
+		if modifier != "" {
+			delimiter = modifier
+		}
+		return strings.ReplaceAll(value, listDelimiterSentinel, delimiter)
+	}
+	if modifier == "" {
+		return value
+	}
+	switch tagName {
+	case "ID", "CONTENTID":
+		return e.applyCaseModifier(value, modifier)
+	case "RELEASEDATE":
+		if value != "" {
+			return e.formatDateFromString(value, modifier)
+		}
+	case "INDEX", "PART", "DISC":
+		if value != "" {
+			if width, ok := parsePaddingWidth(modifier); ok {
+				if num, err := strconv.Atoi(value); err == nil {
+					return fmt.Sprintf("%0*d", width, num)
+				}
+			}
+		}
+	}
+	if e.translationResolver.isTranslatableTag(tagName) && parsed.truncationModifier != "" {
+		var maxLen int
+		if _, err := fmt.Sscanf(parsed.truncationModifier, "%d", &maxLen); err == nil && maxLen > 0 {
+			return e.TruncateTitle(value, maxLen)
 		}
 	}
 	return value
-}
-
-func newModifierPipeline(e *Engine) []modifierStep {
-	return []modifierStep{
-		func(value, modifier, tagName string, _ parsedModifier) (string, bool) {
-			switch tagName {
-			case "ACTORS", "ACTRESSES", "GENRES":
-				if strings.Contains(value, listDelimiterSentinel) {
-					delimiter := ", "
-					if modifier != "" {
-						delimiter = modifier
-					}
-					return strings.ReplaceAll(value, listDelimiterSentinel, delimiter), true
-				}
-			}
-			return value, false
-		},
-
-		func(value, modifier, _ string, _ parsedModifier) (string, bool) {
-			if modifier == "" {
-				return value, true
-			}
-			return value, false
-		},
-
-		func(value, modifier, tagName string, _ parsedModifier) (string, bool) {
-			switch tagName {
-			case "ID", "CONTENTID":
-				return e.applyCaseModifier(value, modifier), true
-			}
-			return value, false
-		},
-
-		func(value, _, tagName string, parsed parsedModifier) (string, bool) {
-			if e.translationResolver.isTranslatableTag(tagName) {
-				if parsed.truncationModifier != "" {
-					var maxLen int
-					if _, err := fmt.Sscanf(parsed.truncationModifier, "%d", &maxLen); err != nil || maxLen <= 0 {
-						return value, true
-					}
-					return e.TruncateTitle(value, maxLen), true
-				}
-			}
-			return value, false
-		},
-
-		func(value, modifier, tagName string, _ parsedModifier) (string, bool) {
-			if tagName == "RELEASEDATE" && value != "" {
-				return e.formatDateFromString(value, modifier), true
-			}
-			return value, false
-		},
-
-		func(value, modifier, tagName string, _ parsedModifier) (string, bool) {
-			switch tagName {
-			case "INDEX", "PART", "DISC":
-				if modifier != "" && value != "" {
-					if width, ok := parsePaddingWidth(modifier); ok {
-						if num, parseErr := strconv.Atoi(value); parseErr == nil {
-							return fmt.Sprintf("%0*d", width, num), true
-						}
-					}
-					return value, true
-				}
-			}
-			return value, false
-		},
-	}
 }
 
 const maxNumericPaddingWidth = 9
@@ -604,76 +555,82 @@ func positiveIntTag(get func(*Context) int) tagResolver {
 	}
 }
 
+func strTag(get func(*Context) string) tagResolver {
+	return func(ctx *Context) (string, error) { return get(ctx), nil }
+}
+
 func newTagRegistry() map[string]tagResolver {
-	filenameExt := func(ctx *Context) (string, error) { return ctx.OriginalFilename, nil }
+	filenameExt := strTag(func(ctx *Context) string { return ctx.OriginalFilename })
+	maker := strTag(func(ctx *Context) string { return ctx.Maker })
+	series := strTag(func(ctx *Context) string { return ctx.Series })
 	partResolver := positiveIntTag(func(ctx *Context) int { return ctx.PartNumber })
 	return map[string]tagResolver{
-		"ID":        func(ctx *Context) (string, error) { return ctx.ID, nil },
-		"CONTENTID": func(ctx *Context) (string, error) { return ctx.ContentID, nil },
-		"FILENAME": func(ctx *Context) (string, error) {
+		"ID":        strTag(func(ctx *Context) string { return ctx.ID }),
+		"CONTENTID": strTag(func(ctx *Context) string { return ctx.ContentID }),
+		"FILENAME": strTag(func(ctx *Context) string {
 			name := ctx.OriginalFilename
 			if ext := filepath.Ext(name); ext != "" && len(ext) < len(name) {
 				name = strings.TrimSuffix(name, ext)
 			}
-			return name, nil
-		},
+			return name
+		}),
 		"FILENAME_EXT":  filenameExt,
 		"FILENAMEEXT":   filenameExt,
-		"FIRSTNAME":     func(ctx *Context) (string, error) { return ctx.FirstName, nil },
-		"LASTNAME":      func(ctx *Context) (string, error) { return ctx.LastName, nil },
-		"PARTSUFFIX":    func(ctx *Context) (string, error) { return ctx.PartSuffix, nil },
-		"TITLE":         func(ctx *Context) (string, error) { return ctx.Title, nil },
-		"ORIGINALTITLE": func(ctx *Context) (string, error) { return ctx.OriginalTitle, nil },
-		"DIRECTOR":      func(ctx *Context) (string, error) { return ctx.Director, nil },
-		"DESCRIPTION":   func(ctx *Context) (string, error) { return ctx.Description, nil },
-		"STUDIO":        func(ctx *Context) (string, error) { return ctx.Maker, nil },
-		"MAKER":         func(ctx *Context) (string, error) { return ctx.Maker, nil },
-		"LABEL":         func(ctx *Context) (string, error) { return ctx.Label, nil },
-		"SERIES":        func(ctx *Context) (string, error) { return ctx.Series, nil },
-		"SET":           func(ctx *Context) (string, error) { return ctx.Series, nil },
-		"YEAR": func(ctx *Context) (string, error) {
+		"FIRSTNAME":     strTag(func(ctx *Context) string { return ctx.FirstName }),
+		"LASTNAME":      strTag(func(ctx *Context) string { return ctx.LastName }),
+		"PARTSUFFIX":    strTag(func(ctx *Context) string { return ctx.PartSuffix }),
+		"TITLE":         strTag(func(ctx *Context) string { return ctx.Title }),
+		"ORIGINALTITLE": strTag(func(ctx *Context) string { return ctx.OriginalTitle }),
+		"DIRECTOR":      strTag(func(ctx *Context) string { return ctx.Director }),
+		"DESCRIPTION":   strTag(func(ctx *Context) string { return ctx.Description }),
+		"STUDIO":        maker,
+		"MAKER":         maker,
+		"LABEL":         strTag(func(ctx *Context) string { return ctx.Label }),
+		"SERIES":        series,
+		"SET":           series,
+		"YEAR": strTag(func(ctx *Context) string {
 			if ctx.ReleaseDate != nil {
-				return strconv.Itoa(ctx.ReleaseDate.Year()), nil
+				return strconv.Itoa(ctx.ReleaseDate.Year())
 			}
 			if ctx.ReleaseYear > 0 {
-				return strconv.Itoa(ctx.ReleaseYear), nil
+				return strconv.Itoa(ctx.ReleaseYear)
 			}
-			return "", nil
-		},
-		"RELEASEDATE": func(ctx *Context) (string, error) {
+			return ""
+		}),
+		"RELEASEDATE": strTag(func(ctx *Context) string {
 			if ctx.ReleaseDate != nil {
-				return ctx.ReleaseDate.Format("2006-01-02"), nil
+				return ctx.ReleaseDate.Format("2006-01-02")
 			}
-			return "", nil
-		},
+			return ""
+		}),
 		"RUNTIME": positiveIntTag(func(ctx *Context) int { return ctx.Runtime }),
-		"RATING": func(ctx *Context) (string, error) {
+		"RATING": strTag(func(ctx *Context) string {
 			if ctx.Rating > 0 {
-				return fmt.Sprintf("%.1f", ctx.Rating), nil
+				return fmt.Sprintf("%.1f", ctx.Rating)
 			}
-			return "", nil
-		},
-		"MULTIPART": func(ctx *Context) (string, error) {
+			return ""
+		}),
+		"MULTIPART": strTag(func(ctx *Context) string {
 			if ctx.IsMultiPart {
-				return "true", nil
+				return "true"
 			}
-			return "", nil
-		},
+			return ""
+		}),
 		"INDEX": positiveIntTag(func(ctx *Context) int { return ctx.Index }),
 		"PART":  partResolver,
 		"DISC":  partResolver,
-		"RESOLUTION": func(ctx *Context) (string, error) {
+		"RESOLUTION": strTag(func(ctx *Context) string {
 			if info := ctx.getMediaInfo(); info != nil {
-				return info.GetResolution(), nil
+				return info.GetResolution()
 			}
-			return "", nil
-		},
-		"GENRES": func(ctx *Context) (string, error) {
+			return ""
+		}),
+		"GENRES": strTag(func(ctx *Context) string {
 			if len(ctx.Genres) > 0 {
-				return strings.Join(ctx.Genres, listDelimiterSentinel), nil
+				return strings.Join(ctx.Genres, listDelimiterSentinel)
 			}
-			return "", nil
-		},
+			return ""
+		}),
 	}
 }
 
@@ -769,15 +726,7 @@ func (e *Engine) containsCJK(s string) bool {
 }
 
 func (e *Engine) formatDate(date *time.Time, pattern string) string {
-	pattern = strings.ReplaceAll(pattern, "YYYY", "2006")
-	pattern = strings.ReplaceAll(pattern, "YY", "06")
-	pattern = strings.ReplaceAll(pattern, "MM", "01")
-	pattern = strings.ReplaceAll(pattern, "DD", "02")
-	pattern = strings.ReplaceAll(pattern, "HH", "15")
-	pattern = strings.ReplaceAll(pattern, "mm", "04")
-	pattern = strings.ReplaceAll(pattern, "ss", "05")
-
-	return date.Format(pattern)
+	return date.Format(datePatternReplacer.Replace(pattern))
 }
 
 func (e *Engine) applyCaseModifier(value, modifier string) string {
@@ -791,13 +740,20 @@ func (e *Engine) applyCaseModifier(value, modifier string) string {
 	}
 }
 
+func resolveGroupUnknown(ctx *Context) string {
+	if ctx.skipUnknownActress() {
+		return ""
+	}
+	if ctx.GroupUnknownActressName == "" {
+		return "@Unknown"
+	}
+	return ctx.GroupUnknownActressName
+}
+
 func (e *Engine) resolveActressListTag(modifier string, ctx *Context) string {
 	if len(ctx.Actresses) == 0 && len(ctx.ActressDetails) == 0 {
 		if ctx.GroupActress {
-			if ctx.skipUnknownActress() {
-				return ""
-			}
-			return resolveGroupUnknownName(ctx.GroupUnknownActressName)
+			return resolveGroupUnknown(ctx)
 		}
 		return ""
 	}
@@ -819,17 +775,13 @@ func (e *Engine) resolveActressListTag(modifier string, ctx *Context) string {
 
 	if ctx.GroupActress {
 		if len(names) == 0 || (len(names) == 1 && isUnknownActressName(names[0])) {
-			if ctx.skipUnknownActress() {
-				return ""
-			}
-			return resolveGroupUnknownName(ctx.GroupUnknownActressName)
+			return resolveGroupUnknown(ctx)
 		}
 		if len(names) >= ctx.groupActressMin() {
-			groupName := ctx.GroupActressName
-			if groupName == "" {
-				groupName = "@Group"
+			if ctx.GroupActressName == "" {
+				return "@Group"
 			}
-			return groupName
+			return ctx.GroupActressName
 		}
 	}
 
@@ -871,17 +823,7 @@ func (e *Engine) parseActressModifier(modifier string) parsedModifier {
 	if idx := indexDelimKeyword(modifier); idx >= 0 {
 		delimSet = true
 		delimited = modifier[idx+len("DELIM="):]
-		prefix = modifier[:idx]
-		prefix = strings.TrimRight(prefix, ",")
-	}
-
-	var parts []string
-	if prefix != "" {
-		if strings.Contains(prefix, ",") {
-			parts = strings.Split(prefix, ",")
-		} else {
-			parts = []string{prefix}
-		}
+		prefix = strings.TrimRight(modifier[:idx], ",")
 	}
 
 	var (
@@ -889,7 +831,7 @@ func (e *Engine) parseActressModifier(modifier string) parsedModifier {
 		firstNameOrder *bool
 		sawKeyword     bool
 	)
-	for _, raw := range parts {
+	for _, raw := range strings.Split(prefix, ",") {
 		trimmed := strings.TrimSpace(raw)
 		if trimmed == "" {
 			continue
@@ -900,24 +842,9 @@ func (e *Engine) parseActressModifier(modifier string) parsedModifier {
 			continue
 		}
 		if e.translationResolver.looksLikeLanguageSpec(trimmed) {
-			normalized := normalizeLanguageCode(trimmed)
-			if normalized == "" {
-				chainParts := strings.Split(trimmed, "|")
-				valid := true
-				for _, p := range chainParts {
-					if normalizeLanguageCode(p) == "" {
-						valid = false
-						break
-					}
-				}
-				if !valid {
-					continue
-				}
-				normalized = trimmed
-			}
-			if normalized != "" {
+			if normalized, ok := normalizeLanguageChain(trimmed); ok {
 				if languageSpec != "" {
-					languageSpec = languageSpec + "|" + normalized
+					languageSpec += "|" + normalized
 				} else {
 					languageSpec = normalized
 				}
@@ -929,14 +856,13 @@ func (e *Engine) parseActressModifier(modifier string) parsedModifier {
 	if !sawKeyword && !delimSet {
 		return parsedModifier{}
 	}
-
-	pm := parsedModifier{firstNameOrder: firstNameOrder, delimSet: delimSet}
-	if languageSpec != "" {
-		pm.isLanguage = true
-		pm.languageSpec = languageSpec
+	return parsedModifier{
+		isLanguage:     languageSpec != "",
+		languageSpec:   languageSpec,
+		firstNameOrder: firstNameOrder,
+		delimiter:      delimited,
+		delimSet:       delimSet,
 	}
-	pm.delimiter = delimited
-	return pm
 }
 
 func parseActressOrderModifier(part string) *bool {
@@ -960,38 +886,14 @@ func languageSpecPrefersJapanese(languageSpec string) bool {
 	return false
 }
 
-func resolveGroupUnknownName(configured string) string {
-	if configured == "" {
-		return "@Unknown"
-	}
-	return configured
-}
-
 func isUnknownActressName(name string) bool {
-	if name == "" {
-		return true
-	}
-	return strings.Contains(strings.ToLower(name), "unknown")
+	return name == "" || strings.Contains(strings.ToLower(name), "unknown")
 }
 
 func indexDelimKeyword(s string) int {
-	const keyword = "DELIM="
-	if len(s) < len(keyword) {
-		return -1
-	}
-	for i := 0; i <= len(s)-len(keyword); i++ {
-		match := true
-		for j := 0; j < len(keyword); j++ {
-			b := s[i+j]
-			if b >= 'a' && b <= 'z' {
-				b -= 'a' - 'A'
-			}
-			if b != keyword[j] {
-				match = false
-				break
-			}
-		}
-		if match {
+	const kw = "DELIM="
+	for i := 0; i <= len(s)-len(kw); i++ {
+		if strings.EqualFold(s[i:i+len(kw)], kw) {
 			return i
 		}
 	}

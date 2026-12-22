@@ -15,6 +15,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/javinizer/javinizer-go/cmd/javinizer/commands/internal/cliutil"
 	"github.com/javinizer/javinizer-go/internal/config"
 	"github.com/javinizer/javinizer-go/internal/database"
 	historypkg "github.com/javinizer/javinizer-go/internal/history"
@@ -156,7 +157,7 @@ func TestHistoryMovieAndListDisplayCases(t *testing.T) {
 			assert.Contains(t, out, tc.want)
 		})
 	}
-	assert.InDelta(t, 25.0, percentage(25, 100), 0.01)
+	assert.InDelta(t, 25.0, cliutil.Percentage(25, 100), 0.01)
 }
 
 func TestRunHistoryListBatch_Cases(t *testing.T) {

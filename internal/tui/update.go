@@ -42,11 +42,7 @@ func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		return m, nil
 
 	case quitMsg:
-		m.quitting = true
-		if m.eventSub.sortSvc != nil {
-			m.eventSub.sortSvc.Stop()
-		}
-		return m, tea.Quit
+		return m.quit()
 
 	case rescanMsg:
 		m.SetSourcePath(msg.Path)
@@ -67,9 +63,22 @@ func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	return m, tea.Batch(cmds...)
 }
 
-func (m *Model) handleKeyPress(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
-	var cmds []tea.Cmd
+func (m *Model) quit() (tea.Model, tea.Cmd) {
+	m.quitting = true
+	if m.eventSub.sortSvc != nil {
+		m.eventSub.sortSvc.Stop()
+	}
+	return m, tea.Quit
+}
 
+var viewShortcuts = map[string]viewMode{
+	"1": viewBrowser, "b": viewBrowser,
+	"2": viewDashboard,
+	"3": viewLogs,
+	"4": viewSettings,
+}
+
+func (m *Model) handleKeyPress(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 	if m.actressMerge.showing {
 		updated, cmd := m.actressMerge.Update(msg)
 		if am, ok := updated.(*actressMergeModal); ok {
@@ -77,7 +86,6 @@ func (m *Model) handleKeyPress(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 		}
 		return m, cmd
 	}
-
 	if m.manualSearch.showing {
 		updated, cmd := m.manualSearch.Update(msg)
 		if ms, ok := updated.(*manualSearchModal); ok {
@@ -85,7 +93,6 @@ func (m *Model) handleKeyPress(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 		}
 		return m, cmd
 	}
-
 	if m.folderPicker.showing {
 		updated, cmd := m.folderPicker.Update(msg)
 		if fp, ok := updated.(*folderPickerModal); ok {
@@ -94,40 +101,22 @@ func (m *Model) handleKeyPress(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 		return m, cmd
 	}
 
-	switch msg.String() {
+	key := msg.String()
+	if view, ok := viewShortcuts[key]; ok {
+		m.viewMgr.switchTo(view)
+		return m, nil
+	}
+	switch key {
 	case "ctrl+c", "q":
-		m.quitting = true
-		if m.eventSub.sortSvc != nil {
-			m.eventSub.sortSvc.Stop()
-		}
-		return m, tea.Quit
-
+		return m.quit()
 	case "?":
 		m.viewMgr.toggleHelp()
 		return m, nil
-
-	case "1", "b":
-		m.viewMgr.switchTo(viewBrowser)
-		return m, nil
-
-	case "2":
-		m.viewMgr.switchTo(viewDashboard)
-		return m, nil
-
-	case "3":
-		m.viewMgr.switchTo(viewLogs)
-		return m, nil
-
-	case "4":
-		m.viewMgr.switchTo(viewSettings)
-		return m, nil
-
 	case "d":
 		if m.taskTracker.processingComplete.Load() {
 			m.taskTracker.processingComplete.Store(false)
 		}
 		return m, nil
-
 	case keyTab:
 		m.viewMgr.cycle()
 		return m, nil
@@ -136,18 +125,14 @@ func (m *Model) handleKeyPress(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 	switch m.viewMgr.currentView() {
 	case viewBrowser:
 		return m.handleBrowserKeys(msg)
-
 	case viewDashboard:
 		return m.handleDashboardKeys(msg)
-
 	case viewLogs:
 		return m.handleLogsKeys(msg)
-
 	case viewSettings:
 		return m.handleSettingsKeys(msg)
 	}
-
-	return m, tea.Batch(cmds...)
+	return m, nil
 }
 
 func (m *Model) handleBrowserKeys(msg tea.KeyMsg) (tea.Model, tea.Cmd) {

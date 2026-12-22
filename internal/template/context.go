@@ -170,48 +170,23 @@ func NewContextFromMovieWithOptions(movie *models.Movie, opts ContextOptions) *C
 // Clone creates a copy of the context.
 func (c *Context) Clone() *Context {
 	clone := Context{
-		ID:                      c.ID,
-		ContentID:               c.ContentID,
-		Title:                   c.Title,
-		OriginalTitle:           c.OriginalTitle,
-		ReleaseDate:             c.ReleaseDate,
-		ReleaseYear:             c.ReleaseYear,
-		Runtime:                 c.Runtime,
-		Director:                c.Director,
-		ActressName:             c.ActressName,
-		FirstName:               c.FirstName,
-		LastName:                c.LastName,
-		Maker:                   c.Maker,
-		Label:                   c.Label,
-		Series:                  c.Series,
-		OriginalFilename:        c.OriginalFilename,
-		VideoFilePath:           c.VideoFilePath,
-		Index:                   c.Index,
-		PartNumber:              c.PartNumber,
-		PartSuffix:              c.PartSuffix,
-		IsMultiPart:             c.IsMultiPart,
-		Rating:                  c.Rating,
-		Description:             c.Description,
-		CoverURL:                c.CoverURL,
-		TrailerURL:              c.TrailerURL,
-		DefaultLanguage:         c.DefaultLanguage,
-		GroupActress:            c.GroupActress,
-		GroupActressMin:         c.GroupActressMin,
-		GroupActressName:        c.GroupActressName,
-		GroupUnknownActressName: c.GroupUnknownActressName,
-		UnknownActressMode:      c.UnknownActressMode,
-		FirstNameOrder:          c.FirstNameOrder,
-		ActressLanguageJa:       c.ActressLanguageJa,
-		ActressDelimiter:        c.ActressDelimiter,
-		cachedMediaInfo:         c.cachedMediaInfo,
-		mediaInfoError:          c.mediaInfoError,
+		ID: c.ID, ContentID: c.ContentID, Title: c.Title, OriginalTitle: c.OriginalTitle,
+		ReleaseDate: c.ReleaseDate, ReleaseYear: c.ReleaseYear, Runtime: c.Runtime,
+		Director: c.Director, ActressName: c.ActressName, FirstName: c.FirstName, LastName: c.LastName,
+		Maker: c.Maker, Label: c.Label, Series: c.Series,
+		OriginalFilename: c.OriginalFilename, VideoFilePath: c.VideoFilePath,
+		Index: c.Index, PartNumber: c.PartNumber, PartSuffix: c.PartSuffix, IsMultiPart: c.IsMultiPart,
+		Rating: c.Rating, Description: c.Description, CoverURL: c.CoverURL, TrailerURL: c.TrailerURL,
+		DefaultLanguage: c.DefaultLanguage, GroupActress: c.GroupActress, GroupActressMin: c.GroupActressMin,
+		GroupActressName: c.GroupActressName, GroupUnknownActressName: c.GroupUnknownActressName,
+		UnknownActressMode: c.UnknownActressMode, FirstNameOrder: c.FirstNameOrder,
+		ActressLanguageJa: c.ActressLanguageJa, ActressDelimiter: c.ActressDelimiter,
+		cachedMediaInfo: c.cachedMediaInfo, mediaInfoError: c.mediaInfoError,
+		Actresses:      slices.Clone(c.Actresses),
+		ActressDetails: slices.Clone(c.ActressDetails),
+		Genres:         slices.Clone(c.Genres),
+		Translations:   maps.Clone(c.Translations),
 	}
-
-	clone.Actresses = slices.Clone(c.Actresses)
-	clone.ActressDetails = slices.Clone(c.ActressDetails)
-	clone.Genres = slices.Clone(c.Genres)
-	clone.Translations = maps.Clone(c.Translations)
-
 	return &clone
 }
 

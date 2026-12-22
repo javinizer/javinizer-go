@@ -1,6 +1,7 @@
 package tui
 
 import (
+	"context"
 	"testing"
 
 	tea "github.com/charmbracelet/bubbletea"
@@ -100,4 +101,31 @@ func TestDedupBrowserKeysAndHelpFooter(t *testing.T) {
 	m.viewMgr.switchTo(viewHelp)
 	footer := m.renderFooter()
 	assert.NotEmpty(t, footer)
+}
+
+type closedSubStub struct{ ch chan SortEvent }
+
+func (s closedSubStub) Events() <-chan SortEvent { return s.ch }
+func (s closedSubStub) Done() <-chan struct{}    { return nil }
+func (s closedSubStub) Close()                   {}
+
+func TestDedupPatchCoveragePaths(t *testing.T) {
+	m := New(TUIModelConfig{MaxWorkers: 1})
+	_, cmd := m.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'2'}})
+	assert.Nil(t, cmd)
+	assert.Equal(t, viewDashboard, m.viewMgr.currentView())
+	m.viewMgr.switchTo(viewHelp)
+	_, cmd = m.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'x'}})
+	assert.Nil(t, cmd)
+	_, cmd = m.Update(quitMsg{})
+	assert.NotNil(t, cmd)
+	assert.True(t, m.quitting)
+
+	ch := make(chan SortEvent)
+	close(ch)
+	assert.Nil(t, waitForSortEvent(closedSubStub{ch: ch})())
+
+	r := NewSimpleRunner(context.Background())
+	require.NoError(t, r.Go(func() error { panic("boom") }))
+	require.Error(t, r.Wait())
 }

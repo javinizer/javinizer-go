@@ -231,32 +231,27 @@ func parseActorToActress(actor actor) models.Actress {
 	return actress
 }
 
+var nfoDateFormats = []string{
+	time.RFC3339,
+	"2006-01-02",
+	"2006/01/02",
+	"2006-01-02 15:04:05",
+	"2006-01-02T15:04:05Z",
+	"2006-01-02T15:04:05Z07:00",
+	"2006-01-02T15:04:05-07:00",
+	"02-01-2006",
+	"01/02/2006",
+}
+
 func parseDate(dateStr string) (time.Time, error) {
 	dateStr = strings.TrimSpace(dateStr)
 	if dateStr == "" {
 		return time.Time{}, fmt.Errorf("empty date string")
 	}
-
-	if t, err := time.Parse(time.RFC3339, dateStr); err == nil {
-		return t, nil
-	}
-
-	formats := []string{
-		"2006-01-02",
-		"2006/01/02",
-		"2006-01-02 15:04:05",
-		"2006-01-02T15:04:05Z",
-		"2006-01-02T15:04:05Z07:00",
-		"2006-01-02T15:04:05-07:00",
-		"02-01-2006",
-		"01/02/2006",
-	}
-
-	for _, format := range formats {
+	for _, format := range nfoDateFormats {
 		if t, err := time.Parse(format, dateStr); err == nil {
 			return t, nil
 		}
 	}
-
 	return time.Time{}, fmt.Errorf("unable to parse date %q with known formats", dateStr)
 }

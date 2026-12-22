@@ -106,6 +106,17 @@ func (s *Service) ReviewAt(ctx context.Context, principal string, choices []data
 	return response, nil
 }
 
+func (s *Service) findExistingJob(ctx context.Context, key string) (*JobView, error) {
+	job, err := s.repo.OfflineNameSyncJobByRequestKey(ctx, key)
+	if err == nil {
+		return jobView(job), nil
+	}
+	if errors.Is(err, gorm.ErrRecordNotFound) {
+		return nil, nil
+	}
+	return nil, err
+}
+
 // Confirm consumes only a server-held review.
 func (s *Service) Confirm(ctx context.Context, principal, reviewID string, confirmed bool) (*JobView, error) {
 	ctx, done, err := s.request(ctx)
@@ -117,10 +128,8 @@ func (s *Service) Confirm(ctx context.Context, principal, reviewID string, confi
 		return nil, ErrInvalid
 	}
 	key := requestKey(principal, reviewID)
-	if job, err := s.repo.OfflineNameSyncJobByRequestKey(ctx, key); err == nil {
-		return jobView(job), nil
-	} else if !errors.Is(err, gorm.ErrRecordNotFound) {
-		return nil, err
+	if view, err := s.findExistingJob(ctx, key); view != nil || err != nil {
+		return view, err
 	}
 	select {
 	case s.confirm <- struct{}{}:
@@ -128,10 +137,8 @@ func (s *Service) Confirm(ctx context.Context, principal, reviewID string, confi
 	case <-ctx.Done():
 		return nil, ctx.Err()
 	}
-	if job, err := s.repo.OfflineNameSyncJobByRequestKey(ctx, key); err == nil {
-		return jobView(job), nil
-	} else if !errors.Is(err, gorm.ErrRecordNotFound) {
-		return nil, err
+	if view, err := s.findExistingJob(ctx, key); view != nil || err != nil {
+		return view, err
 	}
 	s.mu.Lock()
 	t, ok := s.tickets[reviewID]

@@ -122,38 +122,39 @@ func applyOptionalBoolExtra(name, key string, val any, dst **bool) error {
 }
 
 func applyScraperExtra(name string, target *models.ScraperSettings, extra map[string]any) error {
+	intTargets := map[string]*int{
+		"timeout":               &target.Timeout,
+		"rate_limit":            &target.RateLimit,
+		"retry_count":           &target.RetryCount,
+		"placeholder_threshold": &target.PlaceholderThresholdKB,
+	}
+	boolTargets := map[string]*bool{
+		"use_flaresolverr":      &target.UseFlareSolverr,
+		"use_browser":           &target.UseBrowser,
+		"scrape_bonus_screens":  &target.ScrapeBonusScreens,
+		"fallback_only":         &target.FallbackOnly,
+		"actress_thumb_from_db": &target.ActressThumbFromDB,
+	}
+	optBoolTargets := map[string]**bool{
+		"scrape_actress":      &target.ScrapeActress,
+		"respect_retry_after": &target.RespectRetryAfter,
+	}
 	for rawKey, val := range extra {
 		key := strings.ToLower(strings.TrimSpace(rawKey))
 		if isForbiddenScraperExtraKey(key) {
 			return fmt.Errorf("scrapers.overrides.%s.extra cannot override %q", name, key)
 		}
 		var err error
-		switch key {
-		case "timeout":
-			err = applyExtra(name, key, val, toInt, &target.Timeout)
-		case "rate_limit":
-			err = applyExtra(name, key, val, toInt, &target.RateLimit)
-		case "retry_count":
-			err = applyExtra(name, key, val, toInt, &target.RetryCount)
-		case "placeholder_threshold":
-			err = applyExtra(name, key, val, toInt, &target.PlaceholderThresholdKB)
-		case "use_flaresolverr":
-			err = applyExtra(name, key, val, toBool, &target.UseFlareSolverr)
-		case "use_browser":
-			err = applyExtra(name, key, val, toBool, &target.UseBrowser)
-		case "scrape_bonus_screens":
-			err = applyExtra(name, key, val, toBool, &target.ScrapeBonusScreens)
-		case "fallback_only":
-			err = applyExtra(name, key, val, toBool, &target.FallbackOnly)
-		case "actress_thumb_from_db":
-			err = applyExtra(name, key, val, toBool, &target.ActressThumbFromDB)
-		case "scrape_actress":
-			err = applyOptionalBoolExtra(name, key, val, &target.ScrapeActress)
-		case "respect_retry_after":
-			err = applyOptionalBoolExtra(name, key, val, &target.RespectRetryAfter)
-		case "extra_placeholder_hashes":
+		switch {
+		case intTargets[key] != nil:
+			err = applyExtra(name, key, val, toInt, intTargets[key])
+		case boolTargets[key] != nil:
+			err = applyExtra(name, key, val, toBool, boolTargets[key])
+		case optBoolTargets[key] != nil:
+			err = applyOptionalBoolExtra(name, key, val, optBoolTargets[key])
+		case key == "extra_placeholder_hashes":
 			err = applyExtra(name, key, val, toStringSlice, &target.ExtraPlaceholderHashes)
-		case "actress_name_overrides":
+		case key == "actress_name_overrides":
 			err = applyExtra(name, key, val, toActressNameOverrides, &target.ActressNameOverrides)
 		}
 		if err != nil {

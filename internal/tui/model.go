@@ -755,18 +755,17 @@ func tickCmd() tea.Cmd {
 func waitForSortEvent(sub SortEventSubscriber) tea.Cmd {
 	return func() tea.Msg {
 		ch := sub.Events()
-		if cs, ok := sub.(*channelSortEventSubscriber); ok {
+		var event SortEvent
+		var ok bool
+		if cs, isChan := sub.(*channelSortEventSubscriber); isChan {
 			select {
-			case event, ok := <-ch:
-				if !ok {
-					return nil
-				}
-				return sortEventMsg{Event: event}
+			case event, ok = <-ch:
 			case <-cs.Done():
 				return nil
 			}
+		} else {
+			event, ok = <-ch
 		}
-		event, ok := <-ch
 		if !ok {
 			return nil
 		}

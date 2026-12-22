@@ -50,16 +50,18 @@ func newFieldMerger(stats *MergeStats, provenance map[string]DataSource, scraped
 	}
 }
 
+func (fm *fieldMerger) record(fieldName, source string, confidence float64, ts time.Time) {
+	fm.provenance[fieldName] = DataSource{Source: source, Confidence: confidence, LastUpdated: &ts}
+}
+
 func (fm *fieldMerger) recordScraper(fieldName string) {
 	fm.stats.FromScraper++
-	ts := fm.scrapedTS
-	fm.provenance[fieldName] = DataSource{Source: "scraper", Confidence: 1.0, LastUpdated: &ts}
+	fm.record(fieldName, "scraper", 1.0, fm.scrapedTS)
 }
 
 func (fm *fieldMerger) recordNFO(fieldName string) {
 	fm.stats.FromNFO++
-	ts := fm.nfoTS
-	fm.provenance[fieldName] = DataSource{Source: "nfo", Confidence: 1.0, LastUpdated: &ts}
+	fm.record(fieldName, "nfo", 1.0, fm.nfoTS)
 }
 
 func (fm *fieldMerger) recordEmpty(fieldName string) {
@@ -70,22 +72,14 @@ func (fm *fieldMerger) recordEmpty(fieldName string) {
 func (fm *fieldMerger) recordMerged(fieldName string, confidence float64) {
 	fm.stats.MergedArrays++
 	ts := fm.scrapedTS
-	if fm.nfoTS.After(fm.scrapedTS) {
+	if fm.nfoTS.After(ts) {
 		ts = fm.nfoTS
 	}
-	fm.provenance[fieldName] = DataSource{Source: "merged", Confidence: confidence, LastUpdated: &ts}
+	fm.record(fieldName, "merged", confidence, ts)
 }
 
 func (fm *fieldMerger) recordConflict() {
 	fm.stats.ConflictsResolved++
-}
-
-func (fm *fieldMerger) mergeString(fieldName, scrapedVal, nfoVal string, strategy MergeStrategy) string {
-	return mergeStringField(fieldName, scrapedVal, nfoVal, strategy, fm)
-}
-
-func mergeScalarFieldViaMerger[T comparable](fm *fieldMerger, fieldName string, scrapedVal, nfoVal T, strategy MergeStrategy, isEmpty func(T) bool) T {
-	return mergeScalarField(fieldName, scrapedVal, nfoVal, strategy, fm, isEmpty)
 }
 
 type stringMergeSpec struct {
@@ -148,7 +142,7 @@ var timePtrMergeSpecs = []scalarMergeSpec[*time.Time]{
 
 func mergeScalarSpecs[T comparable](fm *fieldMerger, merged, scraped, nfo *models.Movie, strategy MergeStrategy, specs []scalarMergeSpec[T]) {
 	for _, spec := range specs {
-		spec.set(merged, mergeScalarFieldViaMerger(fm, spec.name, spec.get(scraped), spec.get(nfo), strategy, spec.isEmpty))
+		spec.set(merged, mergeScalarField(spec.name, spec.get(scraped), spec.get(nfo), strategy, fm, spec.isEmpty))
 	}
 }
 
@@ -217,7 +211,7 @@ func mergeAvailableMovieMetadata(scraped, nfo *models.Movie, scalarStrategy Merg
 			fm.recordScraper(spec.name)
 			continue
 		}
-		spec.set(merged, fm.mergeString(spec.name, spec.get(scraped), spec.get(nfo), scalarStrategy))
+		spec.set(merged, mergeStringField(spec.name, spec.get(scraped), spec.get(nfo), scalarStrategy, fm))
 	}
 
 	merged.Poster.CroppedPosterURL = scraped.Poster.CroppedPosterURL
@@ -317,24 +311,12 @@ func mergeStringField(fieldName, scrapedVal, nfoVal string, strategy MergeStrate
 	fm.recordConflict()
 
 	switch strategy {
-	case PreferScraper:
-		logging.Debugf("Using scraper value for %s (strategy: PreferScraper)", fieldName)
+	case PreferScraper, MergeArrays:
 		fm.recordScraper(fieldName)
 		return scrapedVal
-
-	case PreferNFO:
-		logging.Debugf("Using NFO value for %s (strategy: PreferNFO)", fieldName)
+	case PreferNFO, PreserveExisting, FillMissingOnly:
 		fm.recordNFO(fieldName)
 		return nfoVal
-
-	case PreserveExisting, FillMissingOnly:
-		fm.recordNFO(fieldName)
-		return nfoVal
-
-	case MergeArrays:
-		fm.recordScraper(fieldName)
-		return scrapedVal
-
 	default:
 		logging.Warnf("Unknown merge strategy %v for field %s, using scraper value", strategy, fieldName)
 		fm.recordScraper(fieldName)
@@ -366,9 +348,6 @@ func mergeScalarField[T comparable](fieldName string, scrapedVal, nfoVal T, stra
 	case PreferNFO, PreserveExisting, FillMissingOnly:
 		fm.recordNFO(fieldName)
 		return nfoVal
-	case PreferScraper, MergeArrays:
-		fm.recordScraper(fieldName)
-		return scrapedVal
 	default:
 		fm.recordScraper(fieldName)
 		return scrapedVal

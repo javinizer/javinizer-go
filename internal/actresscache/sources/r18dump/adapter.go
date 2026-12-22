@@ -12,6 +12,7 @@ import (
 	"math"
 	"net/url"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -122,7 +123,7 @@ func (c *collector) add(row r18devdump.DumpRow) error {
 		case "name_kanji":
 			record.Metadata.JapaneseName = value
 		case "name_romaji", "name_kana":
-			if value != "" && !contains(record.Metadata.Aliases, value) {
+			if value != "" && !slices.Contains(record.Metadata.Aliases, value) {
 				record.Metadata.Aliases = append(record.Metadata.Aliases, value)
 			}
 		}
@@ -170,15 +171,6 @@ func validateProvenance(p actresscache.Provenance, maxString int) error {
 		return fmt.Errorf("invalid source provenance")
 	}
 	return nil
-}
-
-func contains(values []string, value string) bool {
-	for _, existing := range values {
-		if existing == value {
-			return true
-		}
-	}
-	return false
 }
 
 var copyHeader = regexp.MustCompile(`^COPY (?:public\.|"public"\.)(?:([a-z_][a-z0-9_]*)|"([a-z_][a-z0-9_]*)") \(([^()]+)\) FROM stdin;$`)

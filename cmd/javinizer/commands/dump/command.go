@@ -44,7 +44,9 @@ Subcommands:
 		cliutil.ResolvedConfigCmd("download", "Download the latest r18.dev dump and build the lookup database", nil, func(c *cobra.Command, _ []string, cfgFile string) error {
 			return runDownload(c.Context(), c.OutOrStdout(), cfgFile, false)
 		}),
-		newUpdateCmd(),
+		cliutil.ResolvedConfigCmd("update", "Re-download the dump only if a newer version is available", nil, func(c *cobra.Command, _ []string, cfgFile string) error {
+			return runDownload(c.Context(), c.OutOrStdout(), cfgFile, true)
+		}),
 		cliutil.ResolvedConfigCmd("status", "Show local dump statistics (rows, source date, size)", nil, func(c *cobra.Command, _ []string, cfgFile string) error {
 			return runStatus(c.OutOrStdout(), cfgFile)
 		}),
@@ -55,26 +57,26 @@ Subcommands:
 	return cmd
 }
 
-func newUpdateCmd() *cobra.Command {
-	return cliutil.ResolvedConfigCmd("update", "Re-download the dump only if a newer version is available", nil, func(c *cobra.Command, _ []string, cfgFile string) error {
-		return runDownload(c.Context(), c.OutOrStdout(), cfgFile, true)
-	})
+func resolveDumpPath(cfg *config.Config) string {
+	if cfg.Metadata.R18DevDump.Path != "" {
+		return cfg.Metadata.R18DevDump.Path
+	}
+	return commandutil.DefaultR18DevDumpPath
 }
 
-func resolveDumpPath(cfg *config.Config) string {
-	path := cfg.Metadata.R18DevDump.Path
-	if path == "" {
-		path = commandutil.DefaultR18DevDumpPath
+func loadDumpPath(configFile string) (string, error) {
+	cfg, err := commandutil.LoadCLIConfig(configFile, "invalid configuration", nil)
+	if err != nil {
+		return "", err
 	}
-	return path
+	return resolveDumpPath(cfg), nil
 }
 
 func runDownload(ctx context.Context, w io.Writer, configFile string, updateOnly bool) error {
-	cfg, err := commandutil.LoadCLIConfig(configFile, "invalid configuration", nil)
+	path, err := loadDumpPath(configFile)
 	if err != nil {
 		return err
 	}
-	path := resolveDumpPath(cfg)
 
 	var currentSourceURL, currentSourceDate string
 	if updateOnly {
@@ -131,11 +133,10 @@ func runDownload(ctx context.Context, w io.Writer, configFile string, updateOnly
 }
 
 func runStatus(w io.Writer, configFile string) error {
-	cfg, err := commandutil.LoadCLIConfig(configFile, "invalid configuration", nil)
+	path, err := loadDumpPath(configFile)
 	if err != nil {
 		return err
 	}
-	path := resolveDumpPath(cfg)
 
 	store, err := r18devdump.Open(path)
 	if err != nil {
@@ -169,11 +170,10 @@ func runStatus(w io.Writer, configFile string) error {
 }
 
 func runSearch(w io.Writer, configFile, id string) error {
-	cfg, err := commandutil.LoadCLIConfig(configFile, "invalid configuration", nil)
+	path, err := loadDumpPath(configFile)
 	if err != nil {
 		return err
 	}
-	path := resolveDumpPath(cfg)
 
 	store, err := r18devdump.Open(path)
 	if err != nil {

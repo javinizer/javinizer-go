@@ -65,25 +65,24 @@ func NewCommand() *cobra.Command {
 }
 
 func withProfileDB(ctx context.Context, configFile string, fn func(*config.Config, *database.DB) error) error {
-	baseCfg, db, err := openBaseConfigAndDB(ctx, configFile)
-	if err != nil {
-		return err
-	}
-	defer func() { _ = db.Close() }()
-	return fn(baseCfg, db)
-}
-
-func openBaseConfigAndDB(ctx context.Context, configFile string) (*config.Config, *database.DB, error) {
 	cfg, err := config.LoadOrCreate(configFile)
 	if err != nil {
-		return nil, nil, fmt.Errorf("failed to load config: %w", err)
+		return fmt.Errorf("failed to load config: %w", err)
 	}
 	config.ApplyEnvironmentOverrides(cfg)
 	db, err := commandutil.OpenProfileDB(ctx, cfg)
 	if err != nil {
-		return nil, nil, err
+		return err
 	}
-	return cfg, db, nil
+	defer func() { _ = db.Close() }()
+	return fn(cfg, db)
+}
+
+func overriddenSectionsText(sections []string, sep string) string {
+	if len(sections) > 0 {
+		return strings.Join(sections, sep)
+	}
+	return "none"
 }
 
 func persistNewProfile(ctx context.Context, baseCfg *config.Config, repo database.ProfileRepositoryInterface, p *profile.Profile) error {
@@ -122,11 +121,7 @@ func runList(cmd *cobra.Command, configFile string) error {
 			if decErr != nil {
 				return fmt.Errorf("failed to decode profile %q: %w", rows[i].Slug, decErr)
 			}
-			sections := profile.OverriddenSections(p.Overrides)
-			overridesText := "none"
-			if len(sections) > 0 {
-				overridesText = strings.Join(sections, ",")
-			}
+			overridesText := overriddenSectionsText(profile.OverriddenSections(p.Overrides), ",")
 			_, _ = fmt.Fprintf(tw, "%s\t%s\t%s\t%s\t%s\tv%d\n",
 				p.Slug, p.Name, displayOrDash(p.SourceDir), displayOrDash(p.DestinationDir), overridesText, p.Version)
 		}
@@ -160,10 +155,7 @@ func runShow(cmd *cobra.Command, key, configFile string) error {
 		}
 
 		sections := profile.OverriddenSections(p.Overrides)
-		overridesText := "none"
-		if len(sections) > 0 {
-			overridesText = strings.Join(sections, ", ")
-		}
+		overridesText := overriddenSectionsText(sections, ", ")
 		scrapersText := "-"
 		if len(p.SelectedScrapers) > 0 {
 			scrapersText = strings.Join(p.SelectedScrapers, ", ")

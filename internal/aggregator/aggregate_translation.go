@@ -58,34 +58,7 @@ func (a *Aggregator) buildTranslations(results []*models.ScraperResult, scraped 
 		if result.Language == "" {
 			continue
 		}
-		isWinner := false
-		if result.Title != "" && result.Title == scraped.Title {
-			isWinner = true
-		}
-		if result.OriginalTitle != "" && result.OriginalTitle == scraped.OriginalTitle {
-			isWinner = true
-		}
-		if result.Description != "" && result.Description == scraped.Description {
-			isWinner = true
-		}
-		if result.Director != "" && result.Director == scraped.Director {
-			isWinner = true
-		}
-		if result.Maker != "" && result.Maker == scraped.Maker {
-			isWinner = true
-		}
-		if result.Label != "" && result.Label == scraped.Label {
-			isWinner = true
-		}
-		if result.Series != "" && result.Series == scraped.Series {
-			isWinner = true
-		}
-
-		if !isWinner {
-			continue
-		}
-
-		merge(models.MovieTranslation{
+		primary := models.MovieTranslation{
 			Language:      result.Language,
 			Title:         result.Title,
 			OriginalTitle: result.OriginalTitle,
@@ -95,7 +68,18 @@ func (a *Aggregator) buildTranslations(results []*models.ScraperResult, scraped 
 			Label:         result.Label,
 			Series:        result.Series,
 			SourceName:    result.Source,
-		}, result.Source)
+		}
+		scrapedVals := [7]string{scraped.Title, scraped.OriginalTitle, scraped.Description, scraped.Director, scraped.Maker, scraped.Label, scraped.Series}
+		isWinner := false
+		for i, field := range translationFields(&primary) {
+			if *field != "" && *field == scrapedVals[i] {
+				isWinner = true
+				break
+			}
+		}
+		if isWinner {
+			merge(primary, result.Source)
+		}
 	}
 	return translations
 }

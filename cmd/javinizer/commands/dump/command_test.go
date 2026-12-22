@@ -90,7 +90,8 @@ func TestCobraWiringAndUpdate(t *testing.T) {
 func TestNewUpdateCmd_RunE(t *testing.T) {
 	withDumpServer(t, "")
 	runInDir(t, t.TempDir(), func() {
-		cmd := newUpdateCmd()
+		cmd, _, err := NewCommand().Find([]string{"update"})
+		require.NoError(t, err)
 		cmd.SetOut(&bytes.Buffer{})
 		cmd.SetContext(context.Background())
 		cmd.Flags().String("config", "config.yaml", "")
