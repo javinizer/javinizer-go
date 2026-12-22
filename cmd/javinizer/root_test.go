@@ -38,6 +38,10 @@ func saveRootState(t *testing.T) {
 func saveTestConfig(t *testing.T, name string, mutate func(*config.Config, string)) (string, string) {
 	t.Helper()
 	dir := t.TempDir()
+	t.Cleanup(func() {
+		logging.CloseLogger()
+		_ = logging.InitLogger(&logging.Config{Level: "info", Format: "text", Output: "stdout"})
+	})
 	path := filepath.Join(dir, name)
 	cfg := config.DefaultConfig(nil, nil)
 	cfg.Database.DSN, cfg.Logging.Output = filepath.Join(dir, "test.db"), filepath.Join(dir, "logs")
