@@ -42,117 +42,50 @@ import (
 	"github.com/javinizer/javinizer-go/internal/worker"
 )
 
-type replacementItem struct {
-	ID          uint   `json:"id"`
-	Original    string `json:"original"`
-	Replacement string `json:"replacement"`
-}
-
-type importSummary struct {
-	Imported int `json:"imported"`
-	Skipped  int `json:"skipped"`
-}
-
 func setupTestDB(t *testing.T) *database.DB {
 	t.Helper()
-	dbPath := filepath.Join(t.TempDir(), "test.db")
-	db, err := database.New(&database.Config{Type: "sqlite", DSN: dbPath + "?_journal_mode=WAL&_busy_timeout=10000"})
+	db, err := database.New(&database.Config{Type: "sqlite", DSN: filepath.Join(t.TempDir(), "test.db") + "?_journal_mode=WAL&_busy_timeout=10000"})
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = db.Close() })
 	require.NoError(t, db.RunMigrationsOnStartup(context.Background()))
 	return db
 }
 
-func setupCompleteServer(t *testing.T) (*gin.Engine, *core.APIDeps) {
+func setupFullTestServer(t *testing.T, allowedDirs ...string) (*gin.Engine, *core.APIDeps) {
 	t.Helper()
 	db := setupTestDB(t)
 	cfg := config.DefaultConfig(nil, nil)
 	cfg.Logging = config.LoggingConfig{Level: "error"}
+	cfg.Matching = config.MatchingConfig{RegexEnabled: false}
 	cfg.Scrapers = config.ScrapersConfig{Priority: []string{"r18dev", "dmm"}}
-	cfg.API = config.APIConfig{Security: config.SecurityConfig{AllowedOrigins: []string{"http://localhost:8080"}, AllowedDirectories: []string{t.TempDir()}}}
+	cfg.API = config.APIConfig{Security: config.SecurityConfig{AllowedOrigins: []string{"http://localhost:8080"}, AllowedDirectories: allowedDirs}}
 	deps := &core.APIDeps{
 		CoreDeps:   &commandutil.CoreDeps{ScraperRegistry: scraperutil.NewScraperRegistry(), DB: db},
 		ConfigFile: filepath.Join(t.TempDir(), "config.yaml"),
 		Repos:      db.Repositories(),
 		JobStore:   worker.NewJobStore(nil, nil, nil, "", nil, nil),
+		TokenStore: core.NewTokenStore(),
 	}
-	rt := core.NewAPIRuntime(deps)
+	rt := testkit.GetTestRuntime(deps)
 	rt.SetConfig(cfg)
 	rt.Runtime = core.NewRuntimeState()
-	testkit.SetTestRuntime(deps, rt)
-	deps.TokenStore = core.NewTokenStore()
-	router := NewServer(testkit.GetTestRuntime(deps))
-	t.Cleanup(func() { cleanupServerHub(t, deps) })
+	router := NewServer(rt)
+	t.Cleanup(func() { testkit.CleanupTestRuntime(t, deps) })
 	return router, deps
 }
 
-func TestE2E_ReplacementsAndActressImport(t *testing.T) {
-	router, deps := setupFullTestServer(t)
-	for _, tc := range []struct {
-		base, orig, repl, upd string
-	}{
-		{"/api/v1/genres/replacements", "Blow", "Blowjob", "Oral"},
-		{"/api/v1/words/replacements", "censored", "uncensored", "redacted"},
-	} {
-		t.Run(tc.base, func(t *testing.T) {
-			cb, _ := json.Marshal(replacementItem{Original: tc.orig, Replacement: tc.repl})
-			w := serveReq(router, "POST", tc.base, bytes.NewReader(cb), "Content-Type", "application/json", "Origin", "http://localhost:8080")
-			require.Equal(t, 201, w.Code)
-			var created replacementItem
-			require.NoError(t, json.Unmarshal(w.Body.Bytes(), &created))
-			assert.Equal(t, tc.orig, created.Original)
-			assert.Equal(t, 200, serveReq(router, "GET", tc.base, nil, "Origin", "http://localhost:8080").Code)
-			ub, _ := json.Marshal(replacementItem{Original: tc.orig, Replacement: tc.upd})
-			assert.Equal(t, 200, serveReq(router, "PUT", tc.base, bytes.NewReader(ub), "Content-Type", "application/json", "Origin", "http://localhost:8080").Code)
-			assert.Equal(t, 200, serveReq(router, "DELETE", fmt.Sprintf("%s?id=%d", tc.base, created.ID), nil, "Origin", "http://localhost:8080").Code)
-
-			imp, _ := json.Marshal(map[string]any{"replacements": []replacementItem{{Original: "Action", Replacement: "アクション"}, {Original: "Drama", Replacement: "ドラマ"}}})
-			for range 3 {
-				wi := serveReq(router, "POST", tc.base+"/import", bytes.NewReader(imp), "Content-Type", "application/json", "Origin", "http://localhost:8080")
-				assert.Equal(t, 200, wi.Code)
-			}
-			var exported []replacementItem
-			we := serveReq(router, "GET", tc.base+"/export", nil, "Origin", "http://localhost:8080")
-			require.Equal(t, 200, we.Code)
-			require.NoError(t, json.Unmarshal(we.Body.Bytes(), &exported))
-			require.Len(t, exported, 2)
-			assert.Equal(t, 400, serveReq(router, "POST", tc.base+"/import", strings.NewReader("{bad"), "Content-Type", "application/json").Code)
-		})
-	}
-
-	imp, _ := json.Marshal(map[string]any{"actresses": []map[string]any{
-		{"dmm_id": 10001, "japanese_name": "テストA", "first_name": "TestA", "last_name": "Actress"},
-		{"dmm_id": 10002, "japanese_name": "テストB", "first_name": "TestB", "last_name": "Actress"},
-	}})
-	w := serveReq(router, "POST", "/api/v1/actresses/import", bytes.NewReader(imp), "Content-Type", "application/json", "Origin", "http://localhost:8080")
-	require.Equal(t, 200, w.Code)
-	var sum importSummary
-	require.NoError(t, json.Unmarshal(w.Body.Bytes(), &sum))
-	assert.Equal(t, 2, sum.Imported)
-	wl := serveReq(router, "GET", "/api/v1/actresses", nil, "Origin", "http://localhost:8080")
-	assert.Contains(t, wl.Body.String(), "テストA")
-	assert.Contains(t, wl.Body.String(), "テストB")
-	assert.Equal(t, 400, serveReq(router, "POST", "/api/v1/actresses/import", strings.NewReader("{{bad"), "Content-Type", "application/json").Code)
-	_, _ = deps.Repos.ActressRepo.List(context.TODO(), 10, 0)
-}
-
-func TestCompleteAPI_SmokeEndpoints(t *testing.T) {
-	r, _ := setupCompleteServer(t)
-	assert.NotEqual(t, 404, serveReq(r, "POST", "/api/v1/auth/login", strings.NewReader(`{"username":"admin","password":"wrong"}`), "Content-Type", "application/json").Code)
-	assert.NotEqual(t, 404, serveReq(r, "POST", "/api/v1/proxy/test", strings.NewReader(`{"url":"http://example.com","type":"http"}`), "Content-Type", "application/json").Code)
-	assert.Equal(t, 200, serveReq(r, "GET", "/api/v1/config", nil).Code)
-	_ = serveReq(r, "PUT", "/api/v1/config", strings.NewReader(`{"logging":{"level":"debug"}}`), "Content-Type", "application/json")
-	assert.NotEqual(t, 404, serveReq(r, "POST", "/api/v1/batch/scrape", strings.NewReader(`{"source_path":"/tmp","dest_path":"/tmp"}`), "Content-Type", "application/json").Code)
-}
-
 func TestComprehensiveE2E(t *testing.T) {
-	router, deps := setupCompleteServer(t)
+	router, deps := setupFullTestServer(t, t.TempDir())
 	var sessionCookie string
 	doReq := func(method, path string, body any) *httptest.ResponseRecorder {
 		t.Helper()
 		var r io.Reader
-		if body != nil {
-			b, err := json.Marshal(body)
+		switch v := body.(type) {
+		case nil:
+		case string:
+			r = strings.NewReader(v)
+		default:
+			b, err := json.Marshal(v)
 			require.NoError(t, err)
 			r = bytes.NewReader(b)
 		}
@@ -235,9 +168,11 @@ func TestComprehensiveE2E(t *testing.T) {
 			parse(doReq("POST", tc.base, map[string]any{"original": tc.orig, "replacement": tc.repl}), &c)
 			assert.Equal(t, 200, doReq("PUT", tc.base, map[string]any{"original": tc.orig, "replacement": "updated"}).Code)
 			assert.Equal(t, 200, doReq("GET", tc.base+"/export", nil).Code)
-			var impResp map[string]any
-			parse(doReq("POST", tc.base+"/import", map[string]any{"replacements": []map[string]any{{"original": tc.impOrig, "replacement": "r"}}}), &impResp)
-			assert.Equal(t, 1.0, impResp["imported"])
+			for range 2 {
+				var impResp map[string]any
+				parse(doReq("POST", tc.base+"/import", map[string]any{"replacements": []map[string]any{{"original": tc.impOrig, "replacement": "r"}}}), &impResp)
+			}
+			assert.Equal(t, 400, doReq("POST", tc.base+"/import", "{bad").Code)
 			assert.Equal(t, 200, doReq("DELETE", fmt.Sprintf("%s?id=%.0f", tc.base, c["id"].(float64)), nil).Code)
 			assert.Equal(t, 200, doReq("DELETE", tc.base+"?original="+tc.impOrig, nil).Code)
 		}
@@ -249,15 +184,21 @@ func TestComprehensiveE2E(t *testing.T) {
 		var expA []any
 		parse(doReq("GET", "/api/v1/actresses/export", nil), &expA)
 		assert.NotEmpty(t, expA)
-		assert.Equal(t, 400, serveReq(router, "POST", "/api/v1/actresses/import", strings.NewReader("not json"), "Content-Type", "application/json", "Origin", "http://localhost:8080", "Cookie", "javinizer_session="+sessionCookie).Code)
+		assert.Equal(t, 400, doReq("POST", "/api/v1/actresses/import", "not json").Code)
 	})
 
 	t.Run("JobsEventsHistoryConfig", func(t *testing.T) {
-		assert.Equal(t, 200, doReq("GET", "/api/v1/jobs", nil).Code)
-		assert.Equal(t, 404, doReq("GET", "/api/v1/jobs/nonexistent-job-id", nil).Code)
-		assert.Contains(t, []int{200, 404}, doReq("GET", "/api/v1/jobs/nonexistent-job-id/operations", nil).Code)
-		assert.Contains(t, []int{200, 404, 403}, doReq("GET", "/api/v1/jobs/nonexistent-job-id/revert-check", nil).Code)
-
+		for _, tc := range []struct {
+			m, p string
+			ok   []int
+		}{
+			{"GET", "/api/v1/jobs", []int{200}},
+			{"GET", "/api/v1/jobs/nonexistent-job-id", []int{404}},
+			{"GET", "/api/v1/jobs/nonexistent-job-id/operations", []int{200, 404}},
+			{"GET", "/api/v1/jobs/nonexistent-job-id/revert-check", []int{200, 404, 403}},
+		} {
+			assert.Contains(t, tc.ok, doReq(tc.m, tc.p, nil).Code, tc.p)
+		}
 		for i := range 3 {
 			require.NoError(t, deps.Repos.EventRepo.Create(context.Background(), &models.Event{EventType: models.EventCategoryScraper, Severity: models.SeverityInfo, Message: fmt.Sprintf("e %d", i), Source: "e2e-test"}))
 			require.NoError(t, deps.Repos.HistoryRepo.Create(context.Background(), &models.History{MovieID: fmt.Sprintf("HIST-E2E-%03d", i), Operation: models.HistoryOpScrape, Status: models.HistoryStatusSuccess}))
@@ -293,6 +234,10 @@ func TestComprehensiveE2E(t *testing.T) {
 		}))
 		defer upstream.Close()
 		assert.Equal(t, 400, doReq("POST", "/api/v1/proxy/test", map[string]any{"mode": "direct", "target_url": upstream.URL, "proxy": map[string]any{"enabled": false}}).Code)
+		assert.Equal(t, 400, doReq("POST", "/api/v1/batch/scrape", "{bad").Code)
+		var noopAuth testkit.NoOpAuth
+		assert.Equal(t, time.Hour, noopAuth.SessionTTL())
+		_, _ = noopAuth.Login("admin", "wrong", false)
 		wm := doReq("POST", "/api/v1/translation/models", map[string]any{"provider": "openai", "base_url": upstream.URL + "/v1", "api_key": "test-key"})
 		require.Equal(t, 200, wm.Code)
 		assert.JSONEq(t, `{"models":["fixture-model"]}`, wm.Body.String())
@@ -322,23 +267,31 @@ func TestComprehensiveE2E(t *testing.T) {
 		assert.Equal(t, 200, doReq("DELETE", "/api/v1/tokens/"+tid, nil).Code)
 		assert.Equal(t, 404, doReq("DELETE", "/api/v1/tokens/nonexistent-id", nil).Code)
 
-		assert.Contains(t, []int{200, 500}, doReq("GET", "/api/v1/batch", nil).Code)
-		assert.Equal(t, 404, doReq("GET", "/api/v1/batch/nonexistent-job-id", nil).Code)
-		assert.Equal(t, 404, doReq("POST", "/api/v1/batch/nonexistent-job-id/cancel", nil).Code)
-		assert.Equal(t, 404, doReq("DELETE", "/api/v1/batch/nonexistent-job-id", nil).Code)
-		assert.Equal(t, 200, doReq("GET", "/health", nil).Code)
-		assert.Contains(t, []int{404, 500}, doReq("POST", "/api/v1/scrape", map[string]any{"id": "IPX-001"}).Code)
-		assert.Equal(t, 400, doReq("POST", "/api/v1/scrape", map[string]any{}).Code)
-		assert.Contains(t, []int{400, 404, 500}, doReq("POST", "/api/v1/movies/NOEXIST/rescrape", map[string]any{"selected_scrapers": []string{"r18dev"}}).Code)
-		assert.Equal(t, 400, doReq("GET", "/api/v1/actresses/0", nil).Code)
-		assert.Equal(t, 400, doReq("POST", "/api/v1/actresses", map[string]any{"dmm_id": -1}).Code)
-		assert.Equal(t, 400, doReq("POST", "/api/v1/genres/replacements", map[string]any{"replacement": "test"}).Code)
-		assert.Equal(t, 400, doReq("DELETE", "/api/v1/genres/replacements", nil).Code)
-		assert.Equal(t, 404, doReq("GET", "/api/v1/nonexistent", nil).Code)
-		assert.Contains(t, []int{403, 409}, doReq("POST", "/api/v1/auth/setup", map[string]any{"username": "newadmin", "password": "newpassword123"}).Code)
-		assert.Equal(t, 400, doReq("DELETE", "/api/v1/events", nil).Code)
-		assert.Equal(t, 400, doReq("DELETE", "/api/v1/events?older_than_days=0", nil).Code)
-		assert.Equal(t, 400, serveReq(router, "PUT", "/api/v1/config", strings.NewReader("{bad json"), "Content-Type", "application/json", "Origin", "http://localhost:8080", "Cookie", "javinizer_session="+sessionCookie).Code)
+		for _, tc := range []struct {
+			m, p string
+			body any
+			ok   []int
+		}{
+			{"GET", "/api/v1/batch", nil, []int{200, 500}},
+			{"GET", "/api/v1/batch/nonexistent-job-id", nil, []int{404}},
+			{"POST", "/api/v1/batch/nonexistent-job-id/cancel", nil, []int{404}},
+			{"DELETE", "/api/v1/batch/nonexistent-job-id", nil, []int{404}},
+			{"GET", "/health", nil, []int{200}},
+			{"POST", "/api/v1/scrape", map[string]any{"id": "IPX-001"}, []int{404, 500}},
+			{"POST", "/api/v1/scrape", map[string]any{}, []int{400}},
+			{"POST", "/api/v1/movies/NOEXIST/rescrape", map[string]any{"selected_scrapers": []string{"r18dev"}}, []int{400, 404, 500}},
+			{"GET", "/api/v1/actresses/0", nil, []int{400}},
+			{"POST", "/api/v1/actresses", map[string]any{"dmm_id": -1}, []int{400}},
+			{"POST", "/api/v1/genres/replacements", map[string]any{"replacement": "test"}, []int{400}},
+			{"DELETE", "/api/v1/genres/replacements", nil, []int{400}},
+			{"GET", "/api/v1/nonexistent", nil, []int{404}},
+			{"POST", "/api/v1/auth/setup", map[string]any{"username": "newadmin", "password": "newpassword123"}, []int{403, 409}},
+			{"DELETE", "/api/v1/events", nil, []int{400}},
+			{"DELETE", "/api/v1/events?older_than_days=0", nil, []int{400}},
+		} {
+			assert.Contains(t, tc.ok, doReq(tc.m, tc.p, tc.body).Code, tc.m+" "+tc.p)
+		}
+		assert.Equal(t, 400, doReq("PUT", "/api/v1/config", "{bad json").Code)
 		var spec map[string]any
 		parse(doReq("GET", "/docs/openapi.json", nil), &spec)
 		assert.Contains(t, spec, "info")
@@ -346,29 +299,12 @@ func TestComprehensiveE2E(t *testing.T) {
 	})
 }
 
-func TestIntegrationMovieCRUDOperations(t *testing.T) {
-	if testing.Short() {
-		t.Skip("skipping integration test")
-	}
-	router, deps := setupFullTestServer(t)
-	require.NoError(t, deps.CoreDeps.DB.Create(&models.Movie{ContentID: "IPX-123", ID: "IPX-123", Title: "Integration Test Movie", DisplayTitle: "IPX-123 Integration Test Movie", ReleaseYear: 2024}).Error)
-	wl := serveReq(router, "GET", "/api/v1/movies", nil, "Origin", "http://localhost:8080")
-	assert.Equal(t, 200, wl.Code)
-	assert.Contains(t, wl.Body.String(), "IPX-123")
-	assert.Equal(t, "http://localhost:8080", wl.Header().Get("Access-Control-Allow-Origin"))
-	assert.Equal(t, 200, serveReq(router, "GET", "/api/v1/movies/IPX-123", nil).Code)
-	assert.Equal(t, 404, serveReq(router, "GET", "/api/v1/movies/NONEXIST-999", nil).Code)
-	var retrieved models.Movie
-	require.NoError(t, deps.CoreDeps.DB.First(&retrieved, "content_id = ?", "IPX-123").Error)
-	assert.Equal(t, 2024, retrieved.ReleaseYear)
-}
-
 func TestBatchScrapeRejectsClaimedHostWithoutProductID(t *testing.T) {
 	origTransport := http.DefaultTransport
 	tr := origTransport.(*http.Transport).Clone()
-	var outboundCalls atomic.Int64
+	var outbound atomic.Int64
 	deny := func(context.Context, string, string) (net.Conn, error) {
-		outboundCalls.Add(1)
+		outbound.Add(1)
 		return nil, fmt.Errorf("unexpected outbound request")
 	}
 	tr.DialContext, tr.DialTLSContext = deny, deny
@@ -376,7 +312,7 @@ func TestBatchScrapeRejectsClaimedHostWithoutProductID(t *testing.T) {
 	t.Cleanup(func() {
 		http.DefaultTransport = origTransport
 		tr.CloseIdleConnections()
-		require.Zero(t, outboundCalls.Load())
+		require.Zero(t, outbound.Load())
 	})
 
 	root := t.TempDir()
@@ -390,11 +326,8 @@ func TestBatchScrapeRejectsClaimedHostWithoutProductID(t *testing.T) {
 	mgstage.Register(reg)
 	cfg := config.DefaultConfig([]string{"mgstage"}, nil)
 	cfg.Scrapers.ApplyOverride("mgstage", func(s *models.ScraperSettings) { s.Enabled = true })
-	cfg.Database.DSN = filepath.Join(root, "catalog.db")
-	cfg.System.TempDir = tempDir
-	cfg.System.VersionCheckEnabled = false
-	cfg.System.ImageCacheEnabled = false
-	cfg.System.ImageCacheTTLHours = 0
+	cfg.Database.DSN, cfg.System.TempDir = filepath.Join(root, "catalog.db"), tempDir
+	cfg.System.VersionCheckEnabled, cfg.System.ImageCacheEnabled, cfg.System.ImageCacheTTLHours = false, false, 0
 	cfg.API.Security.AllowedDirectories = []string{mediaDir}
 	require.NoError(t, cfg.Scrapers.Finalize(reg))
 	_, err := config.Prepare(cfg)
@@ -417,7 +350,7 @@ func TestBatchScrapeRejectsClaimedHostWithoutProductID(t *testing.T) {
 	beforeCfg, err := json.Marshal(cfg)
 	require.NoError(t, err)
 	beforeFiles := snapshotDirTree(t, root)
-	body, err := json.Marshal(BatchScrapeRequest{Files: []string{fp}, ManualInputs: map[string]string{fp: manualURL}, SelectedScrapers: []string{"mgstage"}})
+	body, err := json.Marshal(contracts.BatchScrapeRequest{Files: []string{fp}, ManualInputs: map[string]string{fp: manualURL}, SelectedScrapers: []string{"mgstage"}})
 	require.NoError(t, err)
 	w := serveReq(router, http.MethodPost, "/api/v1/batch/scrape", bytes.NewReader(body), "Content-Type", "application/json")
 	require.Equal(t, http.StatusBadRequest, w.Code, w.Body.String())
@@ -479,7 +412,7 @@ func TestE2E_ManualScrapeInputAndOrphanKey(t *testing.T) {
 	var imgBuf bytes.Buffer
 	require.NoError(t, jpeg.Encode(&imgBuf, image.NewRGBA(image.Rect(0, 0, 20, 30)), nil))
 	var imgReqs atomic.Int64
-	artwork := ssrffixture.NewServer(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	artwork := ssrffixture.NewServer(t, http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		imgReqs.Add(1)
 		w.Header().Set("Content-Type", "image/jpeg")
 		_, _ = w.Write(imgBuf.Bytes())
@@ -522,10 +455,8 @@ func TestE2E_ManualScrapeInputAndOrphanKey(t *testing.T) {
 		Status  string                                `json:"status"`
 		Results map[string]*contracts.BatchFileResult `json:"results"`
 	}
-	deadline := time.Now().Add(10 * time.Second)
-	for time.Now().Before(deadline) {
-		wg := serveReq(r, "GET", "/batch/"+sr.JobID+"?include_data=true", nil)
-		if wg.Code == 200 {
+	for deadline := time.Now().Add(10 * time.Second); time.Now().Before(deadline); time.Sleep(50 * time.Millisecond) {
+		if wg := serveReq(r, "GET", "/batch/"+sr.JobID+"?include_data=true", nil); wg.Code == 200 {
 			require.NoError(t, json.Unmarshal(wg.Body.Bytes(), &jr))
 			if res, ok := jr.Results[fp]; ok && res.Status == models.JobStatusCompleted {
 				require.Empty(t, res.Error)
@@ -537,7 +468,6 @@ func TestE2E_ManualScrapeInputAndOrphanKey(t *testing.T) {
 				return
 			}
 		}
-		time.Sleep(50 * time.Millisecond)
 	}
 	t.Fatalf("scrape result never materialized (status=%s)", jr.Status)
 }

@@ -9,7 +9,6 @@ import (
 	"path/filepath"
 	"sync/atomic"
 	"testing"
-	"time"
 
 	"github.com/gin-gonic/gin"
 	"github.com/stretchr/testify/require"
@@ -30,8 +29,7 @@ import (
 
 func seedCollisionMovie(t *testing.T, deps *core.APIDeps, id, contentID string) *models.Movie {
 	t.Helper()
-	m := models.Movie{ID: id, ContentID: contentID, Title: "Synthetic"}
-	_, err := deps.Repos.MovieRepo.Upsert(t.Context(), &m)
+	_, err := deps.Repos.MovieRepo.Upsert(t.Context(), &models.Movie{ID: id, ContentID: contentID, Title: "Synthetic"})
 	require.NoError(t, err)
 	stored, err := deps.Repos.MovieRepo.FindByContentID(t.Context(), contentID)
 	require.NoError(t, err)
@@ -61,29 +59,19 @@ func TestIssue277HTTPReviewApplyAndPersistence(t *testing.T) {
 			t.Run(string(policy)+map[bool]string{true: "/copy", false: "/move"}[copyOnly], func(t *testing.T) {
 				root, out, deps, r := newCollisionEnv(t, "<ID>")
 				stored := seedCollisionMovie(t, deps, "IPX-277", "ipx00277")
-				src := filepath.Join(root, "input", "IPX-277-original.mp4")
-				require.NoError(t, os.MkdirAll(filepath.Dir(src), 0o755))
-				require.NoError(t, os.WriteFile(src, []byte("incoming video"), 0o644))
+				src := seedFile(t, filepath.Join(root, "input", "IPX-277-original.mp4"), "incoming video")
 				job := deps.JobStore.CreateJobBatch([]string{src})
 				setJobResult(job, src, &resultstore.MovieResult{ResultID: "review277", Status: models.JobStatusCompleted, Movie: stored, PersistedMovie: true, FileMatchInfo: models.FileMatchInfo{Path: src, Name: filepath.Base(src), Extension: ".mp4", MovieID: stored.ID}})
 				setJobStatus(job, models.JobStatusCompleted)
 				base := "/batch/" + job.GetID()
 				req := contracts.OrganizeRequest{Destination: out, CopyOnly: copyOnly, SkipNFO: true, SkipDownload: true}
-				w := doJSON(t, r, http.MethodPost, base+"/video-collisions", req)
-				require.Equal(t, http.StatusOK, w.Code, w.Body.String())
-				review := mustUnmarshal[videoCollisionReport](t, w)
+				review := postJSON[videoCollisionReport](t, r, base+"/video-collisions", req)
 				require.Len(t, review.Items, 1)
 				target := review.Items[0].Destination
-				require.NoError(t, os.MkdirAll(filepath.Dir(target), 0o755))
-				require.NoError(t, os.WriteFile(target, []byte("foreign video"), 0o644))
-				w = doJSON(t, r, http.MethodPost, base+"/video-collisions", req)
-				require.Equal(t, 200, w.Code, w.Body.String())
-				review = mustUnmarshal[videoCollisionReport](t, w)
+				seedFile(t, target, "foreign video")
+				review = postJSON[videoCollisionReport](t, r, base+"/video-collisions", req)
 				item := review.Items[0]
-				require.Equal(t, 1, review.Unresolved)
-				require.Equal(t, src, item.Source)
-				require.Equal(t, "file", item.Kind)
-				require.NotEmpty(t, item.ReviewToken)
+				require.True(t, review.Unresolved == 1 && item.Source == src && item.Kind == "file" && item.ReviewToken != "")
 				if policy == videocollision.Replace {
 					forged := videocollision.Decision{Source: src, Destination: target, Policy: policy, ReviewToken: item.ReviewToken + "x"}
 					req.VideoCollisionDecisions = map[string]videocollision.Decision{src: forged}
@@ -94,15 +82,14 @@ func TestIssue277HTTPReviewApplyAndPersistence(t *testing.T) {
 					sw := doJSON(t, r, http.MethodPost, base+"/organize", req)
 					require.Equal(t, 409, sw.Code, sw.Body.String())
 					stale := mustUnmarshal[contracts.ErrorResponse](t, sw)
-					require.Equal(t, "VIDEO_COLLISION_STALE", stale.Code)
-					require.NotNil(t, stale.VideoCollisionReview)
+					require.True(t, stale.Code == "VIDEO_COLLISION_STALE" && stale.VideoCollisionReview != nil)
 					forged.ReviewToken = stale.VideoCollisionReview.Items[0].ReviewToken
 					require.NotEqual(t, item.ReviewToken, forged.ReviewToken)
 					req.VideoCollisionDecisions[src] = forged
 				} else {
 					req.VideoCollisionPolicy = policy
 				}
-				w = doJSON(t, r, http.MethodPost, base+"/organize", req)
+				w := doJSON(t, r, http.MethodPost, base+"/organize", req)
 				if policy == videocollision.Fail {
 					require.Equal(t, 409, w.Code, w.Body.String())
 					return
@@ -110,16 +97,14 @@ func TestIssue277HTTPReviewApplyAndPersistence(t *testing.T) {
 				require.Equal(t, 200, w.Code, w.Body.String())
 				require.NoError(t, job.Controller().Wait())
 				status := job.GetStatus()
-				require.Zero(t, status.Failed, "%+v", status.Results[src])
-				require.Equal(t, models.JobStatusOrganized, status.Status)
+				require.True(t, status.Failed == 0 && status.Status == models.JobStatusOrganized, "%+v", status.Results[src])
 				want, outcome := "foreign video", "skipped"
 				if policy == videocollision.Replace {
 					want, outcome = "incoming video", "replaced"
 				}
 				body, err := os.ReadFile(target)
 				require.NoError(t, err)
-				require.Equal(t, want, string(body))
-				require.Equal(t, outcome, status.Results[src].VideoOutcome)
+				require.True(t, string(body) == want && status.Results[src].VideoOutcome == outcome)
 				if policy == videocollision.Skip || copyOnly {
 					require.FileExists(t, src)
 				} else {
@@ -129,8 +114,7 @@ func TestIssue277HTTPReviewApplyAndPersistence(t *testing.T) {
 				row, err := deps.Repos.JobRepo.FindByID(t.Context(), job.GetID())
 				require.NoError(t, err)
 				decoded, errs := jobpersist.Decode(row)
-				require.Empty(t, errs)
-				require.Equal(t, outcome, decoded.Results[src].VideoOutcome)
+				require.True(t, len(errs) == 0 && decoded.Results[src].VideoOutcome == outcome)
 			})
 		}
 	}
@@ -141,11 +125,7 @@ func TestIssue277HTTPTwoToOneRequiresExplicitSkip(t *testing.T) {
 		t.Run(fmt.Sprint(skipFirst), func(t *testing.T) {
 			root, out, deps, r := newCollisionEnv(t, "<ID>")
 			stored := seedCollisionMovie(t, deps, "IPX-277", "two-to-one-277")
-			sources := []string{filepath.Join(root, "a", "IPX-277.mp4"), filepath.Join(root, "b", "IPX-277.mp4")}
-			for i, src := range sources {
-				require.NoError(t, os.MkdirAll(filepath.Dir(src), 0o755))
-				require.NoError(t, os.WriteFile(src, []byte(fmt.Sprintf("video-%d", i)), 0o644))
-			}
+			sources := []string{seedFile(t, filepath.Join(root, "a", "IPX-277.mp4"), "video-0"), seedFile(t, filepath.Join(root, "b", "IPX-277.mp4"), "video-1")}
 			job := deps.JobStore.CreateJobBatch(sources)
 			for i, src := range sources {
 				setJobResult(job, src, &resultstore.MovieResult{ResultID: fmt.Sprintf("result%d", i), Status: models.JobStatusCompleted, Movie: stored.Clone(), PersistedMovie: true, FileMatchInfo: models.FileMatchInfo{Path: src, Name: filepath.Base(src), MovieID: stored.ID, Extension: ".mp4"}})
@@ -153,11 +133,8 @@ func TestIssue277HTTPTwoToOneRequiresExplicitSkip(t *testing.T) {
 			setJobStatus(job, models.JobStatusCompleted)
 			base := "/batch/" + job.GetID()
 			req := contracts.OrganizeRequest{Destination: out, SkipNFO: false, SkipDownload: true}
-			w := doJSON(t, r, http.MethodPost, base+"/video-collisions", req)
-			require.Equal(t, 200, w.Code, w.Body.String())
-			report := mustUnmarshal[videoCollisionReport](t, w)
-			require.Equal(t, 1, report.Unresolved)
-			require.Equal(t, "duplicate", report.Items[1].Kind)
+			report := postJSON[videoCollisionReport](t, r, base+"/video-collisions", req)
+			require.True(t, report.Unresolved == 1 && report.Items[1].Kind == "duplicate")
 			require.Equal(t, 409, doJSON(t, r, http.MethodPost, base+"/organize", req).Code)
 			idx := 1
 			if skipFirst {
@@ -165,32 +142,18 @@ func TestIssue277HTTPTwoToOneRequiresExplicitSkip(t *testing.T) {
 			}
 			sel := report.Items[idx]
 			req.VideoCollisionDecisions = map[string]videocollision.Decision{sel.Source: {Source: sel.Source, Destination: sel.Destination, Policy: videocollision.Skip}}
-			w = doJSON(t, r, http.MethodPost, base+"/video-collisions", req)
-			require.Equal(t, 200, w.Code, w.Body.String())
-			report = mustUnmarshal[videoCollisionReport](t, w)
-			require.Zero(t, report.Unresolved)
-			require.Equal(t, 1, report.New)
-			require.Equal(t, 1, report.Skipped)
+			report = postJSON[videoCollisionReport](t, r, base+"/video-collisions", req)
+			require.True(t, report.Unresolved == 0 && report.New == 1 && report.Skipped == 1)
 			require.Equal(t, 200, doJSON(t, r, http.MethodPost, base+"/organize", req).Code)
 			require.NoError(t, job.Controller().Wait())
-			require.Zero(t, job.GetStatus().Failed)
-			require.Equal(t, "skipped", job.GetStatus().Results[sel.Source].VideoOutcome)
+			require.True(t, job.GetStatus().Failed == 0 && job.GetStatus().Results[sel.Source].VideoOutcome == "skipped")
 			require.FileExists(t, sel.Source)
 			body, err := os.ReadFile(sel.Destination)
 			require.NoError(t, err)
 			require.Equal(t, fmt.Sprintf("video-%d", 1-idx), string(body))
-			entries, err := os.ReadDir(filepath.Dir(sel.Destination))
-			require.NoError(t, err)
-			hasNFO := false
-			for _, e := range entries {
-				hasNFO = hasNFO || filepath.Ext(e.Name()) == ".nfo"
-			}
-			require.True(t, hasNFO)
-			entries, err = os.ReadDir(filepath.Dir(sel.Source))
-			require.NoError(t, err)
-			for _, e := range entries {
-				require.NotEqual(t, ".nfo", filepath.Ext(e.Name()))
-			}
+			nfos, _ := filepath.Glob(filepath.Join(filepath.Dir(sel.Destination), "*.nfo"))
+			srcNFOs, _ := filepath.Glob(filepath.Join(filepath.Dir(sel.Source), "*.nfo"))
+			require.True(t, len(nfos) > 0 && len(srcNFOs) == 0)
 		})
 	}
 }
@@ -199,22 +162,15 @@ func issue277GenerationFixture(t *testing.T) (*core.APIDeps, *worker.BatchJob, *
 	t.Helper()
 	root, out, deps, r := newCollisionEnv(t, "<ID>")
 	stored := seedCollisionMovie(t, deps, "IPX-277", "generation277")
-	src := filepath.Join(root, "IPX-277-original.mp4")
-	require.NoError(t, os.WriteFile(src, []byte("incoming"), 0o644))
+	src := seedFile(t, filepath.Join(root, "IPX-277-original.mp4"), "incoming")
 	job := deps.JobStore.CreateJobBatch([]string{src})
 	setJobResult(job, src, &resultstore.MovieResult{ResultID: "generation277", Status: models.JobStatusCompleted, Movie: stored, PersistedMovie: true, FileMatchInfo: models.FileMatchInfo{Path: src, Name: filepath.Base(src), Extension: ".mp4", MovieID: stored.ID}})
 	setJobStatus(job, models.JobStatusCompleted)
 	req := contracts.OrganizeRequest{Destination: out, CopyOnly: true, SkipNFO: true, SkipDownload: true}
-	w := doJSON(t, r, http.MethodPost, "/batch/"+job.GetID()+"/video-collisions", req)
-	require.Equal(t, 200, w.Code, w.Body.String())
-	report := mustUnmarshal[videoCollisionReport](t, w)
+	report := postJSON[videoCollisionReport](t, r, "/batch/"+job.GetID()+"/video-collisions", req)
 	require.Len(t, report.Items, 1)
-	target := report.Items[0].Destination
-	require.NoError(t, os.MkdirAll(filepath.Dir(target), 0o755))
-	require.NoError(t, os.WriteFile(target, []byte("foreign"), 0o644))
-	w = doJSON(t, r, http.MethodPost, "/batch/"+job.GetID()+"/video-collisions", req)
-	require.Equal(t, 200, w.Code, w.Body.String())
-	report = mustUnmarshal[videoCollisionReport](t, w)
+	seedFile(t, report.Items[0].Destination, "foreign")
+	report = postJSON[videoCollisionReport](t, r, "/batch/"+job.GetID()+"/video-collisions", req)
 	require.NotEmpty(t, report.Items[0].ReviewToken)
 	return deps, job, r, req, report.Items[0]
 }
@@ -231,8 +187,7 @@ func TestIssue277HTTPApplyGenerationInvalidatesReview(t *testing.T) {
 			skipped.VideoCollisionPolicy = videocollision.Skip
 			require.Equal(t, 200, doJSON(t, r, http.MethodPost, base+"/organize", skipped).Code)
 			require.NoError(t, job.Controller().Wait())
-			require.Equal(t, "skipped", job.GetStatus().Results[item.Source].VideoOutcome)
-			require.Equal(t, gen+1, job.GetStatus().ApplyGeneration)
+			require.True(t, job.GetStatus().Results[item.Source].VideoOutcome == "skipped" && job.GetStatus().ApplyGeneration == gen+1)
 			setJobStatus(job, models.JobStatusCompleted)
 			if expected {
 				cur := job.GetStatus().ApplyGeneration
@@ -240,69 +195,52 @@ func TestIssue277HTTPApplyGenerationInvalidatesReview(t *testing.T) {
 			}
 			req.VideoCollisionDecisions = map[string]videocollision.Decision{item.Source: {Source: item.Source, Destination: item.Destination, Policy: videocollision.Replace, ReviewToken: item.ReviewToken}}
 			w := doJSON(t, r, http.MethodPost, base+"/organize", req)
-			require.Equal(t, 409, w.Code, w.Body.String())
-			require.Equal(t, "VIDEO_COLLISION_STALE", mustUnmarshal[contracts.ErrorResponse](t, w).Code)
+			require.True(t, w.Code == 409 && mustUnmarshal[contracts.ErrorResponse](t, w).Code == "VIDEO_COLLISION_STALE")
 			after, err := os.Stat(item.Destination)
 			require.NoError(t, err)
-			require.True(t, os.SameFile(before, after))
 			body, err := os.ReadFile(item.Destination)
 			require.NoError(t, err)
-			require.Equal(t, "foreign", string(body))
-			w = doJSON(t, r, http.MethodPost, base+"/video-collisions", req)
-			require.Equal(t, 200, w.Code, w.Body.String())
-			refreshed := mustUnmarshal[videoCollisionReport](t, w)
+			require.True(t, os.SameFile(before, after) && string(body) == "foreign")
+			refreshed := postJSON[videoCollisionReport](t, r, base+"/video-collisions", req)
 			require.NotEqual(t, item.ReviewToken, refreshed.Items[0].ReviewToken)
 			d := req.VideoCollisionDecisions[item.Source]
 			d.ReviewToken = refreshed.Items[0].ReviewToken
 			req.VideoCollisionDecisions[item.Source] = d
 			require.Equal(t, 200, doJSON(t, r, http.MethodPost, base+"/organize", req).Code)
 			require.NoError(t, job.Controller().Wait())
-			require.Zero(t, job.GetStatus().Failed)
-			require.Equal(t, "replaced", job.GetStatus().Results[item.Source].VideoOutcome)
-			require.Equal(t, gen+2, job.GetStatus().ApplyGeneration)
+			require.True(t, job.GetStatus().Failed == 0 && job.GetStatus().Results[item.Source].VideoOutcome == "replaced" && job.GetStatus().ApplyGeneration == gen+2)
 		})
 	}
-}
-
-type issue277InterveningApplyJob struct {
-	worker.BatchJobInterface
-	before func(context.Context, worker.ApplyPhaseConfig)
-}
-
-func (j issue277InterveningApplyJob) StartApply(ctx context.Context, cfg worker.ApplyPhaseConfig) error {
-	j.before(ctx, cfg)
-	return j.BatchJobInterface.StartApply(ctx, cfg)
 }
 
 func TestIssue277HTTPReviewAdmissionRaceWithoutExpectedGeneration(t *testing.T) {
 	deps, job, r, req, item := issue277GenerationFixture(t)
 	orig, ok := deps.JobStore.GetBatchJob(job.GetID())
 	require.True(t, ok)
-	deps.JobStore = &excludeEdgeStore{JobStoreInterface: deps.JobStore, job: issue277InterveningApplyJob{BatchJobInterface: orig, before: func(ctx context.Context, cfg worker.ApplyPhaseConfig) {
-		require.NotNil(t, cfg.ExpectedApplyGeneration)
-		require.Zero(t, *cfg.ExpectedApplyGeneration)
-		skipped := cfg
-		skipped.OrganizeOptions.VideoCollisionPolicy = videocollision.Skip
-		skipped.ExpectedApplyGeneration, skipped.ApplyGenerationRef = nil, new(uint64)
-		require.NoError(t, orig.StartApply(ctx, skipped))
-		require.NoError(t, orig.Wait())
-		require.Equal(t, uint64(1), job.GetStatus().ApplyGeneration)
-	}}}
+	deps.JobStore = &stubJobStore{JobStoreInterface: deps.JobStore, job: wrapApplyJob{
+		BatchJobInterface: orig,
+		startApplyFn: func(ctx context.Context, cfg worker.ApplyPhaseConfig) error {
+			require.True(t, cfg.ExpectedApplyGeneration != nil && *cfg.ExpectedApplyGeneration == 0)
+			skipped := cfg
+			skipped.OrganizeOptions.VideoCollisionPolicy = videocollision.Skip
+			skipped.ExpectedApplyGeneration, skipped.ApplyGenerationRef = nil, new(uint64)
+			require.NoError(t, orig.StartApply(ctx, skipped))
+			require.NoError(t, orig.Wait())
+			require.Equal(t, uint64(1), job.GetStatus().ApplyGeneration)
+			return orig.StartApply(ctx, cfg)
+		},
+	}}
 	req.VideoCollisionPolicy = videocollision.Skip
 	w := doJSON(t, r, http.MethodPost, "/batch/"+job.GetID()+"/organize", req)
-	require.Equal(t, 409, w.Code, w.Body.String())
-	require.Equal(t, "APPLY_GENERATION_MISMATCH", mustUnmarshal[contracts.ErrorResponse](t, w).Code)
-	require.Equal(t, uint64(1), job.GetStatus().ApplyGeneration)
+	require.True(t, w.Code == 409 && mustUnmarshal[contracts.ErrorResponse](t, w).Code == "APPLY_GENERATION_MISMATCH" && job.GetStatus().ApplyGeneration == 1)
 	pr378AssertVideos(t, item)
 }
 
 func TestIssue277HTTPImplicitMultipartDuplicatePreflight(t *testing.T) {
 	root, out, deps, r := newCollisionEnv(t, "shared")
-	src, part, comp := filepath.Join(root, "a", "IPX-277.mp4"), filepath.Join(root, "a", "IPX-277-cd2.mp4"), filepath.Join(root, "b", "other.mp4")
-	for p, b := range map[string]string{src: "primary", part: "part two", comp: "competitor"} {
-		require.NoError(t, os.MkdirAll(filepath.Dir(p), 0o755))
-		require.NoError(t, os.WriteFile(p, []byte(b), 0o644))
-	}
+	src := seedFile(t, filepath.Join(root, "a", "IPX-277.mp4"), "primary")
+	part := seedFile(t, filepath.Join(root, "a", "IPX-277-cd2.mp4"), "part two")
+	comp := seedFile(t, filepath.Join(root, "b", "other.mp4"), "competitor")
 	job := deps.JobStore.CreateJobBatch([]string{src, comp})
 	for p, id := range map[string]string{src: "IPX-277", comp: "IPX-277-cd2"} {
 		stored := seedCollisionMovie(t, deps, id, id)
@@ -311,9 +249,7 @@ func TestIssue277HTTPImplicitMultipartDuplicatePreflight(t *testing.T) {
 	setJobStatus(job, models.JobStatusCompleted)
 	base := "/batch/" + job.GetID()
 	req := contracts.OrganizeRequest{Destination: out, SkipNFO: true, SkipDownload: true}
-	w := doJSON(t, r, http.MethodPost, base+"/video-collisions", req)
-	require.Equal(t, 200, w.Code, w.Body.String())
-	report := mustUnmarshal[videoCollisionReport](t, w)
+	report := postJSON[videoCollisionReport](t, r, base+"/video-collisions", req)
 	require.Equal(t, 1, report.Unresolved)
 	var col videocollision.Collision
 	for _, it := range report.Items {
@@ -321,21 +257,16 @@ func TestIssue277HTTPImplicitMultipartDuplicatePreflight(t *testing.T) {
 			col = it
 		}
 	}
-	require.Equal(t, "duplicate", col.Kind)
-	require.Equal(t, filepath.Join(out, "shared", "IPX-277-cd2.mp4"), col.Destination)
+	require.True(t, col.Kind == "duplicate" && col.Destination == filepath.Join(out, "shared", "IPX-277-cd2.mp4"))
 	require.Equal(t, 409, doJSON(t, r, http.MethodPost, base+"/organize", req).Code)
 	req.VideoCollisionDecisions = map[string]videocollision.Decision{comp: {Source: comp, Destination: col.Destination, Policy: videocollision.Skip}}
-	w = doJSON(t, r, http.MethodPost, base+"/video-collisions", req)
-	require.Equal(t, 200, w.Code, w.Body.String())
-	report = mustUnmarshal[videoCollisionReport](t, w)
-	require.Zero(t, report.Unresolved)
-	require.Equal(t, 2, report.New)
+	report = postJSON[videoCollisionReport](t, r, base+"/video-collisions", req)
+	require.True(t, report.Unresolved == 0 && report.New == 2)
 	require.Equal(t, 200, doJSON(t, r, http.MethodPost, base+"/organize", req).Code)
 	require.NoError(t, job.Controller().Wait())
-	require.Zero(t, job.GetStatus().Failed)
 	body, err := os.ReadFile(col.Destination)
 	require.NoError(t, err)
-	require.Equal(t, "part two", string(body))
+	require.True(t, job.GetStatus().Failed == 0 && string(body) == "part two")
 	require.FileExists(t, comp)
 	require.NoFileExists(t, part)
 }
@@ -369,23 +300,22 @@ func TestPR378CollisionOverrideResolution(t *testing.T) {
 	dec := videocollision.Decision{Source: filepath.Join(dir, "source.mp4"), Destination: filepath.Join(dir, "target.mp4"), Policy: videocollision.Skip}
 	skip := videocollision.Skip
 	for _, tc := range []struct {
-		name    string
-		req     contracts.OrganizeRequest
-		wantErr string
+		name, wantErr string
+		req           contracts.OrganizeRequest
 	}{
-		{"nested policy", contracts.OrganizeRequest{Overrides: &contracts.ReviewApplyOverrides{VideoCollisionPolicy: &skip}}, ""},
-		{"matching policies", contracts.OrganizeRequest{VideoCollisionPolicy: skip, Overrides: &contracts.ReviewApplyOverrides{VideoCollisionPolicy: &skip}}, ""},
-		{"contradictory policy", contracts.OrganizeRequest{VideoCollisionPolicy: videocollision.Fail, Overrides: &contracts.ReviewApplyOverrides{VideoCollisionPolicy: &skip}}, "contradictory video_collision_policy"},
-		{"nested decisions", contracts.OrganizeRequest{Overrides: &contracts.ReviewApplyOverrides{VideoCollisionDecisions: map[string]videocollision.Decision{dec.Source: dec}}}, ""},
-		{"duplicate decisions", contracts.OrganizeRequest{VideoCollisionDecisions: map[string]videocollision.Decision{dec.Source: dec}, Overrides: &contracts.ReviewApplyOverrides{VideoCollisionDecisions: map[string]videocollision.Decision{dec.Source: dec}}}, "must be supplied once"},
-		{"invalid policy", contracts.OrganizeRequest{VideoCollisionPolicy: "unsafe"}, "invalid video_collision_policy"},
-		{"invalid decision policy", contracts.OrganizeRequest{VideoCollisionDecisions: map[string]videocollision.Decision{dec.Source: {Source: dec.Source, Destination: dec.Destination, Policy: "unsafe"}}}, "invalid video_collision_policy"},
-		{"mismatched source", contracts.OrganizeRequest{VideoCollisionDecisions: map[string]videocollision.Decision{filepath.Join(dir, "other.mp4"): dec}}, "invalid video collision decision path"},
-		{"empty destination", contracts.OrganizeRequest{VideoCollisionDecisions: map[string]videocollision.Decision{dec.Source: {Source: dec.Source, Policy: skip}}}, "invalid video collision decision path"},
+		{"nested policy", "", contracts.OrganizeRequest{Overrides: &contracts.ReviewApplyOverrides{VideoCollisionPolicy: &skip}}},
+		{"matching policies", "", contracts.OrganizeRequest{VideoCollisionPolicy: skip, Overrides: &contracts.ReviewApplyOverrides{VideoCollisionPolicy: &skip}}},
+		{"contradictory policy", "contradictory video_collision_policy", contracts.OrganizeRequest{VideoCollisionPolicy: videocollision.Fail, Overrides: &contracts.ReviewApplyOverrides{VideoCollisionPolicy: &skip}}},
+		{"nested decisions", "", contracts.OrganizeRequest{Overrides: &contracts.ReviewApplyOverrides{VideoCollisionDecisions: map[string]videocollision.Decision{dec.Source: dec}}}},
+		{"duplicate decisions", "must be supplied once", contracts.OrganizeRequest{VideoCollisionDecisions: map[string]videocollision.Decision{dec.Source: dec}, Overrides: &contracts.ReviewApplyOverrides{VideoCollisionDecisions: map[string]videocollision.Decision{dec.Source: dec}}}},
+		{"invalid policy", "invalid video_collision_policy", contracts.OrganizeRequest{VideoCollisionPolicy: "unsafe"}},
+		{"invalid decision policy", "invalid video_collision_policy", contracts.OrganizeRequest{VideoCollisionDecisions: map[string]videocollision.Decision{dec.Source: {Source: dec.Source, Destination: dec.Destination, Policy: "unsafe"}}}},
+		{"mismatched source", "invalid video collision decision path", contracts.OrganizeRequest{VideoCollisionDecisions: map[string]videocollision.Decision{filepath.Join(dir, "other.mp4"): dec}}},
+		{"empty destination", "invalid video collision decision path", contracts.OrganizeRequest{VideoCollisionDecisions: map[string]videocollision.Decision{dec.Source: {Source: dec.Source, Policy: skip}}}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			tc.req.OperationMode = string(operationmode.OperationModeInPlace)
-			cfg, err := resolveOrganizeApplyConfig(snap, &stubControlledJob{}, tc.req)
+			cfg, err := resolveOrganizeApplyConfig(snap, &stubBatchJob{}, tc.req)
 			if tc.wantErr != "" {
 				require.ErrorContains(t, err, tc.wantErr)
 				require.Nil(t, cfg.OnPhaseComplete)
@@ -403,9 +333,7 @@ func TestPR378CollisionOverrideResolution(t *testing.T) {
 	require.NoError(t, validateVideoCollisionOverrides(nil))
 	base := applyplan.Default(applyplan.VideoOperationOrganize, "/destination")
 	eff, err := effectiveFromOverrides(base, &contracts.ReviewApplyOverrides{VideoCollisionPolicy: &skip})
-	require.NoError(t, err)
-	require.Equal(t, skip, eff.Plan.VideoCollisionPolicy)
-	require.Equal(t, videocollision.Fail, base.VideoCollisionPolicy)
+	require.True(t, err == nil && eff.Plan.VideoCollisionPolicy == skip && base.VideoCollisionPolicy == videocollision.Fail)
 }
 
 func TestPR378CollisionReviewEndpointErrors(t *testing.T) {
@@ -443,18 +371,10 @@ func TestPR378CollisionReviewEndpointErrors(t *testing.T) {
 			w := doJSON(t, newTestRouter(http.MethodPost, "/batch/:id/video-collisions", videoCollisionReview(testkit.GetTestRuntime(deps))), http.MethodPost, "/batch/"+id+"/video-collisions", tc.body)
 			require.Equal(t, tc.wantStatus, w.Code, w.Body.String())
 			require.Contains(t, mustUnmarshal[contracts.ErrorResponse](t, w).Error, tc.wantError)
-			require.Zero(t, job.GetStatus().ApplyGeneration)
-			require.Empty(t, job.GetStatus().Results)
+			require.True(t, job.GetStatus().ApplyGeneration == 0 && len(job.GetStatus().Results) == 0)
 		})
 	}
 }
-
-type pr378ReviewJob struct {
-	worker.BatchJobInterface
-	status *worker.BatchJobStatus
-}
-
-func (j pr378ReviewJob) GetStatus() *worker.BatchJobStatus { return j.status }
 
 func mustPR378Job(t *testing.T, deps *core.APIDeps, id string) worker.BatchJobInterface {
 	t.Helper()
@@ -479,26 +399,17 @@ func TestPR378CollisionReviewSelection(t *testing.T) {
 	require.NoError(t, err)
 	status := job.GetStatus()
 	orig := status.Results[item.Source]
-	status.Results["/nil"] = nil
-	status.Results["/no-movie"] = &resultstore.MovieResult{}
-	status.Results["/pending"] = &resultstore.MovieResult{Movie: orig.Movie, Status: models.JobStatusPending}
-	status.Results["/excluded"] = orig
-	status.Results["/not-retried"] = orig
-	status.Excluded = map[string]bool{"/excluded": true}
+	status.Results["/nil"], status.Results["/no-movie"], status.Results["/pending"] = nil, &resultstore.MovieResult{}, &resultstore.MovieResult{Movie: orig.Movie, Status: models.JobStatusPending}
+	status.Results["/excluded"], status.Results["/not-retried"], status.Excluded = orig, orig, map[string]bool{"/excluded": true}
 	cfg.RetryFilePaths = []string{item.Source, "/pending"}
-	wrapped := pr378ReviewJob{BatchJobInterface: mustPR378Job(t, deps, job.GetID()), status: status}
+	wrapped := wrapStatusJob{BatchJobInterface: mustPR378Job(t, deps, job.GetID()), status: status}
 	report, err := reviewVideoCollisions(t.Context(), snap, wrapped, cfg)
-	require.NoError(t, err)
-	require.Len(t, report.Items, 1)
-	require.Equal(t, item.Source, report.Items[0].Source)
-	require.Equal(t, 1, report.Unresolved)
+	require.True(t, err == nil && len(report.Items) == 1 && report.Items[0].Source == item.Source && report.Unresolved == 1)
 	cfg.OrganizeOptions.Skip = true
 	report, err = reviewVideoCollisions(t.Context(), nil, nil, cfg)
-	require.NoError(t, err)
-	require.Empty(t, report.Items)
+	require.True(t, err == nil && len(report.Items) == 0)
 	cfg.OrganizeOptions.Skip = false
-	badDeps := createTestDeps(t, badRegexConfig(), "")
-	report, err = reviewVideoCollisions(t.Context(), testkit.GetTestRuntime(badDeps).Snapshot(), wrapped, cfg)
+	report, err = reviewVideoCollisions(t.Context(), testkit.GetTestRuntime(createTestDeps(t, badRegexConfig(), "")).Snapshot(), wrapped, cfg)
 	require.ErrorContains(t, err, "workflow factory not available")
 	require.Nil(t, report)
 	pr378AssertVideos(t, item)
@@ -510,10 +421,7 @@ func TestPR378CollisionReviewStaleDecision(t *testing.T) {
 	w := doJSON(t, r, http.MethodPost, "/batch/"+job.GetID()+"/organize", req)
 	require.Equal(t, http.StatusConflict, w.Code, w.Body.String())
 	out := mustUnmarshal[contracts.ErrorResponse](t, w)
-	require.Equal(t, "VIDEO_COLLISION_STALE", out.Code)
-	require.NotNil(t, out.VideoCollisionReview)
-	require.Equal(t, 1, out.VideoCollisionReview.Unresolved)
-	require.Equal(t, videoCollisionKindStale, out.VideoCollisionReview.Items[0].Kind)
+	require.True(t, out.Code == "VIDEO_COLLISION_STALE" && out.VideoCollisionReview != nil && out.VideoCollisionReview.Unresolved == 1 && out.VideoCollisionReview.Items[0].Kind == videoCollisionKindStale)
 	require.Zero(t, mustPR378Job(t, deps, job.GetID()).GetStatus().ApplyGeneration)
 	pr378AssertVideos(t, item)
 }
@@ -522,13 +430,12 @@ func TestPR378CollisionReviewAuthorityAndPreviewErrors(t *testing.T) {
 	for _, mode := range []string{"authority", "preview", "empty preview"} {
 		t.Run(mode, func(t *testing.T) {
 			deps, job, r, req, item := issue277GenerationFixture(t)
-			orig := job.GetStatus().Results[item.Source]
-			want := ""
+			orig, want := job.GetStatus().Results[item.Source], ""
 			switch mode {
 			case "authority":
 				st := job.GetStatus()
 				st.Results[item.Source].ResultID = "missing-result"
-				deps.JobStore = &excludeEdgeStore{JobStoreInterface: deps.JobStore, job: pr378ReviewJob{BatchJobInterface: mustPR378Job(t, deps, job.GetID()), status: st}}
+				deps.JobStore = &stubJobStore{JobStoreInterface: deps.JobStore, job: wrapStatusJob{BatchJobInterface: mustPR378Job(t, deps, job.GetID()), status: st}}
 				want = "Result missing-result not found"
 			case "preview":
 				require.NoError(t, os.Remove(item.Source))
@@ -543,10 +450,9 @@ func TestPR378CollisionReviewAuthorityAndPreviewErrors(t *testing.T) {
 			w := doJSON(t, r, http.MethodPost, "/batch/"+job.GetID()+"/organize", req)
 			require.Equal(t, http.StatusBadRequest, w.Code, w.Body.String())
 			require.Contains(t, mustUnmarshal[contracts.ErrorResponse](t, w).Error, want)
-			require.Zero(t, job.GetStatus().ApplyGeneration)
 			body, err := os.ReadFile(item.Destination)
 			require.NoError(t, err)
-			require.Equal(t, "foreign", string(body))
+			require.True(t, job.GetStatus().ApplyGeneration == 0 && string(body) == "foreign")
 		})
 	}
 }
@@ -559,14 +465,10 @@ func TestPR378CollisionReviewMissingSourceRetry(t *testing.T) {
 	cfg, err := resolveOrganizeApplyConfig(snap, ctrl, req)
 	require.NoError(t, err)
 	report, err := reviewVideoCollisions(t.Context(), snap, ctrl, cfg)
-	require.NoError(t, err)
-	require.Empty(t, report.Items)
+	require.True(t, err == nil && len(report.Items) == 0)
 	cfg.OrganizeOptions.VideoCollisionPolicy = videocollision.Skip
 	report, err = reviewVideoCollisions(t.Context(), snap, ctrl, cfg)
-	require.NoError(t, err)
-	require.Equal(t, 1, report.SameFile)
-	require.Zero(t, report.Skipped)
-	require.Equal(t, videoCollisionKindSameFile, report.Items[0].Kind)
+	require.True(t, err == nil && report.SameFile == 1 && report.Skipped == 0 && report.Items[0].Kind == videoCollisionKindSameFile)
 	body, err := os.ReadFile(item.Destination)
 	require.NoError(t, err)
 	require.Equal(t, "foreign", string(body))
@@ -574,7 +476,7 @@ func TestPR378CollisionReviewMissingSourceRetry(t *testing.T) {
 
 func TestPR378SkippedCallbackGenerationOwnership(t *testing.T) {
 	rt, conns := setupWSHub(t)
-	job := &stubControlledJob{status: &worker.BatchJobStatus{ApplyGeneration: 99, TotalFiles: 3, Completed: 2, Failed: 1}}
+	job := &stubBatchJob{status: &worker.BatchJobStatus{ApplyGeneration: 99, TotalFiles: 3, Completed: 2, Failed: 1}}
 	snap := core.NewSnapshotForTesting(rt, core.APIConfig{})
 	cfgs := make([]worker.ApplyPhaseConfig, 2)
 	for i := range cfgs {
@@ -587,20 +489,12 @@ func TestPR378SkippedCallbackGenerationOwnership(t *testing.T) {
 		cfg.OnFileSkipped("/skipped.mp4")
 		cfg.OnPhaseComplete(2, 1)
 		for _, status := range []websocket.ProgressStatus{"skipped", websocket.ProgressStatusOrganizeCompleted} {
-			require.NoError(t, conns.clientConn.SetReadDeadline(time.Now().Add(2*time.Second)))
-			data, err := readUntilMessage(conns.clientConn, "stub-job")
-			require.NoError(t, err)
-			var msg websocket.ProgressMessage
-			require.NoError(t, json.Unmarshal(data, &msg))
-			require.Equal(t, status, msg.Status)
-			require.Equal(t, uint64(i+7), msg.ApplyGeneration)
-			require.Equal(t, 3, msg.TotalFiles)
+			msg := readWSProgress(t, conns.clientConn, "stub-job")
+			require.True(t, msg.Status == status && msg.ApplyGeneration == uint64(i+7) && msg.TotalFiles == 3)
 			if status == "skipped" {
 				require.Equal(t, "/skipped.mp4", msg.FilePath)
 			} else {
-				require.Equal(t, "BATCH_COMPLETED_WITH_SKIPS", msg.MessageCode)
-				require.Equal(t, "Applied 1 files, 1 skipped, 1 failed", msg.Message)
-				require.Equal(t, float64(1), msg.MessageArgs["skipped"])
+				require.True(t, msg.MessageCode == "BATCH_COMPLETED_WITH_SKIPS" && msg.Message == "Applied 1 files, 1 skipped, 1 failed" && msg.MessageArgs["skipped"] == float64(1))
 			}
 		}
 	}
@@ -621,15 +515,12 @@ func TestPR378MultipartCollisionReports(t *testing.T) {
 			if scenario == "duplicate siblings" {
 				second := filepath.Join(root, "b", movie.ID+".mp4")
 				sources = append(sources, second)
-				files[second] = "second primary"
-				files[filepath.Join(root, "b", movie.ID+"-cd2.mp4")] = "second part"
-			}
-			if scenario == "foreign sibling" {
+				files[second], files[filepath.Join(root, "b", movie.ID+"-cd2.mp4")] = "second primary", "second part"
+			} else if scenario == "foreign sibling" {
 				files[filepath.Join(out, movie.ID, movie.ID+"-cd2.mp4")] = "foreign part"
 			}
 			for p, b := range files {
-				require.NoError(t, os.MkdirAll(filepath.Dir(p), 0o755))
-				require.NoError(t, os.WriteFile(p, []byte(b), 0o644))
+				seedFile(t, p, b)
 			}
 			job := deps.JobStore.CreateJobBatch(sources)
 			for _, p := range sources {
@@ -638,50 +529,27 @@ func TestPR378MultipartCollisionReports(t *testing.T) {
 			setJobStatus(job, models.JobStatusCompleted)
 			req := contracts.OrganizeRequest{Destination: out, SkipNFO: true, SkipDownload: true}
 			url := "/batch/" + job.GetID() + "/video-collisions"
-			w := doJSON(t, r, http.MethodPost, url, req)
-			require.Equal(t, http.StatusOK, w.Code, w.Body.String())
-			report := mustUnmarshal[videoCollisionReport](t, w)
+			report := postJSON[videoCollisionReport](t, r, url, req)
 			switch scenario {
 			case "foreign sibling":
-				require.Len(t, report.Items, 2)
-				require.Equal(t, 1, report.New)
-				require.Equal(t, 1, report.Unresolved)
-				require.Equal(t, "multipart", report.Items[0].Kind)
-				require.Equal(t, src, report.Items[0].SelectedSource)
-				require.Empty(t, report.Items[0].ReviewToken)
+				require.True(t, len(report.Items) == 2 && report.New == 1 && report.Unresolved == 1 && report.Items[0].Kind == "multipart" && report.Items[0].SelectedSource == src && report.Items[0].ReviewToken == "")
 				req.VideoCollisionPolicy = videocollision.Skip
-				sw := doJSON(t, r, http.MethodPost, url, req)
-				require.Equal(t, http.StatusOK, sw.Code, sw.Body.String())
-				skipped := mustUnmarshal[videoCollisionReport](t, sw)
-				require.Len(t, skipped.Items, 1)
-				require.Equal(t, src, skipped.Items[0].Source)
-				require.Equal(t, 1, skipped.Skipped)
-				require.Zero(t, skipped.Unresolved)
+				skipped := postJSON[videoCollisionReport](t, r, url, req)
+				require.True(t, len(skipped.Items) == 1 && skipped.Items[0].Source == src && skipped.Skipped == 1 && skipped.Unresolved == 0)
 			case "resident siblings":
-				require.Len(t, report.Items, 2)
-				require.Equal(t, 2, report.SameFile)
-				require.Zero(t, report.New)
-				require.Zero(t, report.Unresolved)
+				require.True(t, len(report.Items) == 2 && report.SameFile == 2 && report.New == 0 && report.Unresolved == 0)
 				for _, it := range report.Items {
-					require.Equal(t, videoCollisionKindSameFile, it.Kind)
-					require.Equal(t, it.Source, it.Destination)
+					require.True(t, it.Kind == videoCollisionKindSameFile && it.Source == it.Destination)
 				}
 			case "duplicate siblings":
-				require.Len(t, report.Items, 4)
-				require.Equal(t, 2, report.New)
-				require.Equal(t, 2, report.Unresolved)
-				require.Equal(t, "duplicate", report.Items[2].Kind)
-				require.Equal(t, sources[1], report.Items[2].SelectedSource)
-				require.Equal(t, "duplicate", report.Items[3].Kind)
-				require.Equal(t, sources[1], report.Items[3].Source)
+				require.True(t, len(report.Items) == 4 && report.New == 2 && report.Unresolved == 2 && report.Items[2].Kind == "duplicate" && report.Items[2].SelectedSource == sources[1] && report.Items[3].Kind == "duplicate" && report.Items[3].Source == sources[1])
 			}
 			for p, want := range files {
 				body, err := os.ReadFile(p)
 				require.NoError(t, err)
 				require.Equal(t, want, string(body))
 			}
-			require.Zero(t, job.GetStatus().ApplyGeneration)
-			require.Zero(t, report.Replaced)
+			require.True(t, job.GetStatus().ApplyGeneration == 0 && report.Replaced == 0)
 		})
 	}
 }

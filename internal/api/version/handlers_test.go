@@ -2,7 +2,6 @@ package version
 
 import (
 	"encoding/json"
-	"net/http"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
@@ -34,73 +33,64 @@ func newTestVersionDeps(t *testing.T, enabled bool) *core.APIDeps {
 	return deps
 }
 
-func doVersionReq(method, path string, h gin.HandlerFunc) VersionStatusResponse {
+func doVersionReq(t *testing.T, method, path string, h gin.HandlerFunc) VersionStatusResponse {
+	t.Helper()
 	r := gin.New()
 	r.Handle(method, path, h)
 	w := httptest.NewRecorder()
 	r.ServeHTTP(w, httptest.NewRequest(method, path, nil))
+	require.Equal(t, 200, w.Code)
 	var resp VersionStatusResponse
-	if w.Code != http.StatusOK || json.Unmarshal(w.Body.Bytes(), &resp) != nil {
-		panic("unexpected version response")
-	}
-	return resp
-}
-
-func assertBuildMeta(t *testing.T, resp VersionStatusResponse) {
-	t.Helper()
+	require.NoError(t, json.Unmarshal(w.Body.Bytes(), &resp))
 	assert.Equal(t, appversion.Short(), resp.Current)
 	assert.Equal(t, appversion.Commit, resp.Commit)
 	assert.Equal(t, appversion.BuildDate, resp.BuildDate)
+	return resp
 }
 
 func TestVersionStatusAndCheck(t *testing.T) {
-	t.Run("disabled", func(t *testing.T) {
-		deps := newTestVersionDeps(t, false)
-		resp := doVersionReq(http.MethodGet, "/version", versionStatus(deps.CoreDeps))
-		assert.Equal(t, string(update.UpdateSourceDisabled), resp.Source)
-		assert.False(t, resp.UpdateAvailable)
-		assert.Empty(t, resp.CheckedAt)
-		assert.Empty(t, resp.Latest)
-		assert.Equal(t, "cli", resp.InstallEnvironment)
-		assertBuildMeta(t, resp)
+	deps := newTestVersionDeps(t, false)
+	resp := doVersionReq(t, "GET", "/version", versionStatus(deps.CoreDeps))
+	assert.Equal(t, string(update.UpdateSourceDisabled), resp.Source)
+	assert.False(t, resp.UpdateAvailable)
+	assert.Empty(t, resp.CheckedAt)
+	assert.Empty(t, resp.Latest)
+	assert.Equal(t, "cli", resp.InstallEnvironment)
 
-		chk := doVersionReq(http.MethodPost, "/version/check", versionCheck(deps.CoreDeps))
-		assertBuildMeta(t, chk)
-		assert.Equal(t, string(update.UpdateSourceDisabled), chk.Source)
-		assert.False(t, chk.Prerelease)
-		assert.False(t, chk.UpdateAvailable)
-		assert.Empty(t, chk.Error)
-	})
+	chk := doVersionReq(t, "POST", "/version/check", versionCheck(deps.CoreDeps))
+	assert.Equal(t, string(update.UpdateSourceDisabled), chk.Source)
+	assert.False(t, chk.Prerelease)
+	assert.False(t, chk.UpdateAvailable)
+	assert.Empty(t, chk.Error)
 
-	t.Run("none without cache", func(t *testing.T) {
-		deps := newTestVersionDeps(t, true)
-		resp := doVersionReq(http.MethodGet, "/version", versionStatus(deps.CoreDeps))
-		assert.Equal(t, string(update.UpdateSourceNone), resp.Source)
-		assert.False(t, resp.UpdateAvailable)
-		assert.Empty(t, resp.CheckedAt)
-		assert.Empty(t, resp.Latest)
-		assertBuildMeta(t, resp)
-	})
+	deps = newTestVersionDeps(t, true)
+	resp = doVersionReq(t, "GET", "/version", versionStatus(deps.CoreDeps))
+	assert.Equal(t, string(update.UpdateSourceNone), resp.Source)
+	assert.False(t, resp.UpdateAvailable)
+	assert.Empty(t, resp.CheckedAt)
+	assert.Empty(t, resp.Latest)
 
-	t.Run("cached state", func(t *testing.T) {
-		deps := newTestVersionDeps(t, true)
-		checkedAt := time.Now().UTC().Format(time.RFC3339)
-		data, err := json.Marshal(map[string]any{"version": "v9.9.9", "checked_at": checkedAt, "available": true, "prerelease": true, "source": string(update.UpdateSourceCached), "error": "cached error"})
-		require.NoError(t, err)
-		require.NoError(t, os.WriteFile(filepath.Join(os.Getenv("JAVINIZER_DATA_DIR"), "update_cache.json"), data, 0o644))
-
-		resp := doVersionReq(http.MethodGet, "/version", versionStatus(deps.CoreDeps))
-		assert.Equal(t, string(update.UpdateSourceCached), resp.Source)
-		assert.Equal(t, "v9.9.9", resp.Latest)
-		assert.Equal(t, checkedAt, resp.CheckedAt)
-		assert.True(t, resp.UpdateAvailable)
-		assert.True(t, resp.Prerelease)
-		assert.Equal(t, "cached error", resp.Error)
-		assertBuildMeta(t, resp)
-	})
+	checkedAt := time.Now().UTC().Format(time.RFC3339)
+	data, err := json.Marshal(map[string]any{"version": "v9.9.9", "checked_at": checkedAt, "available": true, "prerelease": true, "source": string(update.UpdateSourceCached), "error": "cached error"})
+	require.NoError(t, err)
+	require.NoError(t, os.WriteFile(filepath.Join(os.Getenv("JAVINIZER_DATA_DIR"), "update_cache.json"), data, 0o644))
+	resp = doVersionReq(t, "GET", "/version", versionStatus(deps.CoreDeps))
+	assert.Equal(t, string(update.UpdateSourceCached), resp.Source)
+	assert.Equal(t, "v9.9.9", resp.Latest)
+	assert.Equal(t, checkedAt, resp.CheckedAt)
+	assert.True(t, resp.UpdateAvailable)
+	assert.True(t, resp.Prerelease)
+	assert.Equal(t, "cached error", resp.Error)
 }
 
 func TestVersionStatus_InstallEnvironment(t *testing.T) {
+	cliKeys := []string{"cli_binary"}
+	switch runtime.GOOS {
+	case "darwin", "linux":
+		cliKeys = append(cliKeys, "homebrew")
+	case "windows":
+		cliKeys = append(cliKeys, "scoop")
+	}
 	for _, tc := range []struct {
 		env      system.Environment
 		wantEnv  string
@@ -109,33 +99,22 @@ func TestVersionStatus_InstallEnvironment(t *testing.T) {
 	}{
 		{system.EnvironmentDocker, "docker", "docker pull", []string{"docker_pull", "docker_compose"}},
 		{system.EnvironmentDesktop, "desktop", "Update & restart", nil},
-		{system.EnvironmentCLI, "cli", "javinizer upgrade", nil},
+		{system.EnvironmentCLI, "cli", "javinizer upgrade", cliKeys},
 	} {
 		t.Run(tc.wantEnv, func(t *testing.T) {
 			deps := newTestVersionDeps(t, false)
 			deps.CoreDeps.SetInstallEnvironment(tc.env)
-			resp := doVersionReq(http.MethodGet, "/version", versionStatus(deps.CoreDeps))
+			resp := doVersionReq(t, "GET", "/version", versionStatus(deps.CoreDeps))
 			assert.Equal(t, tc.wantEnv, resp.InstallEnvironment)
 			assert.Contains(t, resp.UpgradeInstructions, tc.wantSub)
-			wantKeys := tc.wantKeys
-			if tc.env == system.EnvironmentCLI {
-				wantKeys = []string{"cli_binary"}
-				switch runtime.GOOS {
-				case "darwin", "linux":
-					wantKeys = append(wantKeys, "homebrew")
-				case "windows":
-					wantKeys = append(wantKeys, "scoop")
-				}
-			}
 			var gotKeys []string
 			for _, cmd := range resp.UpgradeCommands {
 				gotKeys = append(gotKeys, cmd.Key)
 				assert.NotEmpty(t, cmd.Command)
 				assert.NotContains(t, cmd.Command, "\n")
 			}
-			assert.Equal(t, wantKeys, gotKeys)
+			assert.Equal(t, tc.wantKeys, gotKeys)
 			if tc.env == system.EnvironmentDocker {
-				require.NotEmpty(t, resp.UpgradeCommands)
 				assert.Contains(t, resp.UpgradeCommands[0].Command, "ghcr.io/javinizer/javinizer-go")
 			}
 		})

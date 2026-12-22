@@ -30,7 +30,6 @@ func TestNativeWindowsFileIdentityContracts(t *testing.T) {
 	id, err := getFileIdentity(pathInfo)
 	require.ErrorIs(t, err, apperrors.ErrInodeExtraction)
 	require.Equal(t, fileIdentity{}, id)
-
 	first, err := os.CreateTemp(root, "identity-")
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = first.Close() })
@@ -58,12 +57,10 @@ func TestNativeWindowsFileIdentityContracts(t *testing.T) {
 }
 
 func TestNativeWindowsReparseFallbackContracts(t *testing.T) {
-	ownedRoot := t.TempDir()
-	root, err := filepath.EvalSymlinks(ownedRoot)
+	root, err := filepath.EvalSymlinks(t.TempDir())
 	require.NoError(t, err)
-	existing, missing := filepath.Join(root, "existing"), filepath.Join(root, "missing")
+	existing, missing, fs := filepath.Join(root, "existing"), filepath.Join(root, "missing"), afero.NewOsFs()
 	require.NoError(t, os.Mkdir(existing, 0700))
-	fs := afero.NewOsFs()
 	for _, h := range []struct {
 		name    string
 		resolve func(string, afero.Fs) (string, error)
@@ -85,18 +82,18 @@ func TestNativeWindowsReparseFallbackContracts(t *testing.T) {
 		}
 		return filepath.EvalSymlinks(path)
 	})
-	validator := NewPathValidatorWithUNC(fs, []string{root}, nil, false, nil)
-	got, err := validator.ValidateDir(existing)
+	v := NewPathValidatorWithUNC(fs, []string{root}, nil, false, nil)
+	got, err := v.ValidateDir(existing)
 	require.NoError(t, err)
 	require.Equal(t, existing, got)
 	require.Positive(t, seamCalls)
 	_, err = NewPathValidatorWithUNC(fs, []string{root}, []string{existing}, false, nil).ValidateDir(existing)
 	require.ErrorIs(t, err, apperrors.ErrPathInDenylist)
 	leaf := filepath.Join(existing, "new", "child")
-	got, err = validator.canonicalizePath(leaf)
+	got, err = v.canonicalizePath(leaf)
 	require.NoError(t, err)
 	require.Equal(t, leaf, got)
-	_, err = validator.ValidateDir(leaf)
+	_, err = v.ValidateDir(leaf)
 	require.ErrorIs(t, err, apperrors.ErrPathNotExist)
 }
 
@@ -144,12 +141,10 @@ func TestNativeWindowsShortPathResolutionContracts(t *testing.T) {
 		require.Equal(t, p, resolveShortPathName(p))
 	})
 	t.Run("existing", func(t *testing.T) {
-		root := t.TempDir()
-		p := filepath.Join(root, "owned long filename.txt")
+		p := filepath.Join(t.TempDir(), "owned long filename.txt")
 		require.NoError(t, os.WriteFile(p, []byte("unchanged"), 0600))
-		got := resolveShortPathName(p)
 		before, _ := os.Stat(p)
-		after, err := os.Stat(got)
+		after, err := os.Stat(resolveShortPathName(p))
 		require.NoError(t, err)
 		require.True(t, os.SameFile(before, after))
 	})
@@ -222,12 +217,11 @@ func TestNativeWindowsUNCAdmissionContracts(t *testing.T) {
 				{"file", localFile, `\\coverage-untrusted.invalid\media\movie.mp4`, (*PathValidator).ValidateFile},
 			} {
 				t.Run(target.name, func(t *testing.T) {
-					observed := make(map[string][]string)
+					observed := map[string][]string{}
 					observe := func(op, path string) {
 						t.Helper()
 						observed[op] = append(observed[op], path)
-						p := strings.ReplaceAll(path, "/", `\`)
-						if strings.HasPrefix(p, `\\`) || strings.HasPrefix(p, `\??\`) {
+						if p := strings.ReplaceAll(path, "/", `\`); strings.HasPrefix(p, `\\`) || strings.HasPrefix(p, `\??\`) {
 							t.Fatalf("%s reached network/device path before admission: %q", op, path)
 						}
 					}

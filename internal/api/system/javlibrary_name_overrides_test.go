@@ -33,8 +33,7 @@ func nameOverrideFixture(t *testing.T, cfg *config.Config) (*javLibraryNameOverr
 	require.NoError(t, config.Save(cfg, path))
 	reg := scraperutil.NewScraperRegistry()
 	reg.Register(scraperutil.ScraperRegistration{Name: "javlibrary", Defaults: models.ScraperSettings{Enabled: false, Language: "en"}})
-	deps := &core.APIDeps{CoreDeps: &commandutil.CoreDeps{ScraperRegistry: reg}, ConfigFile: path}
-	rt := core.NewAPIRuntime(deps)
+	rt := core.NewAPIRuntime(&core.APIDeps{CoreDeps: &commandutil.CoreDeps{ScraperRegistry: reg}, ConfigFile: path})
 	rt.EnsureRuntime()
 	t.Cleanup(func() { rt.GetRuntime().Shutdown() })
 	rt.SetInitialConfigs(cfg.Clone(), cfg)
@@ -52,106 +51,86 @@ func nameOverrideBody(t *testing.T, rule scraperconfig.ActressNameOverride, expe
 }
 
 func TestJavLibraryNameOverrides_CRUDAndValidation(t *testing.T) {
-	t.Run("create read replace", func(t *testing.T) {
-		h, r := nameOverrideFixture(t, config.DefaultConfig(nil, nil))
-		w := performJSONRequest(r, http.MethodGet, nameOverrideURL+"aa6sc", strings.NewReader(""))
-		require.Equal(t, 200, w.Code)
-		require.JSONEq(t, `{"rule":null}`, w.Body.String())
-		require.Equal(t, "no-store", w.Header().Get("Cache-Control"))
+	h, r := nameOverrideFixture(t, config.DefaultConfig(nil, nil))
+	w := performJSONRequest(r, "GET", nameOverrideURL+"aa6sc", strings.NewReader(""))
+	require.Equal(t, 200, w.Code)
+	require.JSONEq(t, `{"rule":null}`, w.Body.String())
+	require.Equal(t, "no-store", w.Header().Get("Cache-Control"))
 
-		w = performJSONRequest(r, http.MethodPut, nameOverrideURL+"aa6sc", strings.NewReader(nameOverrideBody(t, originalNameRule, nil)))
-		require.Equal(t, 200, w.Code, w.Body.String())
-		var resp JavLibraryNameOverrideResponse
-		require.NoError(t, json.Unmarshal(w.Body.Bytes(), &resp))
-		require.Equal(t, &originalNameRule, resp.Rule)
-		cfg, err := config.Load(h.updates.configFile)
-		require.NoError(t, err)
-		require.Equal(t, &originalNameRule, savedNameOverride(cfg, "aa6sc"))
-		require.Equal(t, &originalNameRule, savedNameOverride(h.updates.rt.DiskConfigSnapshot(), "aa6sc"))
-		require.Equal(t, &originalNameRule, savedNameOverride(h.updates.deps.CoreDeps.GetConfig(), "aa6sc"))
+	w = performJSONRequest(r, "PUT", nameOverrideURL+"aa6sc", strings.NewReader(nameOverrideBody(t, originalNameRule, nil)))
+	require.Equal(t, 200, w.Code, w.Body.String())
+	var resp JavLibraryNameOverrideResponse
+	decodeJSON(t, w, &resp)
+	require.Equal(t, &originalNameRule, resp.Rule)
+	cfg, err := config.Load(h.updates.configFile)
+	require.NoError(t, err)
+	require.Equal(t, &originalNameRule, savedNameOverride(cfg, "aa6sc"))
+	require.Equal(t, &originalNameRule, savedNameOverride(h.updates.rt.DiskConfigSnapshot(), "aa6sc"))
+	require.Equal(t, &originalNameRule, savedNameOverride(h.updates.deps.CoreDeps.GetConfig(), "aa6sc"))
 
-		rev := originalNameRule
-		rev.FirstName, rev.LastName = rev.LastName, rev.FirstName
-		require.Equal(t, 200, performJSONRequest(r, http.MethodPut, nameOverrideURL+"aa6sc", strings.NewReader(nameOverrideBody(t, rev, &originalNameRule))).Code)
-		h.updates.rt.SetInitialConfigs(cfg.Clone(), nil)
-		w = performJSONRequest(r, http.MethodGet, nameOverrideURL+"aa6sc", strings.NewReader(""))
-		require.NoError(t, json.Unmarshal(w.Body.Bytes(), &resp))
-		require.Equal(t, &rev, resp.Rule)
-	})
+	rev := scraperconfig.ActressNameOverride{SourceName: originalNameRule.SourceName, FirstName: originalNameRule.LastName, LastName: originalNameRule.FirstName}
+	require.Equal(t, 200, performJSONRequest(r, "PUT", nameOverrideURL+"aa6sc", strings.NewReader(nameOverrideBody(t, rev, &originalNameRule))).Code)
+	h.updates.rt.SetInitialConfigs(cfg.Clone(), nil)
+	decodeJSON(t, performJSONRequest(r, "GET", nameOverrideURL+"aa6sc", strings.NewReader("")), &resp)
+	require.Equal(t, &rev, resp.Rule)
 
-	t.Run("strict request and duplicate fields", func(t *testing.T) {
-		for _, tc := range []struct {
-			body   string
-			status int
-		}{
-			{`{"source_name":"Yorimoto Shiori","first_name":"Shiori","last_name":"Yorimoto"}`, 400},
-			{`{"first_name":"Shiori","last_name":"Yorimoto","expected_rule":null}`, 400},
-			{`{"source_name":"Yorimoto Shiori","first_name":"Shiori","last_name":"Yorimoto","expected_rule":null,"enabled":true}`, 400},
-			{`{"source_name":"Yorimoto Shiori","first_name":"Shiori","last_name":"Yorimoto","expected_rule":{"source_name":"Yorimoto Shiori","first_name":"Shiori","last_name":"Yorimoto","secret":"x"}}`, 400},
-			{`{"source_name":"Yorimoto Shiori","first_name":"Shiori","last_name":"Yorimoto","expected_rule":false}`, 400},
-			{`{"source_name":"Yorimoto Shiori","first_name":"Shiori","last_name":"Yorimoto","expected_rule":{}}`, 400},
-			{`null`, 400},
-			{`[]`, 400},
-			{`{`, 400},
-			{nameOverrideBody(t, originalNameRule, nil) + `{}`, 400},
-			{strings.Repeat(" ", nameOverrideBodyLimit) + nameOverrideBody(t, originalNameRule, nil), 413},
-			{`{"source_name":"Yorimoto Shiori","first_name":"Shiori","last_name":"Yorimoto","expected_rule":null,"expected_rule":null}`, 400},
-			{`{"source_name":"Yorimoto Shiori","first_name":"Shiori","last_name":"Yorimoto","expected_rule":{"source_name":"Yorimoto Shiori","source_name":"Shiori Yorimoto","first_name":"Shiori","last_name":"Yorimoto"}}`, 400},
-		} {
-			h, r := nameOverrideFixture(t, config.DefaultConfig(nil, nil))
-			before, err := os.ReadFile(h.updates.configFile)
-			require.NoError(t, err)
-			w := performJSONRequest(r, http.MethodPut, nameOverrideURL+"aa6sc", strings.NewReader(tc.body))
-			require.Equal(t, tc.status, w.Code, w.Body.String())
-			after, err := os.ReadFile(h.updates.configFile)
-			require.NoError(t, err)
-			require.Equal(t, before, after)
-		}
-	})
-
-	t.Run("id and rule validation", func(t *testing.T) {
-		_, r := nameOverrideFixture(t, config.DefaultConfig(nil, nil))
-		for _, id := range []string{"aa-6sc", "aa_6sc", "a.b", strings.Repeat("x", 65), "%20", "%E6%97%A5"} {
-			for _, m := range []string{http.MethodGet, http.MethodPut} {
-				require.Equal(t, 400, performJSONRequest(r, m, nameOverrideURL+id, strings.NewReader(nameOverrideBody(t, originalNameRule, nil))).Code)
-			}
-		}
-		for _, rule := range []scraperconfig.ActressNameOverride{
-			{SourceName: "水卜 さくら", FirstName: "さくら", LastName: "水卜"},
-			{SourceName: "Tiara", FirstName: "Tiara"},
-			{SourceName: "Tia ra", FirstName: "Tia", LastName: "Other"},
-			{SourceName: "Yorimoto Shiori", FirstName: "shiori", LastName: "Yorimoto"},
-			{SourceName: "Yorimoto Shiori", FirstName: " ", LastName: "Yorimoto"},
-			{SourceName: "Yori\x00moto Shiori", FirstName: "Shiori", LastName: "Yori\x00moto"},
-			{SourceName: strings.Repeat("x", nameOverrideFieldLimit) + " Shiori", FirstName: "Shiori", LastName: strings.Repeat("x", nameOverrideFieldLimit)},
-		} {
-			require.Equal(t, 400, performJSONRequest(r, http.MethodPut, nameOverrideURL+"aa6sc", strings.NewReader(nameOverrideBody(t, rule, nil))).Code)
-		}
-		for _, id := range []string{"A", strings.Repeat("9", 64)} {
-			_, rr := nameOverrideFixture(t, config.DefaultConfig(nil, nil))
-			require.Equal(t, 200, performJSONRequest(rr, http.MethodPut, nameOverrideURL+id, strings.NewReader(nameOverrideBody(t, originalNameRule, nil))).Code)
-		}
-	})
-
-	t.Run("decode failures preserve published rule", func(t *testing.T) {
-		for _, tc := range []struct{ body, msg string }{
-			{`{"source_name":42,"first_name":"Shiori","last_name":"Yorimoto","expected_rule":{"source_name":"Yorimoto Shiori","first_name":"Shiori","last_name":"Yorimoto"}}`, "Invalid name correction format"},
-			{`{"source_name":"Yorimoto Shiori","first_name":`, "Provide source_name, first_name, last_name and explicit expected_rule only"},
-		} {
-			cfg := config.DefaultConfig(nil, nil)
+	for _, tc := range []struct {
+		name, body, want string
+		status           int
+	}{
+		{"invalid", `{"source_name":"Yorimoto Shiori","first_name":"Shiori","last_name":"Yorimoto"}`, "", 400},
+		{"no src", `{"first_name":"Shiori","last_name":"Yorimoto","expected_rule":null}`, "", 400},
+		{"extra", `{"source_name":"Yorimoto Shiori","first_name":"Shiori","last_name":"Yorimoto","expected_rule":null,"enabled":true}`, "", 400},
+		{"extra exp", `{"source_name":"Yorimoto Shiori","first_name":"Shiori","last_name":"Yorimoto","expected_rule":{"source_name":"Yorimoto Shiori","first_name":"Shiori","last_name":"Yorimoto","secret":"x"}}`, "", 400},
+		{"bool exp", `{"source_name":"Yorimoto Shiori","first_name":"Shiori","last_name":"Yorimoto","expected_rule":false}`, "", 400},
+		{"empty exp", `{"source_name":"Yorimoto Shiori","first_name":"Shiori","last_name":"Yorimoto","expected_rule":{}}`, "", 400},
+		{"null", `null`, "", 400}, {"arr", `[]`, "", 400}, {"open", `{`, "", 400},
+		{"trailing", nameOverrideBody(t, originalNameRule, nil) + `{}`, "", 400},
+		{"too large", strings.Repeat(" ", nameOverrideBodyLimit) + nameOverrideBody(t, originalNameRule, nil), "", 413},
+		{"dup exp", `{"source_name":"Yorimoto Shiori","first_name":"Shiori","last_name":"Yorimoto","expected_rule":null,"expected_rule":null}`, "", 400},
+		{"dup src", `{"source_name":"Yorimoto Shiori","first_name":"Shiori","last_name":"Yorimoto","expected_rule":{"source_name":"Yorimoto Shiori","source_name":"Shiori Yorimoto","first_name":"Shiori","last_name":"Yorimoto"}}`, "", 400},
+		{"bad type", `{"source_name":42,"first_name":"Shiori","last_name":"Yorimoto","expected_rule":{"source_name":"Yorimoto Shiori","first_name":"Shiori","last_name":"Yorimoto"}}`, "Invalid name correction format", 400},
+		{"truncated", `{"source_name":"Yorimoto Shiori","first_name":`, "Provide source_name, first_name, last_name and explicit expected_rule only", 400},
+	} {
+		cfg := config.DefaultConfig(nil, nil)
+		if tc.want != "" {
 			cfg.Scrapers.Overrides = map[string]*models.ScraperSettings{"javlibrary": {ActressNameOverrides: scraperconfig.ActressNameOverrides{"aa6sc": originalNameRule}}}
-			h, r := nameOverrideFixture(t, cfg)
-			before, err := os.ReadFile(h.updates.configFile)
-			require.NoError(t, err)
-			w := performJSONRequest(r, http.MethodPut, nameOverrideURL+"aa6sc", strings.NewReader(tc.body))
-			require.Equal(t, 400, w.Code)
-			require.Contains(t, w.Body.String(), "NAME_OVERRIDE_INVALID")
-			require.Contains(t, w.Body.String(), tc.msg)
-			after, err := os.ReadFile(h.updates.configFile)
-			require.NoError(t, err)
-			require.Equal(t, before, after)
 		}
-	})
+		hf, rf := nameOverrideFixture(t, cfg)
+		before, err := os.ReadFile(hf.updates.configFile)
+		require.NoError(t, err)
+		wf := performJSONRequest(rf, "PUT", nameOverrideURL+"aa6sc", strings.NewReader(tc.body))
+		require.Equal(t, tc.status, wf.Code, tc.name+": "+wf.Body.String())
+		if tc.want != "" {
+			require.Contains(t, wf.Body.String(), "NAME_OVERRIDE_INVALID")
+			require.Contains(t, wf.Body.String(), tc.want)
+		}
+		after, err := os.ReadFile(hf.updates.configFile)
+		require.NoError(t, err)
+		require.Equal(t, before, after)
+	}
+
+	_, vr := nameOverrideFixture(t, config.DefaultConfig(nil, nil))
+	for _, id := range []string{"aa-6sc", "aa_6sc", "a.b", strings.Repeat("x", 65), "%20", "%E6%97%A5"} {
+		for _, m := range []string{"GET", "PUT"} {
+			require.Equal(t, 400, performJSONRequest(vr, m, nameOverrideURL+id, strings.NewReader(nameOverrideBody(t, originalNameRule, nil))).Code)
+		}
+	}
+	for _, rule := range []scraperconfig.ActressNameOverride{
+		{SourceName: "水卜 さくら", FirstName: "さくら", LastName: "水卜"},
+		{SourceName: "Tiara", FirstName: "Tiara"},
+		{SourceName: "Tia ra", FirstName: "Tia", LastName: "Other"},
+		{SourceName: "Yorimoto Shiori", FirstName: "shiori", LastName: "Yorimoto"},
+		{SourceName: "Yorimoto Shiori", FirstName: " ", LastName: "Yorimoto"},
+		{SourceName: "Yori\x00moto Shiori", FirstName: "Shiori", LastName: "Yori\x00moto"},
+		{SourceName: strings.Repeat("x", nameOverrideFieldLimit) + " Shiori", FirstName: "Shiori", LastName: strings.Repeat("x", nameOverrideFieldLimit)},
+	} {
+		require.Equal(t, 400, performJSONRequest(vr, "PUT", nameOverrideURL+"aa6sc", strings.NewReader(nameOverrideBody(t, rule, nil))).Code)
+	}
+	for _, id := range []string{"A", strings.Repeat("9", 64)} {
+		_, rr := nameOverrideFixture(t, config.DefaultConfig(nil, nil))
+		require.Equal(t, 200, performJSONRequest(rr, "PUT", nameOverrideURL+id, strings.NewReader(nameOverrideBody(t, originalNameRule, nil))).Code)
+	}
 }
 
 func TestJavLibraryNameOverrides_ConcurrencyRollbackAndReload(t *testing.T) {
@@ -165,7 +144,7 @@ func TestJavLibraryNameOverrides_ConcurrencyRollbackAndReload(t *testing.T) {
 			go func() {
 				defer wg.Done()
 				<-start
-				statuses <- performRequest(r, http.MethodPut, nameOverrideURL+"aa6sc", strings.NewReader(body)).Code
+				statuses <- performRequest(r, "PUT", nameOverrideURL+"aa6sc", strings.NewReader(body)).Code
 			}()
 		}
 		close(start)
@@ -178,8 +157,8 @@ func TestJavLibraryNameOverrides_ConcurrencyRollbackAndReload(t *testing.T) {
 		require.ElementsMatch(t, []int{200, 409}, got)
 		stale := originalNameRule
 		stale.SourceName = "Shiori Yorimoto"
-		require.Equal(t, 409, performJSONRequest(r, http.MethodPut, nameOverrideURL+"aa6sc", strings.NewReader(nameOverrideBody(t, originalNameRule, &stale))).Code)
-		require.Equal(t, 409, performJSONRequest(r, http.MethodPut, nameOverrideURL+"missing", strings.NewReader(nameOverrideBody(t, originalNameRule, &originalNameRule))).Code)
+		require.Equal(t, 409, performJSONRequest(r, "PUT", nameOverrideURL+"aa6sc", strings.NewReader(nameOverrideBody(t, originalNameRule, &stale))).Code)
+		require.Equal(t, 409, performJSONRequest(r, "PUT", nameOverrideURL+"missing", strings.NewReader(nameOverrideBody(t, originalNameRule, &originalNameRule))).Code)
 		require.Equal(t, &originalNameRule, savedNameOverride(h.updates.rt.DiskConfigSnapshot(), "aa6sc"))
 
 		h2, r2 := nameOverrideFixture(t, config.DefaultConfig(nil, nil))
@@ -188,7 +167,7 @@ func TestJavLibraryNameOverrides_ConcurrencyRollbackAndReload(t *testing.T) {
 			wg.Add(1)
 			go func() {
 				defer wg.Done()
-				st2 <- performRequest(r2, http.MethodPut, nameOverrideURL+id, strings.NewReader(body)).Code
+				st2 <- performRequest(r2, "PUT", nameOverrideURL+id, strings.NewReader(body)).Code
 			}()
 		}
 		wg.Wait()
@@ -202,86 +181,82 @@ func TestJavLibraryNameOverrides_ConcurrencyRollbackAndReload(t *testing.T) {
 		require.Equal(t, &originalNameRule, savedNameOverride(saved, "second"))
 	})
 
-	t.Run("failure rollback and safe errors", func(t *testing.T) {
+	t.Run("failure rollback and disk checks", func(t *testing.T) {
 		for _, failure := range []string{"persist", "reload", "validation", "rollback"} {
-			t.Run(failure, func(t *testing.T) {
-				h, r := nameOverrideFixture(t, config.DefaultConfig(nil, nil))
-				origBytes, err := os.ReadFile(h.updates.configFile)
-				require.NoError(t, err)
-				save := h.updates.saveSparse
-				saves, reloads := 0, 0
-				secretErr := errors.New("private-password /private/config.yaml")
-				h.updates.saveSparse = func(c *config.Config, p string, ctx config.SparseSaveContext) error {
-					saves++
-					if failure == "persist" || (failure == "rollback" && saves == 2) {
-						return secretErr
-					}
-					return save(c, p, ctx)
+			h, r := nameOverrideFixture(t, config.DefaultConfig(nil, nil))
+			origBytes, err := os.ReadFile(h.updates.configFile)
+			require.NoError(t, err)
+			save := h.updates.saveSparse
+			saves, reloads := 0, 0
+			secretErr := errors.New("private-password /private/config.yaml")
+			h.updates.saveSparse = func(c *config.Config, p string, ctx config.SparseSaveContext) error {
+				saves++
+				if failure == "persist" || (failure == "rollback" && saves == 2) {
+					return secretErr
 				}
-				h.updates.reload = func(*core.APIRuntime, *core.APIDeps, *config.Config) error { reloads++; return secretErr }
-				if failure == "validation" {
-					h.updates.finalize = func(*config.ScrapersConfig, models.ScraperConfigResolverInterface) error { return secretErr }
-				}
-				w := performJSONRequest(r, http.MethodPut, nameOverrideURL+"aa6sc", strings.NewReader(nameOverrideBody(t, originalNameRule, nil)))
-				wantStatus := 500
-				if failure == "validation" {
-					wantStatus = 400
-				}
-				require.Equal(t, wantStatus, w.Code)
-				require.NotContains(t, w.Body.String(), "private-password")
-				require.NotContains(t, w.Body.String(), "/private/config.yaml")
-				require.Nil(t, savedNameOverride(h.updates.rt.DiskConfigSnapshot(), "aa6sc"))
-				switch failure {
-				case "persist", "validation":
-					require.Zero(t, reloads)
-					after, _ := os.ReadFile(h.updates.configFile)
-					require.Equal(t, origBytes, after)
-				case "reload":
-					require.Equal(t, 2, saves)
-					require.Contains(t, w.Body.String(), "NAME_OVERRIDE_RELOAD_FAILED")
-				case "rollback":
-					require.Equal(t, 2, saves)
-					require.Contains(t, w.Body.String(), "NAME_OVERRIDE_ROLLBACK_FAILED")
-				}
-			})
+				return save(c, p, ctx)
+			}
+			h.updates.reload = func(*core.APIRuntime, *core.APIDeps, *config.Config) error { reloads++; return secretErr }
+			if failure == "validation" {
+				h.updates.finalize = func(*config.ScrapersConfig, models.ScraperConfigResolverInterface) error { return secretErr }
+			}
+			w := performJSONRequest(r, "PUT", nameOverrideURL+"aa6sc", strings.NewReader(nameOverrideBody(t, originalNameRule, nil)))
+			want := 500
+			if failure == "validation" {
+				want = 400
+			}
+			require.Equal(t, want, w.Code)
+			require.NotContains(t, w.Body.String(), "private-password")
+			require.NotContains(t, w.Body.String(), "/private/config.yaml")
+			require.Nil(t, savedNameOverride(h.updates.rt.DiskConfigSnapshot(), "aa6sc"))
+			switch failure {
+			case "persist", "validation":
+				require.Zero(t, reloads)
+				after, _ := os.ReadFile(h.updates.configFile)
+				require.Equal(t, origBytes, after)
+			case "reload":
+				require.Equal(t, 2, saves)
+				require.Contains(t, w.Body.String(), "NAME_OVERRIDE_RELOAD_FAILED")
+			case "rollback":
+				require.Equal(t, 2, saves)
+				require.Contains(t, w.Body.String(), "NAME_OVERRIDE_ROLLBACK_FAILED")
+			}
 		}
 
 		h, r := nameOverrideFixture(t, config.DefaultConfig(nil, nil))
 		h.updates.rt.SetInitialConfigs(h.updates.deps.CoreDeps.GetConfig(), nil)
 		h.updates.configFile = t.TempDir()
-		for _, m := range []string{http.MethodGet, http.MethodPut} {
+		for _, m := range []string{"GET", "PUT"} {
 			w := performJSONRequest(r, m, nameOverrideURL+"aa6sc", strings.NewReader(nameOverrideBody(t, originalNameRule, nil)))
 			require.Equal(t, 500, w.Code)
 			require.Contains(t, w.Body.String(), "NAME_OVERRIDE_CONFIG_UNAVAILABLE")
 		}
-		require.Equal(t, 400, performRequest(r, http.MethodPut, nameOverrideURL+"aa6sc", &failedNameOverrideBody{}).Code)
-	})
+		require.Equal(t, 400, performRequest(r, "PUT", nameOverrideURL+"aa6sc", &failedNameOverrideBody{}).Code)
 
-	t.Run("verifies exact target rule on disk", func(t *testing.T) {
 		for _, change := range []string{"split", "source guard", "removed", "malformed", "unreadable"} {
 			cfg := config.DefaultConfig(nil, nil)
 			cfg.Scrapers.Overrides = map[string]*models.ScraperSettings{"javlibrary": {ActressNameOverrides: scraperconfig.ActressNameOverrides{"aa6sc": originalNameRule}}}
-			h, r := nameOverrideFixture(t, cfg)
+			hc, rc := nameOverrideFixture(t, cfg)
 			disk := cfg.Clone()
 			ch := originalNameRule
 			switch change {
 			case "split":
 				ch.FirstName, ch.LastName = ch.LastName, ch.FirstName
 				disk.Scrapers.Overrides["javlibrary"].ActressNameOverrides["aa6sc"] = ch
-				require.NoError(t, config.Save(disk, h.updates.configFile))
+				require.NoError(t, config.Save(disk, hc.updates.configFile))
 			case "source guard":
 				ch.SourceName = " Yorimoto Shiori "
 				disk.Scrapers.Overrides["javlibrary"].ActressNameOverrides["aa6sc"] = ch
-				require.NoError(t, config.Save(disk, h.updates.configFile))
+				require.NoError(t, config.Save(disk, hc.updates.configFile))
 			case "removed":
-				require.NoError(t, os.Remove(h.updates.configFile))
+				require.NoError(t, os.Remove(hc.updates.configFile))
 			case "malformed":
-				require.NoError(t, os.WriteFile(h.updates.configFile, []byte("private: [invalid yaml"), 0600))
+				require.NoError(t, os.WriteFile(hc.updates.configFile, []byte("private: [invalid yaml"), 0o600))
 			case "unreadable":
-				h.updates.configFile = t.TempDir()
+				hc.updates.configFile = t.TempDir()
 			}
-			for _, m := range []string{http.MethodGet, http.MethodPut} {
-				w := performJSONRequest(r, m, nameOverrideURL+"aa6sc", strings.NewReader(nameOverrideBody(t, originalNameRule, &originalNameRule)))
+			for _, m := range []string{"GET", "PUT"} {
+				w := performJSONRequest(rc, m, nameOverrideURL+"aa6sc", strings.NewReader(nameOverrideBody(t, originalNameRule, &originalNameRule)))
 				require.Equal(t, 500, w.Code)
 				require.Contains(t, w.Body.String(), "NAME_OVERRIDE_CONFIG_UNAVAILABLE")
 				require.NotContains(t, w.Body.String(), "private")
@@ -295,7 +270,7 @@ func TestJavLibraryNameOverrides_ConcurrencyRollbackAndReload(t *testing.T) {
 		var fixture *httptest.Server
 		fixture = httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			reqs.Add(1)
-			if r.Host != fixture.Listener.Addr().String() || r.Method != http.MethodGet || r.URL.Path != "/en/vl_searchbyid.php" || r.URL.Query().Get("keyword") != "TEST-001" {
+			if r.Host != fixture.Listener.Addr().String() || r.Method != "GET" || r.URL.Path != "/en/vl_searchbyid.php" || r.URL.Query().Get("keyword") != "TEST-001" {
 				unexpected.Store(true)
 				http.Error(w, "unexpected", 400)
 				return
@@ -309,7 +284,7 @@ func TestJavLibraryNameOverrides_ConcurrencyRollbackAndReload(t *testing.T) {
 		require.NoError(t, json.Unmarshal([]byte(`{"scrapers":{"priority":["javlibrary"],"javlibrary":{"enabled":true,"language":"en","base_url":"http://www.javlibrary.com","rate_limit":0,"retry_count":0,"timeout":2}}}`), cfg))
 		h, r := nameOverrideFixture(t, cfg)
 		h.updates.reload = reloadComponents
-		require.Equal(t, 200, performJSONRequest(r, http.MethodPut, nameOverrideURL+"aa6sc", strings.NewReader(nameOverrideBody(t, originalNameRule, nil))).Code)
+		require.Equal(t, 200, performJSONRequest(r, "PUT", nameOverrideURL+"aa6sc", strings.NewReader(nameOverrideBody(t, originalNameRule, nil))).Code)
 		check := func() {
 			t.Helper()
 			reg := h.updates.deps.CoreDeps.GetRegistry()

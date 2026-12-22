@@ -14,7 +14,7 @@ import (
 	"github.com/javinizer/javinizer-go/internal/system"
 )
 
-func TestPathError_ErrorAndIs(t *testing.T) {
+func TestPathErrorAndIsPathError(t *testing.T) {
 	assert.Equal(t, ErrPathOutsideAllowed.Message, ErrPathOutsideAllowed.Error())
 	for _, tc := range []struct {
 		name   string
@@ -29,9 +29,23 @@ func TestPathError_ErrorAndIs(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) { assert.Equal(t, tc.want, errors.Is(tc.err, tc.target)) })
 	}
+	for _, tc := range []struct {
+		name   string
+		err    error
+		target *PathError
+		want   bool
+	}{
+		{"nil err", nil, &PathError{Code: "test"}, false},
+		{"nil target", &PathError{Code: "test"}, nil, false},
+		{"matching code", &PathError{Code: "not_found"}, &PathError{Code: "not_found"}, true},
+		{"different code", &PathError{Code: "not_found"}, &PathError{Code: "permission"}, false},
+		{"non-PathError", assert.AnError, &PathError{Code: "test"}, false},
+	} {
+		t.Run("is/"+tc.name, func(t *testing.T) { assert.Equal(t, tc.want, IsPathError(tc.err, tc.target)) })
+	}
 }
 
-func TestAllowedDirsEmptyOperatorMessage(t *testing.T) {
+func TestInstallEnvironmentAndGuidance(t *testing.T) {
 	for _, tc := range []struct {
 		env      system.Environment
 		contains string
@@ -40,12 +54,10 @@ func TestAllowedDirsEmptyOperatorMessage(t *testing.T) {
 		{system.EnvironmentDocker, "Mount a directory"},
 		{system.EnvironmentCLI, "configuration file"},
 	} {
-		t.Run(string(tc.env), func(t *testing.T) { assert.Contains(t, AllowedDirsEmptyOperatorMessage(tc.env), tc.contains) })
+		assert.Contains(t, AllowedDirsEmptyOperatorMessage(tc.env), tc.contains)
 	}
 	assert.Equal(t, ErrAllowedDirsEmpty.OperatorMessage, AllowedDirsEmptyOperatorMessage(system.EnvironmentCLI))
-}
 
-func TestInstallEnvironmentContextAndGuidance(t *testing.T) {
 	ctx := context.Background()
 	_, ok := InstallEnvironmentFromContext(ctx)
 	require.False(t, ok)
@@ -56,8 +68,7 @@ func TestInstallEnvironmentContextAndGuidance(t *testing.T) {
 	require.True(t, ok)
 	assert.Equal(t, system.EnvironmentDesktop, got)
 
-	w := httptest.NewRecorder()
-	c, _ := gin.CreateTestContext(w)
+	c, _ := gin.CreateTestContext(httptest.NewRecorder())
 	c.Request = httptest.NewRequest(http.MethodPost, "/api/v1/browse", nil).WithContext(ctx)
 	assert.NotPanics(t, func() { logOperatorGuidance(c, ErrAllowedDirsEmpty) })
 	assert.Contains(t, operatorMessageFor(ErrAllowedDirsEmpty, c.Request.Context()), "Settings → Security")
@@ -71,9 +82,9 @@ func TestWriteAPIError(t *testing.T) {
 		contains []string
 		excludes string
 	}{
-		{"generic", errors.New("some generic error"), http.StatusBadRequest, []string{"some generic error"}, "code"},
-		{"new path error", NewPathError(ErrPathNotExist, "/missing/path"), http.StatusBadRequest, []string{"does not exist", "PATH_NOT_EXIST"}, ""},
-		{"denylist", ErrPathInDenylist, http.StatusForbidden, []string{"system directory", "PATH_IN_DENYLIST"}, ""},
+		{"generic", errors.New("some generic error"), 400, []string{"some generic error"}, "code"},
+		{"new path error", NewPathError(ErrPathNotExist, "/missing/path"), 400, []string{"does not exist", "PATH_NOT_EXIST"}, ""},
+		{"denylist", ErrPathInDenylist, 403, []string{"system directory", "PATH_IN_DENYLIST"}, ""},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			w := httptest.NewRecorder()
@@ -87,22 +98,5 @@ func TestWriteAPIError(t *testing.T) {
 				assert.NotContains(t, w.Body.String(), tc.excludes)
 			}
 		})
-	}
-}
-
-func TestIsPathError(t *testing.T) {
-	for _, tc := range []struct {
-		name   string
-		err    error
-		target *PathError
-		want   bool
-	}{
-		{"nil err", nil, &PathError{Code: "test"}, false},
-		{"nil target", &PathError{Code: "test"}, nil, false},
-		{"matching code", &PathError{Code: "not_found"}, &PathError{Code: "not_found"}, true},
-		{"different code", &PathError{Code: "not_found"}, &PathError{Code: "permission"}, false},
-		{"non-PathError", assert.AnError, &PathError{Code: "test"}, false},
-	} {
-		t.Run(tc.name, func(t *testing.T) { assert.Equal(t, tc.want, IsPathError(tc.err, tc.target)) })
 	}
 }

@@ -2,7 +2,6 @@ package server
 
 import (
 	"bytes"
-	"context"
 	"encoding/json"
 	"fmt"
 	"net/http"
@@ -17,9 +16,9 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"github.com/javinizer/javinizer-go/internal/api/contracts"
 	"github.com/javinizer/javinizer-go/internal/api/testkit"
 	"github.com/javinizer/javinizer-go/internal/config"
-	"github.com/javinizer/javinizer-go/internal/database"
 	"github.com/javinizer/javinizer-go/internal/models"
 	"github.com/javinizer/javinizer-go/internal/scraperutil"
 )
@@ -42,8 +41,7 @@ func TestCORS_OriginValidationAndPreflight(t *testing.T) {
 		{"no origin with empty config", []string{}, "", "", ""},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			cfg := &config.Config{API: config.APIConfig{Security: config.SecurityConfig{AllowedOrigins: tc.allowed}}, Logging: config.LoggingConfig{Level: "error"}}
-			r, _ := newBasicServer(t, cfg, nil, nil)
+			r, _ := newBasicServer(t, &config.Config{API: config.APIConfig{Security: config.SecurityConfig{AllowedOrigins: tc.allowed}}, Logging: config.LoggingConfig{Level: "error"}}, nil, nil)
 			req := httptest.NewRequest("GET", "/health", nil)
 			req.Host = "localhost:8080"
 			if tc.origin != "" {
@@ -55,42 +53,28 @@ func TestCORS_OriginValidationAndPreflight(t *testing.T) {
 			assert.Equal(t, tc.wantCreds, w.Header().Get("Access-Control-Allow-Credentials"))
 		})
 	}
-
 	for _, tc := range []struct {
-		name    string
 		allowed []string
 		origin  string
 		wantHdr bool
 	}{
-		{"preflight wildcard rejected", []string{"*"}, "http://localhost:3000", false},
-		{"preflight valid specific", []string{"http://localhost:3000"}, "http://localhost:3000", true},
-		{"preflight blocked", []string{"http://localhost:3000"}, "http://evil.com", false},
+		{[]string{"*"}, "http://localhost:3000", false},
+		{[]string{"http://localhost:3000"}, "http://localhost:3000", true},
+		{[]string{"http://localhost:3000"}, "http://evil.com", false},
 	} {
-		t.Run(tc.name, func(t *testing.T) {
-			cfg := &config.Config{API: config.APIConfig{Security: config.SecurityConfig{AllowedOrigins: tc.allowed}}, Logging: config.LoggingConfig{Level: "error"}}
-			r, _ := newBasicServer(t, cfg, nil, nil)
-			w := serveReq(r, "OPTIONS", "/api/v1/scrape", nil, "Origin", tc.origin, "Access-Control-Request-Method", "POST")
-			assert.Equal(t, 204, w.Code)
-			if tc.wantHdr {
-				assert.Contains(t, w.Header().Get("Access-Control-Allow-Methods"), "POST")
-			}
-		})
+		r, _ := newBasicServer(t, &config.Config{API: config.APIConfig{Security: config.SecurityConfig{AllowedOrigins: tc.allowed}}, Logging: config.LoggingConfig{Level: "error"}}, nil, nil)
+		w := serveReq(r, "OPTIONS", "/api/v1/scrape", nil, "Origin", tc.origin, "Access-Control-Request-Method", "POST")
+		assert.Equal(t, 204, w.Code)
+		if tc.wantHdr {
+			assert.Contains(t, w.Header().Get("Access-Control-Allow-Methods"), "POST")
+		}
 	}
 }
 
 func TestSecurity_InputValidationAndErrorLeakage(t *testing.T) {
-	openMemDB := func(t *testing.T) *database.DB {
-		db, err := database.New(&database.Config{Type: "sqlite", DSN: ":memory:"})
-		require.NoError(t, err)
-		t.Cleanup(func() { _ = db.Close() })
-		require.NoError(t, db.RunMigrationsOnStartup(context.Background()))
-		return db
-	}
-
 	reg := scraperutil.NewScraperRegistry()
 	reg.RegisterInstance(testkit.NewMockScraperWithResults("r18dev", true, &models.ScraperResult{ID: "IPX-001", Title: "Test"}, nil))
-	cfg := &config.Config{API: config.APIConfig{Security: config.SecurityConfig{AllowedOrigins: []string{"*"}}}, Logging: config.LoggingConfig{Level: "error"}, Scrapers: config.ScrapersConfig{Priority: []string{"r18dev"}}}
-	r, _ := newBasicServer(t, cfg, reg, openMemDB(t))
+	r, _ := newBasicServer(t, &config.Config{API: config.APIConfig{Security: config.SecurityConfig{AllowedOrigins: []string{"*"}}}, Logging: config.LoggingConfig{Level: "error"}, Scrapers: config.ScrapersConfig{Priority: []string{"r18dev"}}}, reg, setupTestDB(t))
 
 	badTemplate := config.DefaultConfig(nil, nil)
 	badTemplate.Output.Template.FolderFormat = "{{.Exec `rm -rf /`}}"
@@ -107,7 +91,7 @@ func TestSecurity_InputValidationAndErrorLeakage(t *testing.T) {
 			assert.NotContains(t, w.Body.String(), "<script>")
 			assert.Contains(t, w.Body.String(), "content_id is required")
 		}},
-		{"path traversal", "POST", "/api/v1/batch/scrape", BatchScrapeRequest{Files: []string{"../../../etc/passwd"}}, 403, func(t *testing.T, w *httptest.ResponseRecorder) {
+		{"path traversal", "POST", "/api/v1/batch/scrape", contracts.BatchScrapeRequest{Files: []string{"../../../etc/passwd"}}, 403, func(t *testing.T, w *httptest.ResponseRecorder) {
 			assert.Contains(t, strings.ToLower(w.Body.String()), "access")
 		}},
 		{"long movie ID", "POST", "/api/v1/scrape", map[string]string{"id": strings.Repeat("A", 10000)}, 500, nil},
@@ -131,10 +115,10 @@ func TestSecurity_InputValidationAndErrorLeakage(t *testing.T) {
 
 	regErr := scraperutil.NewScraperRegistry()
 	regErr.RegisterInstance(testkit.NewMockScraperWithResults("r18dev", true, nil, fmt.Errorf("not found")))
-	rErr, _ := newBasicServer(t, &config.Config{Logging: config.LoggingConfig{Level: "error"}, Scrapers: config.ScrapersConfig{Priority: []string{"r18dev"}}}, regErr, openMemDB(t))
+	rErr, _ := newBasicServer(t, &config.Config{Logging: config.LoggingConfig{Level: "error"}, Scrapers: config.ScrapersConfig{Priority: []string{"r18dev"}}}, regErr, setupTestDB(t))
 	w := serveReq(rErr, "POST", "/api/v1/scrape", strings.NewReader(`{"id":"IPX-001"}`), "Content-Type", "application/json")
 	assert.Equal(t, 404, w.Code)
-	var errResp ErrorResponse
+	var errResp contracts.ErrorResponse
 	require.NoError(t, json.Unmarshal(w.Body.Bytes(), &errResp))
 	assert.NotEmpty(t, errResp.Error)
 	for _, leak := range []string{"database", "sql", "connection"} {
@@ -163,8 +147,7 @@ func TestSecurity_WebSocketOriginValidation(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			cfg := &config.Config{API: config.APIConfig{Security: config.SecurityConfig{AllowedOrigins: tt.allowedOrigins}}, Logging: config.LoggingConfig{Level: "error"}}
-			router, _ := newBasicServer(t, cfg, nil, nil)
+			router, _ := newBasicServer(t, &config.Config{API: config.APIConfig{Security: config.SecurityConfig{AllowedOrigins: tt.allowedOrigins}}, Logging: config.LoggingConfig{Level: "error"}}, nil, nil)
 			srv := httptest.NewServer(router)
 			defer srv.Close()
 			hdrs := http.Header{"Host": []string{"localhost:8080"}}
@@ -201,7 +184,6 @@ func TestSanitizeLogTrustedProxiesAndEmptyWSOrigin(t *testing.T) {
 	} {
 		assert.Equal(t, want, sanitizeLogPath(in), in)
 	}
-
 	line := formatGinLogLine(gin.LogFormatterParams{TimeStamp: time.Date(2026, 1, 2, 3, 4, 5, 0, time.UTC), StatusCode: 200, Latency: 2*time.Minute + 500*time.Millisecond, ClientIP: "127.0.0.1", Method: "GET", Path: "/api/v1/temp/image?url=a&session=top-secret-token"})
 	assert.NotContains(t, line, "top-secret-token")
 	assert.Contains(t, line, "session=[REDACTED]")
@@ -216,9 +198,8 @@ func TestSanitizeLogTrustedProxiesAndEmptyWSOrigin(t *testing.T) {
 	assert.Contains(t, buf.String(), "session=[REDACTED]")
 
 	for _, tc := range []struct {
-		proxies          []string
-		remote, xff      string
-		expectedClientIP string
+		proxies               []string
+		remote, xff, expected string
 	}{
 		{nil, "198.51.100.10:54321", "203.0.113.99", "198.51.100.10"},
 		{[]string{"10.0.0.1/32"}, "10.0.0.1:40000", "203.0.113.42", "203.0.113.42"},
@@ -233,15 +214,15 @@ func TestSanitizeLogTrustedProxiesAndEmptyWSOrigin(t *testing.T) {
 		req.RemoteAddr = tc.remote
 		req.Header.Set("X-Forwarded-For", tc.xff)
 		r.ServeHTTP(httptest.NewRecorder(), req)
-		assert.Equal(t, tc.expectedClientIP, gotIP)
+		assert.Equal(t, tc.expected, gotIP)
 	}
 
 	cfg := config.DefaultConfig(nil, nil)
 	cfg.API.Security.AllowedOrigins = nil
-	deps := createTestDeps(t, cfg, filepath.Join(t.TempDir(), "config.yaml"))
+	deps := testkit.CreateTestDeps(t, cfg, filepath.Join(t.TempDir(), "config.yaml"))
 	rt := testkit.GetTestRuntime(deps)
 	NewServer(rt)
-	t.Cleanup(func() { cleanupServerHub(t, deps) })
+	t.Cleanup(func() { testkit.CleanupTestRuntime(t, deps) })
 	upgrader := rt.GetRuntime().WebSocketUpgrader()
 	require.NotNil(t, upgrader.CheckOrigin)
 	for origin, ok := range map[string]bool{"": true, "http://localhost:8080": true, "http://untrusted.invalid": false} {

@@ -21,25 +21,22 @@ import (
 func TestConfigureBrowseRootHasNoParentWithoutBroadeningScanAccess(t *testing.T) {
 	owned := t.TempDir()
 	denied := filepath.Join(owned, "denied")
-	require.NoError(t, os.Mkdir(denied, 0700))
+	require.NoError(t, os.Mkdir(denied, 0o700))
 	sentinel := filepath.Join(owned, "sentinel")
-	require.NoError(t, os.WriteFile(sentinel, []byte("preserved"), 0600))
+	require.NoError(t, os.WriteFile(sentinel, []byte("preserved"), 0o600))
 	beforeFile, err := os.Stat(sentinel)
 	require.NoError(t, err)
 	root := filepath.VolumeName(owned) + string(os.PathSeparator)
 	rootInfo, err := os.Stat(root)
 	require.NoError(t, err)
 	cfg := config.DefaultConfig(nil, nil)
-	cfg.System.TempDir = filepath.Join(owned, "work")
-	cfg.API.Security.AllowedDirectories = []string{owned}
-	cfg.API.Security.DeniedDirectories = []string{denied}
+	cfg.System.TempDir, cfg.API.Security.AllowedDirectories, cfg.API.Security.DeniedDirectories = filepath.Join(owned, "work"), []string{owned}, []string{denied}
 	rt := testkit.GetTestRuntime(testkit.CreateTestDeps(t, cfg, ""))
 	beforeConfig, err := json.Marshal(rt.Deps().CoreDeps.GetConfig())
 	require.NoError(t, err)
 	router := gin.New()
 	fileapi.RegisterRoutes(router.Group("/api/v1"), rt)
 	browse := func(path, scope string) *httptest.ResponseRecorder {
-		t.Helper()
 		body, err := json.Marshal(contracts.BrowseRequest{Path: path, Scope: scope})
 		require.NoError(t, err)
 		req := httptest.NewRequest(http.MethodPost, "/api/v1/browse", bytes.NewReader(body))
@@ -48,23 +45,23 @@ func TestConfigureBrowseRootHasNoParentWithoutBroadeningScanAccess(t *testing.T)
 		router.ServeHTTP(w, req)
 		return w
 	}
-	require.Equal(t, http.StatusForbidden, browse(root, "").Code)
-	configured := browse(root, "configure")
-	require.Equal(t, http.StatusOK, configured.Code)
+	require.Equal(t, 403, browse(root, "").Code)
+	w := browse(root, "configure")
+	require.Equal(t, 200, w.Code)
 	var result contracts.BrowseResponse
-	require.NoError(t, json.Unmarshal(configured.Body.Bytes(), &result))
+	require.NoError(t, json.Unmarshal(w.Body.Bytes(), &result))
 	require.Empty(t, result.ParentPath)
 	require.True(t, filepath.IsAbs(result.CurrentPath))
 	require.Equal(t, result.CurrentPath, filepath.Dir(result.CurrentPath))
 	actualRoot, err := os.Stat(result.CurrentPath)
 	require.NoError(t, err)
 	require.True(t, os.SameFile(rootInfo, actualRoot))
-	var envelope map[string]json.RawMessage
-	require.NoError(t, json.Unmarshal(configured.Body.Bytes(), &envelope))
-	require.NotContains(t, envelope, "parent_path")
-	require.Equal(t, http.StatusForbidden, browse(denied, "configure").Code)
+	var env map[string]json.RawMessage
+	require.NoError(t, json.Unmarshal(w.Body.Bytes(), &env))
+	require.NotContains(t, env, "parent_path")
+	require.Equal(t, 403, browse(denied, "configure").Code)
 	if os.PathSeparator == '/' {
-		require.Equal(t, http.StatusForbidden, browse("/dev", "configure").Code)
+		require.Equal(t, 403, browse("/dev", "configure").Code)
 	}
 	afterConfig, err := json.Marshal(rt.Deps().CoreDeps.GetConfig())
 	require.NoError(t, err)

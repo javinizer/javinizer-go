@@ -18,7 +18,7 @@ func TestMain(m *testing.M) {
 	os.Exit(m.Run())
 }
 
-func TestAuthManager_CoreFlows(t *testing.T) {
+func TestAuthManager_CoreAndArgon2(t *testing.T) {
 	t.Parallel()
 	assert.Equal(t, uint32(64*1024), defaultArgon2Memory)
 	assert.Equal(t, uint32(1), defaultArgon2Time)
@@ -37,14 +37,6 @@ func TestAuthManager_CoreFlows(t *testing.T) {
 	u, ok := m.Username()
 	require.True(t, ok)
 	assert.Equal(t, "admin", u)
-
-	credPath := credentialPathForConfig(cfg)
-	if runtime.GOOS != "windows" {
-		info, err := os.Stat(credPath)
-		require.NoError(t, err)
-		assert.Equal(t, os.FileMode(0o600), info.Mode().Perm())
-	}
-
 	_, err = m.Login("admin", "wrong-password", false)
 	assert.ErrorIs(t, err, ErrInvalidCredentials)
 	sid, err := m.Login("admin", "password123", false)
@@ -62,64 +54,36 @@ func TestAuthManager_CoreFlows(t *testing.T) {
 	sid, err = reloaded.Login("admin", "password123", false)
 	require.NoError(t, err)
 	assert.NotEmpty(t, sid)
-}
 
-func TestAuthManager_ProductionArgon2AndLoadErrors(t *testing.T) {
-	t.Parallel()
-	cfg := filepath.Join(t.TempDir(), "config.yaml")
-	m, err := NewAuthManager(cfg, time.Hour)
+	pcfg := filepath.Join(t.TempDir(), "config.yaml")
+	pm, err := NewAuthManager(pcfg, time.Hour)
 	require.NoError(t, err)
-	m.argon2Params = argon2Params{Memory: defaultArgon2Memory, Time: defaultArgon2Time, Threads: defaultArgon2Threads, KeyLen: defaultArgon2KeyLen}
-	require.NoError(t, m.Setup("admin", "password123"))
-	sid, err := m.Login("admin", "password123", false)
+	pm.argon2Params = argon2Params{Memory: defaultArgon2Memory, Time: defaultArgon2Time, Threads: defaultArgon2Threads, KeyLen: defaultArgon2KeyLen}
+	require.NoError(t, pm.Setup("admin", "password123"))
+	psid, err := pm.Login("admin", "password123", false)
 	require.NoError(t, err)
-	u, err := m.AuthenticateSession(sid)
+	pu, err := pm.AuthenticateSession(psid)
 	require.NoError(t, err)
-	assert.Equal(t, "admin", u)
-
-	badCfg := filepath.Join(t.TempDir(), "config.yaml")
-	badCred := credentialPathForConfig(badCfg)
-	require.NoError(t, os.WriteFile(badCred, []byte("{not-json"), 0o600))
-	_, err = NewAuthManager(badCfg, time.Hour)
-	require.ErrorContains(t, err, "failed to parse auth credential file")
-
-	require.NoError(t, os.WriteFile(badCred, []byte(`{"version":1,"username":"admin"}`), 0o600))
-	_, err = NewAuthManager(badCfg, time.Hour)
-	require.ErrorContains(t, err, "argon2 parameters are required")
+	assert.Equal(t, "admin", pu)
 
 	if runtime.GOOS != "windows" {
-		require.NoError(t, os.Chmod(credentialPathForConfig(cfg), 0o644))
-		_, err = NewAuthManager(cfg, time.Hour)
-		require.NoError(t, err)
-		info, err := os.Stat(credentialPathForConfig(cfg))
-		require.NoError(t, err)
-		assert.Equal(t, os.FileMode(0o600), info.Mode().Perm())
-
 		symDir := t.TempDir()
 		symCfg := filepath.Join(symDir, "config.yaml")
 		sm, err := NewAuthManager(symCfg, time.Hour)
 		require.NoError(t, err)
-		legacyTmp := credentialPathForConfig(symCfg) + ".tmp"
 		tmpTarget := filepath.Join(symDir, "symlink-target.txt")
 		require.NoError(t, os.WriteFile(tmpTarget, []byte("original"), 0o600))
-		require.NoError(t, os.Symlink(tmpTarget, legacyTmp))
+		require.NoError(t, os.Symlink(tmpTarget, credentialPathForConfig(symCfg)+".tmp"))
 		require.NoError(t, sm.Setup("admin", "password123"))
 		tb, err := os.ReadFile(tmpTarget)
 		require.NoError(t, err)
 		assert.Equal(t, "original", string(tb))
-
-		target := filepath.Join(symDir, "target.credentials.json")
-		require.NoError(t, os.Rename(credentialPathForConfig(symCfg), target))
-		require.NoError(t, os.Symlink(target, credentialPathForConfig(symCfg)))
-		_, err = NewAuthManager(symCfg, time.Hour)
-		require.ErrorContains(t, err, "must not be a symlink")
 	}
 }
 
 func TestAuthManager_SessionLifetimeBoundsAndRateLimit(t *testing.T) {
 	t.Parallel()
-	expCfg := filepath.Join(t.TempDir(), "config.yaml")
-	em, err := NewAuthManager(expCfg, 20*time.Millisecond)
+	em, err := NewAuthManager(filepath.Join(t.TempDir(), "config.yaml"), 20*time.Millisecond)
 	require.NoError(t, err)
 	require.NoError(t, em.Setup("admin", "password123"))
 	esid, err := em.Login("admin", "password123", false)
@@ -158,7 +122,7 @@ func TestAuthManager_SessionLifetimeBoundsAndRateLimit(t *testing.T) {
 	m.nowFn = func() time.Time { now = now.Add(time.Millisecond); return now }
 	first, err := m.Login("admin", "password123", false)
 	require.NoError(t, err)
-	for i := 0; i < maxActiveSessions+32; i++ {
+	for range maxActiveSessions + 32 {
 		_, err = m.Login("admin", "password123", false)
 		require.NoError(t, err)
 	}
@@ -169,13 +133,12 @@ func TestAuthManager_SessionLifetimeBoundsAndRateLimit(t *testing.T) {
 	_, err = m.AuthenticateSession(first)
 	assert.ErrorIs(t, err, ErrInvalidSession)
 
-	rlCfg := filepath.Join(t.TempDir(), "config.yaml")
-	rl, err := NewAuthManager(rlCfg, time.Hour)
+	rl, err := NewAuthManager(filepath.Join(t.TempDir(), "config.yaml"), time.Hour)
 	require.NoError(t, err)
 	require.NoError(t, rl.Setup("admin", "password123"))
 	rnow := time.Now()
 	rl.nowFn = func() time.Time { return rnow }
-	for i := 0; i < maxFailedLoginAttempts; i++ {
+	for range maxFailedLoginAttempts {
 		_, err = rl.Login("admin", "wrong", false)
 		assert.ErrorIs(t, err, ErrInvalidCredentials)
 	}

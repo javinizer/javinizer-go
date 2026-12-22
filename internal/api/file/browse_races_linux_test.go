@@ -26,6 +26,12 @@ func newBrowseRaceRouter(t *testing.T, root string, readDir func(*os.File, int) 
 	return newTestRouter(http.MethodPost, "/browse", browseDirectoryWithReadDir(testkit.GetTestRuntime(deps), readDir))
 }
 
+func assertClosed(t *testing.T, f *os.File) {
+	t.Helper()
+	_, err := f.Stat()
+	require.ErrorIs(t, err, os.ErrClosed)
+}
+
 func TestBrowseDirectoryRemovedAfterValidation(t *testing.T) {
 	parent := t.TempDir()
 	root := filepath.Join(parent, "source")
@@ -48,26 +54,21 @@ func TestBrowseDirectoryRemovedAfterValidation(t *testing.T) {
 	w := doBrowse(t, router, root, "")
 	require.ErrorIs(t, readErr, os.ErrNotExist)
 	require.Equal(t, http.StatusInternalServerError, w.Code)
-	var response contracts.ErrorResponse
-	require.NoError(t, json.Unmarshal(w.Body.Bytes(), &response))
-	require.Equal(t, readErr.Error(), response.Error)
+	require.Equal(t, readErr.Error(), decodeJSON[contracts.ErrorResponse](t, w).Error)
 	require.NotContains(t, w.Body.String(), `"items"`)
-	_, err := opened.Stat()
-	require.ErrorIs(t, err, os.ErrClosed)
+	assertClosed(t, opened)
 	require.Equal(t, 1, reads)
 
 	require.NoError(t, os.Mkdir(root, 0o700))
 	require.NoError(t, os.WriteFile(filepath.Join(root, "recovered.txt"), []byte("safe"), 0o600))
 	w = doBrowse(t, router, root, "")
 	require.Equal(t, http.StatusOK, w.Code)
-	var recovered contracts.BrowseResponse
-	require.NoError(t, json.Unmarshal(w.Body.Bytes(), &recovered))
-	require.Len(t, recovered.Items, 1)
-	require.Equal(t, "recovered.txt", recovered.Items[0].Name)
-	require.Equal(t, root, recovered.CurrentPath)
-	require.Equal(t, parent, recovered.ParentPath)
-	_, err = opened.Stat()
-	require.ErrorIs(t, err, os.ErrClosed)
+	rec := decodeJSON[contracts.BrowseResponse](t, w)
+	require.Len(t, rec.Items, 1)
+	require.Equal(t, "recovered.txt", rec.Items[0].Name)
+	require.Equal(t, root, rec.CurrentPath)
+	require.Equal(t, parent, rec.ParentPath)
+	assertClosed(t, opened)
 }
 
 func TestBrowseEntryRemovedAfterDirectoryRead(t *testing.T) {
@@ -91,15 +92,13 @@ func TestBrowseEntryRemovedAfterDirectoryRead(t *testing.T) {
 	})
 	w := doBrowse(t, router, root, "")
 	require.Equal(t, http.StatusOK, w.Code)
-	var response contracts.BrowseResponse
-	require.NoError(t, json.Unmarshal(w.Body.Bytes(), &response))
-	require.Len(t, response.Items, 1)
-	require.Equal(t, "retained.txt", response.Items[0].Name)
-	require.Equal(t, retained, response.Items[0].Path)
-	require.False(t, response.Items[0].IsDir)
-	require.EqualValues(t, len("retained bytes"), response.Items[0].Size)
-	_, err := opened.Stat()
-	require.ErrorIs(t, err, os.ErrClosed)
+	resp := decodeJSON[contracts.BrowseResponse](t, w)
+	require.Len(t, resp.Items, 1)
+	require.Equal(t, "retained.txt", resp.Items[0].Name)
+	require.Equal(t, retained, resp.Items[0].Path)
+	require.False(t, resp.Items[0].IsDir)
+	require.EqualValues(t, len("retained bytes"), resp.Items[0].Size)
+	assertClosed(t, opened)
 	data, err := os.ReadFile(retained)
 	require.NoError(t, err)
 	require.Equal(t, "retained bytes", string(data))
@@ -107,8 +106,7 @@ func TestBrowseEntryRemovedAfterDirectoryRead(t *testing.T) {
 	require.NoError(t, os.WriteFile(removed, []byte("replacement"), 0o600))
 	w = doBrowse(t, router, root, "")
 	require.Equal(t, http.StatusOK, w.Code)
-	require.NoError(t, json.Unmarshal(w.Body.Bytes(), &response))
-	require.Len(t, response.Items, 2)
-	_, err = opened.Stat()
-	require.ErrorIs(t, err, os.ErrClosed)
+	require.NoError(t, json.Unmarshal(w.Body.Bytes(), &resp))
+	require.Len(t, resp.Items, 2)
+	assertClosed(t, opened)
 }

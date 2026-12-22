@@ -12,10 +12,11 @@ import (
 	"testing"
 
 	"github.com/gin-gonic/gin"
+	"github.com/stretchr/testify/require"
+
 	"github.com/javinizer/javinizer-go/internal/api/contracts"
 	"github.com/javinizer/javinizer-go/internal/api/movie"
 	"github.com/javinizer/javinizer-go/internal/workflow"
-	"github.com/stretchr/testify/require"
 )
 
 func TestCompareNFOBuiltInDenylistPrecedesWorkflowEvenWhenExplicitlyAllowed(t *testing.T) {
@@ -36,15 +37,15 @@ func TestCompareNFOBuiltInDenylistPrecedesWorkflowEvenWhenExplicitlyAllowed(t *t
 		t.Run(path, func(t *testing.T) {
 			body, err := json.Marshal(contracts.NFOComparisonRequest{NFOPath: path})
 			require.NoError(t, err)
-			request := httptest.NewRequest(http.MethodPost, "/api/v1/movies/CHECK-001/compare-nfo", bytes.NewReader(body))
-			request.Header.Set("Content-Type", "application/json")
-			response := httptest.NewRecorder()
-			router.ServeHTTP(response, request)
-			require.Equal(t, http.StatusForbidden, response.Code, response.Body.String())
+			req := httptest.NewRequest(http.MethodPost, "/api/v1/movies/CHECK-001/compare-nfo", bytes.NewReader(body))
+			req.Header.Set("Content-Type", "application/json")
+			w := httptest.NewRecorder()
+			router.ServeHTTP(w, req)
+			require.Equal(t, http.StatusForbidden, w.Code, w.Body.String())
 			var result contracts.ErrorResponse
-			require.NoError(t, json.Unmarshal(response.Body.Bytes(), &result))
+			require.NoError(t, json.Unmarshal(w.Body.Bytes(), &result))
 			require.Equal(t, movie.ErrNFOAccessDenied.Error(), result.Error)
-			require.Zero(t, workflowCalls, "denied devices must not reach NFO reading or scraper work")
+			require.Zero(t, workflowCalls)
 		})
 	}
 }

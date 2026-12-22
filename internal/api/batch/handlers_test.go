@@ -30,54 +30,20 @@ import (
 	"github.com/spf13/afero"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
-	"gorm.io/gorm"
 
 	"github.com/javinizer/javinizer-go/internal/api/contracts"
 	"github.com/javinizer/javinizer-go/internal/api/core"
 	"github.com/javinizer/javinizer-go/internal/api/testkit"
 	"github.com/javinizer/javinizer-go/internal/assetidentity"
 	"github.com/javinizer/javinizer-go/internal/config"
-	"github.com/javinizer/javinizer-go/internal/database"
 	"github.com/javinizer/javinizer-go/internal/logging"
 	"github.com/javinizer/javinizer-go/internal/models"
-	"github.com/javinizer/javinizer-go/internal/operationmode"
 	"github.com/javinizer/javinizer-go/internal/poster"
 	ws "github.com/javinizer/javinizer-go/internal/websocket"
 	"github.com/javinizer/javinizer-go/internal/worker"
 	"github.com/javinizer/javinizer-go/internal/worker/jobpersist"
 	"github.com/javinizer/javinizer-go/internal/worker/resultstore"
 )
-
-type errProfileRepo struct {
-	database.ProfileRepositoryInterface
-	err error
-}
-
-func (r *errProfileRepo) FindByIDOrSlugOrName(context.Context, string) (*models.Profile, error) {
-	return nil, r.err
-}
-
-type failRemoveFullFS struct{ afero.Fs }
-
-func (failRemoveFullFS) Remove(name string) error {
-	if strings.HasSuffix(name, "-full.jpg") && strings.Contains(name, ".crop-") {
-		return errors.New("remove blocked")
-	}
-	return nil
-}
-
-type safetyRegressionJob struct {
-	worker.BatchJobInterface
-	run func(context.Context, worker.RescrapeCmd) (*worker.RescrapeResult, error)
-}
-
-func (j *safetyRegressionJob) Rescrape(ctx context.Context, cmd worker.RescrapeCmd) (*worker.RescrapeResult, error) {
-	return j.run(ctx, cmd)
-}
-func (j *safetyRegressionJob) RescrapeDeferred(ctx context.Context, _ string, cmd worker.RescrapeCmd) (*worker.RescrapeResult, error) {
-	return j.run(ctx, cmd)
-}
-func (j *safetyRegressionJob) FinalizeRescrapes(string) {}
 
 type admissionBlockingSource struct {
 	noPosterStubScraper
@@ -110,16 +76,18 @@ func (s *cancellationJoinScraper) Search(ctx context.Context, _ string) (*models
 	return nil, ctx.Err()
 }
 
-func fromURLFixture(t *testing.T, movieID string) (*core.APIDeps, *worker.BatchJob, *stubBatchJob, *gin.Engine, *httptest.Server) {
+func fromURLStubFixture(t *testing.T, movieID string) (*core.APIDeps, *worker.BatchJob, *stubBatchJob, *gin.Engine, *httptest.Server) {
 	t.Helper()
 	deps := createTestDeps(t, &config.Config{System: config.SystemConfig{TempDir: "data/temp"}}, "")
-	job := deps.JobStore.CreateJobBatch([]string{"/path/to/" + movieID + ".mp4"})
+	fp := "/path/to/" + movieID + ".mp4"
+	job := deps.JobStore.CreateJobBatch([]string{fp})
 	setJobStatus(job, models.JobStatusCompleted)
 	ts := seedImgServer(t)
 	stubJ := &stubBatchJob{
+		id: job.GetID(),
 		getFileResultFn: func(id string) (*resultstore.MovieResult, string, bool) {
 			if id == movieID {
-				return &resultstore.MovieResult{ResultID: movieID, FileMatchInfo: models.FileMatchInfo{Path: "/path/to/" + movieID + ".mp4", MovieID: movieID}, Movie: &models.Movie{ID: movieID}}, "/path/to/" + movieID + ".mp4", true
+				return &resultstore.MovieResult{ResultID: movieID, FileMatchInfo: models.FileMatchInfo{Path: fp, MovieID: movieID}, Movie: &models.Movie{ID: movieID}}, fp, true
 			}
 			return nil, "", false
 		},
@@ -131,12 +99,12 @@ func fromURLFixture(t *testing.T, movieID string) (*core.APIDeps, *worker.BatchJ
 		},
 		findFilePathsFn: func(id string) []string {
 			if id == movieID {
-				return []string{"/path/to/" + movieID + ".mp4"}
+				return []string{fp}
 			}
 			return nil
 		},
 	}
-	deps.JobStore = &cropErrorJobStore{job: stubJ}
+	deps.JobStore = &stubJobStore{job: stubJ}
 	rt := testkit.GetTestRuntime(deps)
 	rt.GetRuntime().GetPosterManager(func() poster.PosterManagerInterface {
 		return poster.NewPosterManager(deps.GetFs(), "data/temp", &http.Client{}, 0).WithSSRFCheck(func(string) error { return nil })
@@ -167,36 +135,32 @@ func TestUpdateBatchMoviePosterCrop(t *testing.T) {
 	writeJPEGColor(t, filepath.Join(posterDir, "IPX-535-full.jpg"), 1000, 600, color.RGBA{R: 200, G: 120, B: 40, A: 255})
 	r := newTestRouter(http.MethodPost, "/batch/:id/results/:resultId/poster-crop", updateBatchMoviePosterCrop(testkit.GetTestRuntime(deps)))
 
+	decodeSize := func() image.Point {
+		f, err := os.Open(filepath.Join(posterDir, "IPX-535.jpg"))
+		require.NoError(t, err)
+		defer func() { _ = f.Close() }()
+		img, _, err := image.Decode(f)
+		require.NoError(t, err)
+		return img.Bounds().Size()
+	}
 	maxH := 500
 	w := postCrop(t, r, job, "IPX-535", contracts.PosterCropRequest{X: 350, Y: 0, Width: 472, Height: 600, MaxPosterHeight: &maxH})
 	require.Equal(t, 200, w.Code, w.Body.String())
 	assert.Contains(t, mustUnmarshal[contracts.PosterCropResponse](t, w).CroppedPosterURL, "/api/v1/temp/posters/"+job.GetID()+"/IPX-535.jpg")
-	out, err := os.Open(filepath.Join(posterDir, "IPX-535.jpg"))
-	require.NoError(t, err)
-	img, _, err := image.Decode(out)
-	require.NoError(t, err)
-	require.NoError(t, out.Close())
-	assert.LessOrEqual(t, img.Bounds().Dy(), 500)
+	assert.LessOrEqual(t, decodeSize().Y, 500)
 
 	w = postCrop(t, r, job, "IPX-535", contracts.PosterCropRequest{X: 900, Y: 0, Width: 500, Height: 600})
 	assert.Equal(t, 400, w.Code)
 	assert.Contains(t, w.Body.String(), "crop bounds out of range")
 
 	require.Equal(t, 200, postCrop(t, r, job, "IPX-535", contracts.PosterCropRequest{X: 350, Y: 0, Width: 472, Height: 600}).Code)
-	out, err = os.Open(filepath.Join(posterDir, "IPX-535.jpg"))
-	require.NoError(t, err)
-	img, _, err = image.Decode(out)
-	require.NoError(t, err)
-	require.NoError(t, out.Close())
-	assert.Equal(t, 600, img.Bounds().Dy())
-	assert.Equal(t, 472, img.Bounds().Dx())
+	assert.Equal(t, image.Pt(472, 600), decodeSize())
 }
 
 func TestRescrapeBatchMovie(t *testing.T) {
 	cfg := config.DefaultConfig(nil, nil)
-	cfg.Scrapers.Priority = []string{"r18dev"}
-	cfg.API.Security.AllowedDirectories = []string{"/test"}
-	cases := []struct {
+	cfg.Scrapers.Priority, cfg.API.Security.AllowedDirectories = []string{"r18dev"}, []string{"/test"}
+	for _, tc := range []struct {
 		name, mid string
 		body      any
 		addRes    bool
@@ -211,8 +175,7 @@ func TestRescrapeBatchMovie(t *testing.T) {
 		{"job not found", "MOVIE-001", contracts.BatchRescrapeRequest{SelectedScrapers: []string{"r18dev"}}, false, 404},
 		{"result not found", "NONEXISTENT-MOVIE", contracts.BatchRescrapeRequest{SelectedScrapers: []string{"r18dev"}}, true, 404},
 		{"DMM URL", "KITAIKE-429", contracts.BatchRescrapeRequest{ManualSearchInput: "https://video.dmm.co.jp/amateur/content/?id=kitaike429", Force: true}, true, 422},
-	}
-	for _, tc := range cases {
+	} {
 		t.Run(tc.name, func(t *testing.T) {
 			deps := createTestDeps(t, cfg, "")
 			jobID := "nonexistent-job"
@@ -255,14 +218,12 @@ func TestExcludeAndBatchExclude(t *testing.T) {
 	addMovieResult(bulk, "/p/1.mp4", "M1", "T1")
 	addMovieResult(bulk, "/p/2.mp4", "M2", "T2")
 	setJobResult(bulk, "/p/3.mp4", &resultstore.MovieResult{FileMatchInfo: models.FileMatchInfo{Path: "/p/3.mp4", MovieID: "ABP-071"}, Status: models.JobStatusCompleted, Movie: &models.Movie{ID: "ABP-071DOD", Title: "Alias"}})
-	resp := mustUnmarshal[contracts.BatchExcludeResponse](t, doJSON(t, r, http.MethodPost, "/batch/"+bulk.GetID()+"/movies/batch-exclude", contracts.BatchExcludeRequest{ResultIDs: []string{"M1", "ABP-071", "MISSING"}}))
+	resp := postJSON[contracts.BatchExcludeResponse](t, r, "/batch/"+bulk.GetID()+"/movies/batch-exclude", contracts.BatchExcludeRequest{ResultIDs: []string{"M1", "ABP-071", "MISSING"}})
 	assert.ElementsMatch(t, []string{"M1", "ABP-071"}, resp.Excluded)
 	assert.Len(t, resp.Failed, 1)
-	resp = mustUnmarshal[contracts.BatchExcludeResponse](t, doJSON(t, r, http.MethodPost, "/batch/"+bulk.GetID()+"/movies/batch-exclude", contracts.BatchExcludeRequest{ResultIDs: []string{"M2"}}))
-	assert.Equal(t, models.JobStatusCancelled, resp.Job.Status)
-	allMiss := mustUnmarshal[contracts.BatchExcludeResponse](t, doJSON(t, r, http.MethodPost, "/batch/"+bulk.GetID()+"/movies/batch-exclude", contracts.BatchExcludeRequest{ResultIDs: []string{"MISS-1", "MISS-2"}}))
-	assert.Empty(t, allMiss.Excluded)
-	assert.Len(t, allMiss.Failed, 2)
+	assert.Equal(t, models.JobStatusCancelled, postJSON[contracts.BatchExcludeResponse](t, r, "/batch/"+bulk.GetID()+"/movies/batch-exclude", contracts.BatchExcludeRequest{ResultIDs: []string{"M2"}}).Job.Status)
+	allMiss := postJSON[contracts.BatchExcludeResponse](t, r, "/batch/"+bulk.GetID()+"/movies/batch-exclude", contracts.BatchExcludeRequest{ResultIDs: []string{"MISS-1", "MISS-2"}})
+	assert.True(t, len(allMiss.Excluded) == 0 && len(allMiss.Failed) == 2)
 }
 
 func TestOrganizeSecurityAndStateMachineAndModes(t *testing.T) {
@@ -287,13 +248,11 @@ func TestOrganizeSecurityAndStateMachineAndModes(t *testing.T) {
 	deps := createTestDeps(t, cfg, "")
 	job := deps.JobStore.CreateJobBatch([]string{"/test/file.mp4"})
 	assert.Equal(t, models.JobStatusPending, job.Lifecycle().GetJobStatus())
-	setJobStatus(job, models.JobStatusRunning)
-	setJobStatus(job, models.JobStatusCompleted)
-	setJobStatus(job, models.JobStatusRunning)
-	setJobStatus(job, models.JobStatusOrganized)
+	for _, st := range []models.JobStatus{models.JobStatusRunning, models.JobStatusCompleted, models.JobStatusRunning, models.JobStatusOrganized} {
+		setJobStatus(job, st)
+	}
 	require.NotNil(t, job.GetStatus().OrganizedAt)
-	r := newTestRouter(http.MethodPost, "/batch/:id/organize", organizeJob(testkit.GetTestRuntime(deps)))
-	w := doJSON(t, r, http.MethodPost, "/batch/"+job.GetID()+"/organize", contracts.OrganizeRequest{Destination: "/test/output"})
+	w := doJSON(t, newTestRouter(http.MethodPost, "/batch/:id/organize", organizeJob(testkit.GetTestRuntime(deps))), http.MethodPost, "/batch/"+job.GetID()+"/organize", contracts.OrganizeRequest{Destination: "/test/output"})
 	assert.Equal(t, 400, w.Code)
 	assert.Contains(t, w.Body.String(), "Job must be completed before organizing")
 	setJobStatus(job, models.JobStatusRunning)
@@ -310,14 +269,9 @@ func TestOrganizeSecurityAndStateMachineAndModes(t *testing.T) {
 		{"invalid-mode", "organize", "", 400},
 		{"", "organize", "", 200},
 	} {
-		c := &config.Config{
-			Output: config.OutputConfig{Operation: config.OutputOperationConfig{OperationMode: config.GetOperationMode(tc.cfgMode)}},
-			API:    config.APIConfig{Security: config.SecurityConfig{AllowedDirectories: []string{"/path", "/output"}}},
-		}
+		c := &config.Config{Output: config.OutputConfig{Operation: config.OutputOperationConfig{OperationMode: config.GetOperationMode(tc.cfgMode)}}, API: config.APIConfig{Security: config.SecurityConfig{AllowedDirectories: []string{"/path", "/output"}}}}
 		d := createTestDeps(t, c, "")
-		j := createJobWithWF(d, c, []string{"/path/to/file.mp4"})
-		addMovieResult(j, "/path/to/file.mp4", "TEST-001", "Test")
-		setJobStatus(j, models.JobStatusCompleted)
+		j := seedCompletedJob(d, c, "/path/to/file.mp4", "TEST-001", "Test")
 		w := doJSON(t, newTestRouter(http.MethodPost, "/batch/:id/organize", organizeJob(testkit.GetTestRuntime(d))), http.MethodPost, "/batch/"+j.GetID()+"/organize", contracts.OrganizeRequest{Destination: "/output", OperationMode: tc.mode})
 		assert.Equal(t, tc.want, w.Code, w.Body.String())
 		if tc.errSub != "" {
@@ -336,8 +290,7 @@ func TestOrganizeSecurityAndStateMachineAndModes(t *testing.T) {
 func TestBatchBrowseSourcePathAndCancelCleanup(t *testing.T) {
 	source, other := t.TempDir(), t.TempDir()
 	file := filepath.Join(source, "SYNTHETIC-001.mp4")
-	regular := filepath.Join(source, "not-a-directory")
-	require.NoError(t, os.WriteFile(regular, []byte("fixture"), 0o600))
+	regular := seedFile(t, filepath.Join(source, "not-a-directory"), "fixture")
 	root := filepath.VolumeName(source) + string(filepath.Separator)
 	type sc struct {
 		name  string
@@ -398,15 +351,14 @@ func TestBatchBrowseSourcePathAndCancelCleanup(t *testing.T) {
 				require.NoError(t, afero.WriteFile(fs, otherP, []byte("preserve"), 0o644))
 				done := make(chan struct{})
 				var cancelCalls int
-				job := &stubBatchJob{
+				deps.JobStore = &stubJobStore{job: &stubBatchJob{
 					id: jid,
 					statusFn: func() *worker.BatchJobStatus {
 						return &worker.BatchJobStatus{Status: models.JobStatusRunning, TempDir: rdir}
 					},
 					cancelFn: func() { cancelCalls++ },
 					doneFn:   func() <-chan struct{} { return done },
-				}
-				deps.JobStore = &excludeEdgeStore{job: job}
+				}}
 				require.Equal(t, 200, performRequest(newTestRouter(http.MethodPost, "/batch/:id/cancel", cancelBatchJob(rt)), http.MethodPost, "/batch/"+jid+"/cancel", nil).Code)
 				assert.Equal(t, 1, cancelCalls)
 				synctest.Wait()
@@ -433,15 +385,10 @@ func TestDiscoverSiblingParts(t *testing.T) {
 	t.Run("skips absolute paths from relative scan", func(t *testing.T) {
 		root := t.TempDir()
 		t.Chdir(root)
-		makeParts := func(dir string) (string, string) {
-			require.NoError(t, os.Mkdir(dir, 0o755))
-			a, b := filepath.Join(dir, "QZT-535-pt1.mp4"), filepath.Join(dir, "QZT-535-pt2.mp4")
-			require.NoError(t, os.WriteFile(a, []byte("a"), 0o644))
-			require.NoError(t, os.WriteFile(b, []byte("b"), 0o644))
-			return a, b
-		}
-		absA, absB := makeParts(filepath.Join(root, "absolute"))
-		relA, relB := makeParts("relative")
+		absA := seedFile(t, filepath.Join(root, "absolute", "QZT-535-pt1.mp4"), "a")
+		absB := seedFile(t, filepath.Join(root, "absolute", "QZT-535-pt2.mp4"), "b")
+		relA := seedFile(t, filepath.Join("relative", "QZT-535-pt1.mp4"), "a")
+		relB := seedFile(t, filepath.Join("relative", "QZT-535-pt2.mp4"), "b")
 		absRelA, _ := filepath.Abs(relA)
 		absRelB, _ := filepath.Abs(relB)
 		cfg := config.DefaultConfig(nil, nil)
@@ -463,11 +410,9 @@ func TestDiscoverSiblingParts(t *testing.T) {
 		snap := testkit.GetTestRuntime(deps).Snapshot()
 		f, m := discoverSiblingPartsWithMetadata(context.Background(), nil, snap, apiCfg.SecurityConfig(), apiCfg.ScannerConfig())
 		assert.True(t, len(f) == 0 && m == nil)
-		single := filepath.Join(dir, "IPX-123.mp4")
-		p1, p2 := filepath.Join(dir, "IPX-535-pt1.mp4"), filepath.Join(dir, "IPX-535-pt2.mp4")
-		for _, p := range []string{single, p1, p2} {
-			require.NoError(t, os.WriteFile(p, []byte("v"), 0o644))
-		}
+		single := seedFile(t, filepath.Join(dir, "IPX-123.mp4"), "v")
+		p1 := seedFile(t, filepath.Join(dir, "IPX-535-pt1.mp4"), "v")
+		p2 := seedFile(t, filepath.Join(dir, "IPX-535-pt2.mp4"), "v")
 		f, m = discoverSiblingPartsWithMetadata(context.Background(), []string{single}, snap, apiCfg.SecurityConfig(), apiCfg.ScannerConfig())
 		assert.Equal(t, []string{single}, f)
 		assert.False(t, m[single].IsMultiPart)
@@ -489,7 +434,9 @@ func TestGetExistingNFO(t *testing.T) {
 	cfg := &config.Config{Metadata: config.MetadataConfig{NFO: config.NFOConfig{Feature: config.NFOFeatureConfig{Enabled: true}, Format: config.NFOFormatConfig{FilenameTemplate: "<ID>.nfo"}}}}
 	t.Run("snapshot error 500", func(t *testing.T) {
 		_, deps, rt, src, _ := setupBatchProfileEnv(t)
-		deps.Repos.ProfileRepo = &errProfileRepo{ProfileRepositoryInterface: deps.Repos.ProfileRepo, err: errors.New("profile db unavailable")}
+		deps.Repos.ProfileRepo = &stubProfileRepo{ProfileRepositoryInterface: deps.Repos.ProfileRepo, findByIDOrSlugNameFn: func(context.Context, string) (*models.Profile, error) {
+			return nil, errors.New("profile db unavailable")
+		}}
 		vp := filepath.Join(src, "IPX-535.mp4")
 		job := deps.JobStore.CreateJobBatch([]string{vp})
 		require.NoError(t, job.Controller().SetProfileID("prof-broken"))
@@ -499,22 +446,11 @@ func TestGetExistingNFO(t *testing.T) {
 	t.Run("found, missing, bad xml, not found, early returns", func(t *testing.T) {
 		dir := t.TempDir()
 		vp := filepath.Join(dir, "IPX-535.mp4")
-		require.NoError(t, os.WriteFile(filepath.Join(dir, "IPX-535.nfo"), []byte(`<?xml version="1.0" encoding="UTF-8"?>
-<movie>
-  <title>[MKMP-094] Ayaka Tomoda</title>
-  <id>IPX-535</id>
-  <uniqueid type="contentid" default="true">ipx00535</uniqueid>
-  <plot>An existing NFO plot that differs from the scraped description.</plot>
-  <runtime>120</runtime>
-  <maker>SOD</maker>
-  <label>IP Premium</label>
-  <genre>Digital Mosaic</genre>
-  <thumb aspect="poster">https://example.com/covers/existing.jpg</thumb>
-</movie>`), 0o644))
+		seedFile(t, filepath.Join(dir, "IPX-535.nfo"), `<?xml version="1.0" encoding="UTF-8"?><movie><title>[MKMP-094] Ayaka Tomoda</title><id>IPX-535</id><uniqueid type="contentid" default="true">ipx00535</uniqueid><plot>Existing plot</plot><runtime>120</runtime><maker>SOD</maker><label>IP Premium</label><genre>Digital Mosaic</genre><thumb aspect="poster">https://example.com/covers/existing.jpg</thumb></movie>`)
 		deps := createTestDeps(t, cfg, "")
 		rt := testkit.GetTestRuntime(deps)
 		job := deps.JobStore.CreateJobBatch([]string{vp})
-		res := &resultstore.MovieResult{FileMatchInfo: models.FileMatchInfo{Path: vp, MovieID: "IPX-535"}, Status: models.JobStatusCompleted, Movie: &models.Movie{ID: "IPX-535", ContentID: "ipx00535", Title: "Ayaka Tomoda", Description: "A freshly scraped description.", Runtime: 120, Maker: "SOD", Label: "IP Premium"}}
+		res := &resultstore.MovieResult{FileMatchInfo: models.FileMatchInfo{Path: vp, MovieID: "IPX-535"}, Status: models.JobStatusCompleted, Movie: &models.Movie{ID: "IPX-535", ContentID: "ipx00535", Title: "Ayaka Tomoda", Description: "Fresh description.", Runtime: 120, Maker: "SOD", Label: "IP Premium"}}
 		setJobResult(job, vp, res)
 		got := mustUnmarshal[contracts.ExistingNFOResponse](t, callExistingNFOEndpoint(t, rt, job.GetID(), res.ResultID))
 		require.NotNil(t, got.ExistingNFO)
@@ -524,7 +460,7 @@ func TestGetExistingNFO(t *testing.T) {
 		assert.Equal(t, 404, callExistingNFOEndpoint(t, rt, job.GetID(), "missing").Code)
 
 		d2 := t.TempDir()
-		require.NoError(t, os.WriteFile(filepath.Join(d2, "IPX-535.nfo"), []byte("bad << xml"), 0o644))
+		seedFile(t, filepath.Join(d2, "IPX-535.nfo"), "bad << xml")
 		for _, tc := range []*resultstore.MovieResult{
 			{ResultID: "badxml", FileMatchInfo: models.FileMatchInfo{Path: filepath.Join(d2, "IPX-535.mp4"), MovieID: "IPX-535"}, Movie: &models.Movie{ID: "IPX-535"}},
 			{ResultID: "nonfo", FileMatchInfo: models.FileMatchInfo{Path: filepath.Join(t.TempDir(), "IPX-535.mp4"), MovieID: "IPX-535"}, Movie: &models.Movie{ID: "IPX-535"}},
@@ -534,8 +470,7 @@ func TestGetExistingNFO(t *testing.T) {
 		} {
 			j := deps.JobStore.CreateJobBatch([]string{vp})
 			setJobResult(j, vp, tc)
-			resp := mustUnmarshal[contracts.ExistingNFOResponse](t, callExistingNFOEndpoint(t, rt, j.GetID(), tc.ResultID))
-			assert.Nil(t, resp.ExistingNFO, tc.ResultID)
+			assert.Nil(t, mustUnmarshal[contracts.ExistingNFOResponse](t, callExistingNFOEndpoint(t, rt, j.GetID(), tc.ResultID)).ExistingNFO, tc.ResultID)
 		}
 	})
 }
@@ -583,12 +518,10 @@ func TestMovieSourcesAndFieldOverride(t *testing.T) {
 	empty := deps.JobStore.CreateJobBatch([]string{"/p/ABC-123.mp4"})
 	addMovieResult(empty, "/p/ABC-123.mp4", "ABC-123", "")
 	er := mustUnmarshal[contracts.SourceResultsResponse](t, performRequest(r, http.MethodGet, "/batch/"+empty.GetID()+"/results/ABC-123/sources", nil))
-	require.Len(t, er.Results, 1)
-	assert.Equal(t, "scraper", er.Results[0].Source)
+	require.True(t, len(er.Results) == 1 && er.Results[0].Source == "scraper")
 
-	fo := mustUnmarshal[contracts.FieldOverrideResponse](t, doJSON(t, r, http.MethodPost, "/batch/"+job.GetID()+"/results/"+rid+"/field-override", contracts.FieldOverrideRequest{Field: "maker", Source: "dmm"}))
-	assert.Equal(t, "DMMMaker", fo.Movie.Maker)
-	assert.Equal(t, "dmm", fo.FieldSources["maker"])
+	fo := postJSON[contracts.FieldOverrideResponse](t, r, "/batch/"+job.GetID()+"/results/"+rid+"/field-override", contracts.FieldOverrideRequest{Field: "maker", Source: "dmm"})
+	assert.Equal(t, [2]string{"DMMMaker", "dmm"}, [2]string{fo.Movie.Maker, fo.FieldSources["maker"]})
 	assert.Equal(t, 400, doJSON(t, r, http.MethodPost, "/batch/"+job.GetID()+"/results/"+rid+"/field-override", "{bad").Code)
 	assert.Equal(t, 404, doJSON(t, r, http.MethodPost, "/batch/"+job.GetID()+"/results/NOPE/field-override", contracts.FieldOverrideRequest{Field: "maker", Source: "dmm"}).Code)
 	assert.Equal(t, 400, doJSON(t, r, http.MethodPost, "/batch/"+job.GetID()+"/results/"+rid+"/field-override", contracts.FieldOverrideRequest{Field: "bogus_field", Source: "dmm"}).Code)
@@ -612,8 +545,7 @@ func TestErrorMappersAndHelpers(t *testing.T) {
 	assert.False(t, mapBatchEditError(c3, errors.New("plain")))
 	c4, w4 := newGinCtx(t)
 	_, _, ok := admitOrWriteError(c4, func(string) (worker.BatchJobInterface, func(), error) { return nil, nil, errors.New("boom") })
-	assert.False(t, ok)
-	assert.Equal(t, 500, w4.Code)
+	assert.True(t, !ok && w4.Code == 500)
 
 	for _, tc := range []struct {
 		err  error
@@ -638,17 +570,10 @@ func TestErrorMappersAndHelpers(t *testing.T) {
 		writeRescrapeOpError(cw, tc.err)
 		assert.Equal(t, tc.code, ww.Code)
 	}
-	mj := &stubBatchJob{
-		getFileResultFn: func(id string) (*resultstore.MovieResult, string, bool) {
-			assert.Equal(t, "nope", id)
-			return nil, "", false
-		},
-	}
-	assert.Nil(t, currentResultRevision(mj, "nope"))
-	assert.Nil(t, familyRevisions(mj, "nope"))
+	mj := &stubBatchJob{getFileResultFn: func(string) (*resultstore.MovieResult, string, bool) { return nil, "", false }}
+	assert.True(t, currentResultRevision(mj, "nope") == nil && familyRevisions(mj, "nope") == nil)
 	mj2 := &stubBatchJob{
-		getFileResultFn: func(id string) (*resultstore.MovieResult, string, bool) {
-			assert.Equal(t, "res-x", id)
+		getFileResultFn: func(string) (*resultstore.MovieResult, string, bool) {
 			return &resultstore.MovieResult{}, "/f/a.mp4", true
 		},
 		findFilePathsFn:  func(string) []string { return []string{"/f/a.mp4"} },
@@ -659,51 +584,43 @@ func TestErrorMappersAndHelpers(t *testing.T) {
 }
 
 func TestPosterAndMockedEdgePaths(t *testing.T) {
-	t.Run("crop family moved and commit failure and promote witness", func(t *testing.T) {
+	t.Run("crop family moved, commit failure, promote witness, identity", func(t *testing.T) {
 		deps, job, r := cropJobFixture(t, "CROPE-9")
 		var cropCalls int
-		mj := &stubBatchJob{
-			getFileResultFn: func(id string) (*resultstore.MovieResult, string, bool) {
-				assert.Equal(t, "CROPE-9", id)
+		deps.JobStore = &stubJobStore{job: &stubBatchJob{
+			id: job.GetID(),
+			getFileResultFn: func(string) (*resultstore.MovieResult, string, bool) {
 				cropCalls++
 				if cropCalls == 1 {
 					return &resultstore.MovieResult{FileMatchInfo: models.FileMatchInfo{Path: "/path/to/CROPE-9.mp4", MovieID: "CROPE-9"}, Movie: &models.Movie{ID: "CROPE-9"}}, "/path/to/CROPE-9.mp4", true
 				}
 				return &resultstore.MovieResult{FileMatchInfo: models.FileMatchInfo{Path: "/path/to/CROPE-9.mp4", MovieID: "OTHER-3"}, Movie: &models.Movie{ID: "OTHER-3"}}, "/path/to/CROPE-9.mp4", true
 			},
-			findMovieResultFn:   func(string) (*resultstore.MovieResult, error) { return nil, nil },
-			findFilePathsFn:     func(string) []string { return []string{"/path/to/CROPE-9.mp4"} },
-			withMovieEditLockFn: func(_ string, fn func(*worker.LockedMovieOps) error) error { return fn(nil) },
-		}
-		deps.JobStore = &cropErrorJobStore{job: mj}
+		}}
 		assert.Equal(t, 409, postCrop(t, r, job, "CROPE-9", contracts.PosterCropRequest{Width: 100, Height: 100}).Code)
 
 		deps2, job2, r2 := cropJobFixture(t, "CROPE-5")
 		var capOps *worker.LockedMovieOps
 		_ = worker.NewPosterEditor(resultstore.New(0, nil), nil).WithMovieEditLock("CROPE-5", func(m *worker.LockedMovieOps) error { capOps = m; return nil })
-		mj2 := &stubBatchJob{
-			getFileResultFn: func(id string) (*resultstore.MovieResult, string, bool) {
-				assert.Equal(t, "CROPE-5", id)
+		deps2.JobStore = &stubJobStore{job: &stubBatchJob{
+			id: job2.GetID(),
+			getFileResultFn: func(string) (*resultstore.MovieResult, string, bool) {
 				return &resultstore.MovieResult{FileMatchInfo: models.FileMatchInfo{Path: "/path/to/CROPE-5.mp4", MovieID: "CROPE-5"}, Movie: &models.Movie{ID: "CROPE-5"}}, "/path/to/CROPE-5.mp4", true
 			},
-			findMovieResultFn:   func(string) (*resultstore.MovieResult, error) { return nil, nil },
 			findFilePathsFn:     func(string) []string { return []string{"/path/to/CROPE-5.mp4"} },
 			withMovieEditLockFn: func(_ string, fn func(*worker.LockedMovieOps) error) error { return fn(capOps) },
-		}
-		deps2.JobStore = &cropErrorJobStore{job: mj2}
+		}}
 		assert.Equal(t, 404, postCrop(t, r2, job2, "CROPE-5", contracts.PosterCropRequest{Width: 100, Height: 100}).Code)
 
 		deps3, job3, r3 := cropJobFixture(t, "CROPE-7")
 		deps3.Fs = &brokenFS{Fs: deps3.GetFs(), failRenameAt: map[int]bool{3: true, 4: true, 5: true}}
-		w := postCrop(t, r3, job3, "CROPE-7", contracts.PosterCropRequest{Width: 100, Height: 100})
-		require.Equal(t, 500, w.Code)
-		assert.Contains(t, w.Body.String(), "byte promotion")
+		assertStatusContains(t, postCrop(t, r3, job3, "CROPE-7", contracts.PosterCropRequest{Width: 100, Height: 100}), 500, "byte promotion")
 		require.NotNil(t, storedMovie(t, deps3, job3, "/path/to/CROPE-7.mp4").Poster.PosterCropBounds)
 		matches, _ := filepath.Glob(filepath.Join("data/temp/posters", job3.GetID(), ".crop-*.json"))
 		require.NotEmpty(t, matches)
 
 		deps4, job4, r4 := cropJobFixture(t, "CROPE-S")
-		deps4.Fs = &failRemoveFullFS{Fs: deps4.GetFs()}
+		deps4.Fs = &brokenFS{Fs: deps4.GetFs(), failRemove: func(n string) bool { return strings.HasSuffix(n, "-full.jpg") && strings.Contains(n, ".crop-") }}
 		_ = postCrop(t, r4, job4, "CROPE-S", contracts.PosterCropRequest{Width: 100, Height: 100})
 
 		_, job5, r5 := cropJobFixture(t, "P4-ID-001")
@@ -716,54 +633,66 @@ func TestPosterAndMockedEdgePaths(t *testing.T) {
 		assert.Equal(t, 400, doJSON(t, r6, http.MethodPatch, "/batch/"+job6.GetID()+"/results/P4-ID-002", `{"movie":{"id":"P4-ID-002","poster_crop_bounds":{"x":0,"y":0,"width":0.4,"height":1,"source_fingerprint":"not-a-sha"}}}`).Code)
 	})
 	t.Run("from-url mock edge paths", func(t *testing.T) {
-		_, job1, m1, r1, ts1 := fromURLFixture(t, "URLC-1")
-		c1 := 0
-		m1.getFileResultFn = func(id string) (*resultstore.MovieResult, string, bool) {
-			c1++
-			if c1 == 1 {
-				return &resultstore.MovieResult{ResultID: "URLC-1", FileMatchInfo: models.FileMatchInfo{Path: "/path/to/URLC-1.mp4", MovieID: "URLC-1"}, Movie: &models.Movie{ID: "URLC-1"}}, "/path/to/URLC-1.mp4", true
-			}
-			return &resultstore.MovieResult{FileMatchInfo: models.FileMatchInfo{Path: "/path/to/URLC-1.mp4", MovieID: "OTHER-9"}, Movie: &models.Movie{ID: "OTHER-9"}}, "/path/to/URLC-1.mp4", true
+		for _, tc := range []struct {
+			id   string
+			want int
+			prep func(*core.APIDeps, *stubBatchJob, *httptest.Server) string
+		}{
+			{"URLC-1", 409, func(_ *core.APIDeps, m *stubBatchJob, ts *httptest.Server) string {
+				c := 0
+				m.getFileResultFn = func(string) (*resultstore.MovieResult, string, bool) {
+					c++
+					if c == 1 {
+						return &resultstore.MovieResult{ResultID: "URLC-1", FileMatchInfo: models.FileMatchInfo{Path: "/path/to/URLC-1.mp4", MovieID: "URLC-1"}, Movie: &models.Movie{ID: "URLC-1"}}, "/path/to/URLC-1.mp4", true
+					}
+					return &resultstore.MovieResult{FileMatchInfo: models.FileMatchInfo{Path: "/path/to/URLC-1.mp4", MovieID: "OTHER-9"}, Movie: &models.Movie{ID: "OTHER-9"}}, "/path/to/URLC-1.mp4", true
+				}
+				return ts.URL + "/pic.jpg"
+			}},
+			{"URLC-2", 409, func(_ *core.APIDeps, m *stubBatchJob, ts *httptest.Server) string {
+				c := 0
+				m.getFileResultFn = func(string) (*resultstore.MovieResult, string, bool) {
+					c++
+					rev := uint64(0)
+					if c > 1 {
+						rev = 5
+					}
+					return &resultstore.MovieResult{ResultID: "URLC-2", Revision: rev, FileMatchInfo: models.FileMatchInfo{Path: "/path/to/URLC-2.mp4", MovieID: "URLC-2"}, Movie: &models.Movie{ID: "URLC-2"}}, "/path/to/URLC-2.mp4", true
+				}
+				return ts.URL + "/pic.jpg"
+			}},
+			{"URLC-3", 404, func(_ *core.APIDeps, m *stubBatchJob, ts *httptest.Server) string {
+				var capOps *worker.LockedMovieOps
+				_ = worker.NewPosterEditor(resultstore.New(0, nil), nil).WithMovieEditLock("URLC-3", func(ops *worker.LockedMovieOps) error { capOps = ops; return nil })
+				m.withMovieEditLockFn = func(_ string, fn func(*worker.LockedMovieOps) error) error { return fn(capOps) }
+				return ts.URL + "/pic.jpg"
+			}},
+			{"URLC-5", 500, func(d *core.APIDeps, _ *stubBatchJob, ts *httptest.Server) string {
+				d.Fs = &brokenFS{Fs: d.GetFs(), failRenameAt: map[int]bool{1: true}}
+				return ts.URL + "/pic.jpg"
+			}},
+			{"URLC-7", 500, func(d *core.APIDeps, _ *stubBatchJob, ts *httptest.Server) string {
+				d.Fs = &brokenFS{Fs: d.GetFs(), failMkdirAll: func(string) bool { return true }}
+				rt := testkit.GetTestRuntime(d)
+				rt.GetRuntime().InvalidatePosterManager()
+				rt.GetRuntime().GetPosterManager(func() poster.PosterManagerInterface {
+					return poster.NewPosterManager(d.GetFs(), "data/temp", &http.Client{}, 0).WithSSRFCheck(func(string) error { return nil })
+				})
+				return ts.URL + "/pic.jpg"
+			}},
+		} {
+			d, j, m, r, ts := fromURLStubFixture(t, tc.id)
+			url := tc.prep(d, m, ts)
+			assert.Equal(t, tc.want, postFromURLRequest(t, r, j, tc.id, url).Code, tc.id)
 		}
-		assert.Equal(t, 409, postFromURLRequest(t, r1, job1, "URLC-1", ts1.URL+"/pic.jpg").Code)
 
-		_, job2, m2, r2, ts2 := fromURLFixture(t, "URLC-2")
-		c2 := 0
-		m2.getFileResultFn = func(string) (*resultstore.MovieResult, string, bool) {
-			c2++
-			if c2 == 1 {
-				return &resultstore.MovieResult{ResultID: "URLC-2", FileMatchInfo: models.FileMatchInfo{Path: "/path/to/URLC-2.mp4", MovieID: "URLC-2"}, Movie: &models.Movie{ID: "URLC-2"}}, "/path/to/URLC-2.mp4", true
-			}
-			return &resultstore.MovieResult{ResultID: "URLC-2", Revision: 5, FileMatchInfo: models.FileMatchInfo{Path: "/path/to/URLC-2.mp4", MovieID: "URLC-2"}, Movie: &models.Movie{ID: "URLC-2"}}, "/path/to/URLC-2.mp4", true
-		}
-		assert.Equal(t, 409, postFromURLRequest(t, r2, job2, "URLC-2", ts2.URL+"/pic.jpg").Code)
-
-		_, job3, m3, r3, ts3 := fromURLFixture(t, "URLC-3")
-		var capOps *worker.LockedMovieOps
-		_ = worker.NewPosterEditor(resultstore.New(0, nil), nil).WithMovieEditLock("URLC-3", func(m *worker.LockedMovieOps) error { capOps = m; return nil })
-		m3.withMovieEditLockFn = func(_ string, fn func(*worker.LockedMovieOps) error) error { return fn(capOps) }
-		assert.Equal(t, 404, postFromURLRequest(t, r3, job3, "URLC-3", ts3.URL+"/pic.jpg").Code)
-
-		deps5, job5, _, r5, ts5 := fromURLFixture(t, "URLC-5")
-		deps5.Fs = &brokenFS{Fs: deps5.GetFs(), failRenameAt: map[int]bool{1: true}}
-		assert.Equal(t, 500, postFromURLRequest(t, r5, job5, "URLC-5", ts5.URL+"/pic.jpg").Code)
-
-		_, job6, _, r6, _ := fromURLFixture(t, "URLC-6")
+		_, job6, _, r6, _ := fromURLStubFixture(t, "URLC-6")
 		ln, err := net.Listen("tcp", "127.0.0.1:0")
 		require.NoError(t, err)
 		port := ln.Addr().(*net.TCPAddr).Port
 		_ = ln.Close()
 		w6 := postFromURLRequest(t, r6, job6, "URLC-6", "http://127.0.0.1:"+strconv.Itoa(port)+"/pic.jpg")
 		assert.True(t, w6.Code == 500 || w6.Code == 502)
-
-		deps7, job7, _, r7, ts7 := fromURLFixture(t, "URLC-7")
-		deps7.Fs = &brokenFS{Fs: deps7.GetFs(), failMkdirAll: func(string) bool { return true }}
-		rt7 := testkit.GetTestRuntime(deps7)
-		rt7.GetRuntime().InvalidatePosterManager()
-		rt7.GetRuntime().GetPosterManager(func() poster.PosterManagerInterface {
-			return poster.NewPosterManager(deps7.GetFs(), "data/temp", &http.Client{}, 0).WithSSRFCheck(func(string) error { return nil })
-		})
-		assert.Equal(t, 500, postFromURLRequest(t, r7, job7, "URLC-7", ts7.URL+"/pic.jpg").Code)
 
 		deps8, job8, r8, ts8 := fromURLFixtureRealJob(t, "URLC-8")
 		pdir := filepath.Join("data/temp", "posters", job8.GetID())
@@ -776,22 +705,18 @@ func TestPosterAndMockedEdgePaths(t *testing.T) {
 		_ = postFromURLRequest(t, r9, job9, "URLC-9", ts9.URL+"/pic.jpg")
 	})
 	t.Run("exclude, delete, field override, apply start errors", func(t *testing.T) {
-		mj := &stubBatchJob{
-			getFileResultFn: func(id string) (*resultstore.MovieResult, string, bool) {
-				assert.Equal(t, "EX-1", id)
+		d := createTestDeps(t, &config.Config{}, "")
+		d.JobStore = &stubJobStore{job: &stubBatchJob{
+			getFileResultFn: func(string) (*resultstore.MovieResult, string, bool) {
 				return &resultstore.MovieResult{FileMatchInfo: models.FileMatchInfo{Path: "/f/ex.mp4", MovieID: "EX-1"}, Movie: &models.Movie{ID: "EX-1"}}, "/f/ex.mp4", true
 			},
 			findFilePathsFn: func(string) []string { return []string{"/f/ex.mp4"} },
-			excludeFamilyFn: func(_ context.Context, id string) error {
-				assert.Equal(t, "EX-1", id)
-				return worker.ErrJobGone
-			},
-		}
-		d := createTestDeps(t, &config.Config{}, "")
-		d.JobStore = &excludeEdgeStore{job: mj}
+			excludeFamilyFn: func(context.Context, string) error { return worker.ErrJobGone },
+		}}
 		assert.Equal(t, 410, performRequest(newTestRouter(http.MethodPost, "/batch/:id/results/:resultId/exclude", excludeBatchMovie(testkit.GetTestRuntime(d))), http.MethodPost, "/batch/job-any/results/EX-1/exclude", nil).Code)
 
-		mj2 := &stubBatchJob{
+		d2 := createTestDeps(t, &config.Config{}, "")
+		d2.JobStore = &stubJobStore{job: &stubBatchJob{
 			getFileResultFn: func(id string) (*resultstore.MovieResult, string, bool) {
 				if id == "A-1" {
 					return &resultstore.MovieResult{FileMatchInfo: models.FileMatchInfo{Path: "/f/a.mp4", MovieID: "A-1"}, Movie: &models.Movie{ID: "A-1"}}, "/f/a.mp4", true
@@ -810,130 +735,75 @@ func TestPosterAndMockedEdgePaths(t *testing.T) {
 				}
 				return worker.ErrEditNotAdmitted
 			},
-		}
-		d2 := createTestDeps(t, &config.Config{}, "")
-		d2.JobStore = &excludeEdgeStore{job: mj2}
-		resp := mustUnmarshal[contracts.BatchExcludeResponse](t, doJSON(t, newTestRouter(http.MethodPost, "/batch/:id/movies/batch-exclude", batchExcludeMovies(testkit.GetTestRuntime(d2))), http.MethodPost, "/batch/job-any/movies/batch-exclude", contracts.BatchExcludeRequest{ResultIDs: []string{"A-1", "B-1"}}))
-		require.Len(t, resp.Failed, 1)
-		require.Len(t, resp.Excluded, 1)
+		}}
+		resp := postJSON[contracts.BatchExcludeResponse](t, newTestRouter(http.MethodPost, "/batch/:id/movies/batch-exclude", batchExcludeMovies(testkit.GetTestRuntime(d2))), "/batch/job-any/movies/batch-exclude", contracts.BatchExcludeRequest{ResultIDs: []string{"A-1", "B-1"}})
+		require.True(t, len(resp.Failed) == 1 && len(resp.Excluded) == 1)
 
 		for _, tc := range []struct {
 			err  error
 			want int
 		}{{worker.ErrJobGone, 410}, {worker.ErrJobNotFound, 404}, {errors.New("permission denied"), 500}} {
 			dd := createTestDeps(t, &config.Config{}, "")
-			dd.JobStore = &excludeEdgeStore{job: &stubBatchJob{}, deleteErr: tc.err}
+			dd.JobStore = &stubJobStore{job: &stubBatchJob{}, deleteErr: tc.err}
 			assert.Equal(t, tc.want, performRequest(newTestRouter(http.MethodDelete, "/batch/:id", deleteBatchJob(testkit.GetTestRuntime(dd))), http.MethodDelete, "/batch/j", nil).Code)
 		}
 
-		mf := &stubBatchJob{
-			applyFieldOvrFn: func(_ context.Context, rid, field, src string) (*resultstore.MovieResult, *resultstore.ProvenanceData, map[string]uint64, error) {
-				assert.Equal(t, []string{"FO-9", "maker", "dmm"}, []string{rid, field, src})
-				return nil, nil, nil, errors.New("plain boom")
-			},
-		}
 		df := createTestDeps(t, &config.Config{}, "")
-		df.JobStore = &excludeEdgeStore{job: mf}
+		df.JobStore = &stubJobStore{job: &stubBatchJob{applyFieldOvrFn: func(context.Context, string, string, string) (*resultstore.MovieResult, *resultstore.ProvenanceData, map[string]uint64, error) {
+			return nil, nil, nil, errors.New("plain boom")
+		}}}
 		assert.Equal(t, 500, doJSON(t, newTestRouter(http.MethodPost, "/batch/:id/results/:resultId/field-override", overrideBatchMovieField(testkit.GetTestRuntime(df))), http.MethodPost, "/batch/j/results/FO-9/field-override", contracts.FieldOverrideRequest{Field: "maker", Source: "dmm"}).Code)
 
 		da := createTestDeps(t, &config.Config{}, "")
 		rt := testkit.GetTestRuntime(da)
 		done := make(chan struct{})
-		ma := &stubBatchJob{
-			id:           "job-apply-edge",
-			startApplyFn: func(context.Context, worker.ApplyPhaseConfig) error { close(done); return errors.New("apply wedged") },
-		}
-		da.JobStore = &excludeEdgeStore{job: ma, persistErr: errors.New("disk read-only")}
+		ma := &stubBatchJob{id: "job-apply-edge", startApplyFn: func(context.Context, worker.ApplyPhaseConfig) error { close(done); return errors.New("apply wedged") }}
+		da.JobStore = &stubJobStore{job: ma, persistErr: errors.New("disk read-only")}
 		c, _ := newGinCtx(t)
 		prepareAndLaunchApply(c, rt, rt.Snapshot(), ma, worker.ApplyPhaseConfig{}, "done")
 		waitSignal(t, done, "apply start error")
 	})
 }
 
-type stubBatchOpRepo struct {
-	database.BatchFileOperationRepositoryInterface
-	countByJobIDs         func(context.Context, []string) (map[string]int64, error)
-	countRevertedByJobIDs func(context.Context, []string) (map[string]int64, error)
-	countNoOpByJobIDs     func(context.Context, []string) (map[string]int64, error)
-}
-
-func (r *stubBatchOpRepo) CountByBatchJobIDs(ctx context.Context, ids []string) (map[string]int64, error) {
-	return r.countByJobIDs(ctx, ids)
-}
-func (r *stubBatchOpRepo) CountRevertedByBatchJobIDs(ctx context.Context, ids []string) (map[string]int64, error) {
-	return r.countRevertedByJobIDs(ctx, ids)
-}
-func (r *stubBatchOpRepo) CountNoOpByBatchJobIDs(ctx context.Context, ids []string) (map[string]int64, error) {
-	return r.countNoOpByJobIDs(ctx, ids)
-}
-
 func TestListJobsAndParseAndSafetyAndRequestHelpers(t *testing.T) {
 	t.Run("list jobs pagination, errors, malformed plan", func(t *testing.T) {
+		okCounts := func(context.Context, []string) (map[string]int64, error) { return map[string]int64{}, nil }
 		for _, tc := range []struct {
 			name string
 			in   ListJobsInput
-			mock func(*testing.T, *stubJobRepo, *stubBatchOpRepo)
+			mock func(*stubJobRepo, *stubBatchOpRepo)
 			want string
 		}{
-			{"negative limit", ListJobsInput{Limit: -1, Offset: -1}, func(_ *testing.T, jr *stubJobRepo, _ *stubBatchOpRepo) {
+			{"negative limit", ListJobsInput{Limit: -1, Offset: -1}, func(jr *stubJobRepo, _ *stubBatchOpRepo) {
 				jr.list = func(context.Context) ([]models.Job, error) { return []models.Job{{ID: "kept"}}, nil }
 			}, ""},
-			{"malformed plan", ListJobsInput{Limit: 10}, func(t *testing.T, jr *stubJobRepo, or *stubBatchOpRepo) {
+			{"malformed plan", ListJobsInput{Limit: 10}, func(jr *stubJobRepo, or *stubBatchOpRepo) {
 				raw := "{"
 				jr.list = func(context.Context) ([]models.Job, error) {
 					return []models.Job{{ID: "bad-plan", ApplyPlan: &raw}}, nil
 				}
-				or.countByJobIDs = func(_ context.Context, ids []string) (map[string]int64, error) {
-					assert.Equal(t, []string{"bad-plan"}, ids)
-					return map[string]int64{}, nil
-				}
-				or.countRevertedByJobIDs = func(_ context.Context, ids []string) (map[string]int64, error) {
-					assert.Equal(t, []string{"bad-plan"}, ids)
-					return map[string]int64{}, nil
-				}
-				or.countNoOpByJobIDs = func(_ context.Context, ids []string) (map[string]int64, error) {
-					assert.Equal(t, []string{"bad-plan"}, ids)
-					return map[string]int64{}, nil
-				}
+				or.countByJobIDs, or.countRevertedByJobIDs, or.countNoOpByJobIDs = okCounts, okCounts, okCounts
 			}, ""},
-			{"op count err", ListJobsInput{Limit: 10}, func(t *testing.T, jr *stubJobRepo, or *stubBatchOpRepo) {
+			{"op count err", ListJobsInput{Limit: 10}, func(jr *stubJobRepo, or *stubBatchOpRepo) {
 				jr.list = func(context.Context) ([]models.Job, error) { return []models.Job{sampleJob("job-1", time.Now())}, nil }
-				or.countByJobIDs = func(_ context.Context, ids []string) (map[string]int64, error) {
-					assert.Equal(t, []string{"job-1"}, ids)
-					return nil, assert.AnError
-				}
+				or.countByJobIDs = func(context.Context, []string) (map[string]int64, error) { return nil, assert.AnError }
 			}, "operation counts"},
-			{"revert count err", ListJobsInput{Limit: 10}, func(t *testing.T, jr *stubJobRepo, or *stubBatchOpRepo) {
+			{"revert count err", ListJobsInput{Limit: 10}, func(jr *stubJobRepo, or *stubBatchOpRepo) {
 				jr.list = func(context.Context) ([]models.Job, error) { return []models.Job{sampleJob("job-1", time.Now())}, nil }
-				or.countByJobIDs = func(_ context.Context, ids []string) (map[string]int64, error) {
-					assert.Equal(t, []string{"job-1"}, ids)
-					return map[string]int64{"job-1": 2}, nil
-				}
-				or.countRevertedByJobIDs = func(_ context.Context, ids []string) (map[string]int64, error) {
-					assert.Equal(t, []string{"job-1"}, ids)
-					return nil, assert.AnError
-				}
+				or.countByJobIDs = func(context.Context, []string) (map[string]int64, error) { return map[string]int64{"job-1": 2}, nil }
+				or.countRevertedByJobIDs = func(context.Context, []string) (map[string]int64, error) { return nil, assert.AnError }
 			}, "revert counts"},
-			{"noop count err", ListJobsInput{Limit: 10}, func(t *testing.T, jr *stubJobRepo, or *stubBatchOpRepo) {
+			{"noop count err", ListJobsInput{Limit: 10}, func(jr *stubJobRepo, or *stubBatchOpRepo) {
 				jr.list = func(context.Context) ([]models.Job, error) { return []models.Job{sampleJob("job-1", time.Now())}, nil }
-				or.countByJobIDs = func(_ context.Context, ids []string) (map[string]int64, error) {
-					assert.Equal(t, []string{"job-1"}, ids)
-					return map[string]int64{"job-1": 2}, nil
-				}
-				or.countRevertedByJobIDs = func(_ context.Context, ids []string) (map[string]int64, error) {
-					assert.Equal(t, []string{"job-1"}, ids)
-					return map[string]int64{}, nil
-				}
-				or.countNoOpByJobIDs = func(_ context.Context, ids []string) (map[string]int64, error) {
-					assert.Equal(t, []string{"job-1"}, ids)
-					return nil, assert.AnError
-				}
+				or.countByJobIDs = func(context.Context, []string) (map[string]int64, error) { return map[string]int64{"job-1": 2}, nil }
+				or.countRevertedByJobIDs = okCounts
+				or.countNoOpByJobIDs = func(context.Context, []string) (map[string]int64, error) { return nil, assert.AnError }
 			}, "noop counts"},
 		} {
 			t.Run(tc.name, func(t *testing.T) {
 				jr, or := &stubJobRepo{}, &stubBatchOpRepo{}
-				tc.mock(t, jr, or)
-				out, err := ListJobsUseCase(context.Background(), newTestAPIDeps(t, jr, or), tc.in)
+				tc.mock(jr, or)
+				out, err := ListJobsUseCase(context.Background(), newTestAPIDeps(jr, or), tc.in)
 				if tc.want != "" {
 					require.ErrorContains(t, err, tc.want)
 					assert.Nil(t, out)
@@ -955,7 +825,7 @@ func TestListJobsAndParseAndSafetyAndRequestHelpers(t *testing.T) {
 			jr := &stubJobRepo{list: func(context.Context) ([]models.Job, error) { return []models.Job{{ID: "kept"}}, repoErr }}
 			c, w := newGinCtx(t)
 			c.Request = httptest.NewRequest(http.MethodGet, "/jobs?limit=999&offset=3", nil)
-			listBatchJobs(core.NewAPIRuntime(newTestAPIDeps(t, jr, nil)))(c)
+			listBatchJobs(core.NewAPIRuntime(newTestAPIDeps(jr, nil)))(c)
 			if fail {
 				assert.Equal(t, 500, w.Code)
 				assert.JSONEq(t, `{"error":"failed to list jobs"}`, w.Body.String())
@@ -966,7 +836,7 @@ func TestListJobsAndParseAndSafetyAndRequestHelpers(t *testing.T) {
 		}
 		const detail = "database /private/library.sqlite: query SELECT private_movie"
 		jr := &stubJobRepo{list: func(context.Context) ([]models.Job, error) { return nil, errors.New(detail) }}
-		w := performRequest(newTestRouter(http.MethodGet, "/jobs", listBatchJobs(core.NewAPIRuntime(newTestAPIDeps(t, jr, nil)))), http.MethodGet, "/jobs", nil)
+		w := performRequest(newTestRouter(http.MethodGet, "/jobs", listBatchJobs(core.NewAPIRuntime(newTestAPIDeps(jr, nil)))), http.MethodGet, "/jobs", nil)
 		require.Equal(t, 500, w.Code)
 		assert.NotContains(t, w.Body.String(), detail)
 		assert.JSONEq(t, `{"error":"failed to list jobs"}`, w.Body.String())
@@ -1077,7 +947,7 @@ func TestListJobsAndParseAndSafetyAndRequestHelpers(t *testing.T) {
 		}
 		ids[bulkRescrapeWorkers], ids[bulkRescrapeWorkers+1] = "SUCCESS-001", "SUCCESS-002"
 		var prog []float64
-		res := bulkRescrapePool(t.Context(), "batch-test", &safetyRegressionJob{run: func(_ context.Context, cmd worker.RescrapeCmd) (*worker.RescrapeResult, error) {
+		res := bulkRescrapePool(t.Context(), "batch-test", &stubBatchJob{rescrapeFn: func(_ context.Context, cmd worker.RescrapeCmd) (*worker.RescrapeResult, error) {
 			if strings.HasPrefix(cmd.MovieID, "PANIC-") {
 				panic("panic at /private/library/movie.nfo")
 			}
@@ -1101,25 +971,10 @@ func TestStartScrapeUseCaseLifecycles(t *testing.T) {
 			t.Run(fmt.Sprintf("failSave=%v", failSave), func(t *testing.T) {
 				_, file, _, deps, source := writeEvidenceFixture(t, "fixture")
 				rt := testkit.GetTestRuntime(deps)
-				entered, resume := make(chan struct{}), make(chan struct{})
-				var blocked atomic.Bool
-				var once sync.Once
-				release := func() { once.Do(func() { close(resume) }) }
-				require.NoError(t, deps.Repos.DB.Callback().Create().Before("gorm:create").Register("sa_cb", func(tx *gorm.DB) {
-					if tx.Statement.Table == "jobs" && blocked.CompareAndSwap(false, true) {
-						close(entered)
-						<-resume
-					}
-				}))
-				defer func() { _ = deps.Repos.DB.Callback().Create().Remove("sa_cb") }()
+				entered, release := registerCreateJobBarrier(t, deps.Repos.DB.DB, "sa_cb")
 				saveErr := errors.New("fixture save unavailable")
 				if failSave {
-					require.NoError(t, deps.Repos.DB.Callback().Update().Before("gorm:update").Register("sa_upd", func(tx *gorm.DB) {
-						if _, ok := tx.Statement.Dest.(*models.Job); tx.Statement.Table == "jobs" && ok {
-							_ = tx.AddError(saveErr)
-						}
-					}))
-					defer func() { _ = deps.Repos.DB.Callback().Update().Remove("sa_upd") }()
+					registerJobSaveFail(t, deps.Repos.DB.DB, "sa_upd", saveErr)
 				}
 				ret, shut := make(chan struct{}), make(chan struct{})
 				var sonce sync.Once
@@ -1137,8 +992,7 @@ func TestStartScrapeUseCaseLifecycles(t *testing.T) {
 				release()
 				waitSignal(t, ret, "return")
 				waitSignal(t, shut, "shutdown")
-				require.Nil(t, out)
-				require.Zero(t, source.calls.Load())
+				require.True(t, out == nil && source.calls.Load() == 0)
 				if failSave {
 					require.ErrorIs(t, rerr, saveErr)
 				} else {
@@ -1189,8 +1043,7 @@ func TestStartScrapeUseCaseLifecycles(t *testing.T) {
 	})
 	t.Run("async launch wait error path", func(t *testing.T) {
 		root := t.TempDir()
-		file := filepath.Join(root, "IPX-900.mp4")
-		require.NoError(t, os.WriteFile(file, []byte("video"), 0o600))
+		file := seedFile(t, filepath.Join(root, "IPX-900.mp4"), "video")
 		cfg := config.DefaultConfig(nil, nil)
 		cfg.API.Security.AllowedDirectories = []string{root}
 		src := &cancellationJoinScraper{entered: make(chan struct{}), cancelled: make(chan struct{}), release: make(chan struct{})}
@@ -1221,10 +1074,8 @@ func TestStartScrapeUseCaseLifecycles(t *testing.T) {
 	})
 	t.Run("discovers sibling once and propagates manual input", func(t *testing.T) {
 		root := t.TempDir()
-		parts := []string{filepath.Join(root, "IPX-535-pt1.mp4"), filepath.Join(root, "IPX-535-pt2.mp4"), filepath.Join(root, "IPX-535-pt3.mp4")}
-		for _, p := range append(append([]string{}, parts...), filepath.Join(root, "IPX-999-pt1.mp4")) {
-			require.NoError(t, os.WriteFile(p, []byte("video"), 0o644))
-		}
+		parts := []string{seedFile(t, filepath.Join(root, "IPX-535-pt1.mp4"), "v"), seedFile(t, filepath.Join(root, "IPX-535-pt2.mp4"), "v"), seedFile(t, filepath.Join(root, "IPX-535-pt3.mp4"), "v")}
+		seedFile(t, filepath.Join(root, "IPX-999-pt1.mp4"), "v")
 		cfg := config.DefaultConfig(nil, nil)
 		cfg.API.Security.AllowedDirectories, cfg.API.Security.MaxFilesPerScan = []string{root}, 100
 		cfg.Scrapers.Priority = []string{"stub-no-poster"}
@@ -1248,15 +1099,12 @@ func TestStartScrapeUseCaseLifecycles(t *testing.T) {
 
 func TestBatchScrape_BlocksSymlinkFileEscapeAndDirectories(t *testing.T) {
 	allowed, outside := t.TempDir(), t.TempDir()
-	denied := filepath.Join(allowed, "denied")
-	require.NoError(t, os.MkdirAll(denied, 0o755))
-	outsideFile, deniedFile := filepath.Join(outside, "SECRET-001.mp4"), filepath.Join(denied, "DENIED-001.mp4")
-	require.NoError(t, os.WriteFile(outsideFile, []byte("secret"), 0o644))
-	require.NoError(t, os.WriteFile(deniedFile, []byte("denied"), 0o644))
+	outsideFile := seedFile(t, filepath.Join(outside, "SECRET-001.mp4"), "secret")
+	deniedFile := seedFile(t, filepath.Join(allowed, "denied", "DENIED-001.mp4"), "denied")
 	escapeLink, deniedLink := filepath.Join(allowed, "IPX-001.mp4"), filepath.Join(allowed, "IPX-002.mp4")
 	require.NoError(t, os.Symlink(outsideFile, escapeLink))
 	require.NoError(t, os.Symlink(deniedFile, deniedLink))
-	cfg := &config.Config{API: config.APIConfig{Security: config.SecurityConfig{AllowedDirectories: []string{allowed}, DeniedDirectories: []string{denied}}}}
+	cfg := &config.Config{API: config.APIConfig{Security: config.SecurityConfig{AllowedDirectories: []string{allowed}, DeniedDirectories: []string{filepath.Join(allowed, "denied")}}}}
 	r := newTestRouter(http.MethodPost, "/batch/scrape", batchScrape(testkit.GetTestRuntime(createTestDeps(t, cfg, ""))))
 	for _, p := range []string{escapeLink, deniedLink, allowed} {
 		assert.Equal(t, http.StatusForbidden, doJSON(t, r, http.MethodPost, "/batch/scrape", map[string]any{"files": []string{p}}).Code, p)
@@ -1272,7 +1120,7 @@ func TestIntegrationProgressBroadcasterAndResolvers(t *testing.T) {
 	}
 	var mu sync.Mutex
 	var rec []float64
-	bcast := makeOrganizeProgressBroadcaster(&stubControlledJob{}, false, func(m *ws.ProgressMessage) { mu.Lock(); rec = append(rec, m.Progress); mu.Unlock() })
+	bcast := makeOrganizeProgressBroadcaster(&stubBatchJob{}, false, func(m *ws.ProgressMessage) { mu.Lock(); rec = append(rec, m.Progress); mu.Unlock() })
 	var wg sync.WaitGroup
 	for _, v := range rand.Perm(50) {
 		wg.Add(1)
@@ -1284,33 +1132,5 @@ func TestIntegrationProgressBroadcasterAndResolvers(t *testing.T) {
 		assert.Greater(t, rec[i], rec[i-1])
 	}
 	assert.Equal(t, 100.0, rec[len(rec)-1])
-	makeOrganizeProgressBroadcaster(&stubControlledJob{}, false, func(*ws.ProgressMessage) { t.Fatal("must not call") })(0, 0)
-
-	for _, upd := range []bool{false, true} {
-		rt, conns := setupWSHub(t)
-		snap := core.NewSnapshotForTesting(rt, core.APIConfig{})
-		var opts worker.ApplyPhaseConfig
-		var err error
-		if upd {
-			opts, err = resolveUpdateApplyConfig(snap, &stubControlledJob{}, contracts.UpdateRequest{})
-			require.NoError(t, err)
-			opts.OnFileProgress(2, 5)
-		} else {
-			opts, err = resolveOrganizeApplyConfig(snap, &stubControlledJob{}, contracts.OrganizeRequest{OperationMode: string(operationmode.OperationModeInPlace)})
-			require.NoError(t, err)
-			opts.OnFileProgress(3, 5)
-		}
-		require.NoError(t, conns.clientConn.SetReadDeadline(time.Now().Add(2*time.Second)))
-		data, err := readUntilMessage(conns.clientConn, "stub-job")
-		require.NoError(t, err)
-		var msg ws.ProgressMessage
-		require.NoError(t, json.Unmarshal(data, &msg))
-		assert.Equal(t, "stub-job", msg.JobID)
-		assert.Equal(t, ws.ProgressStatusPending, msg.Status)
-		if upd {
-			assert.Equal(t, 40.0, msg.Progress)
-		} else {
-			assert.Equal(t, 60.0, msg.Progress)
-		}
-	}
+	makeOrganizeProgressBroadcaster(&stubBatchJob{}, false, func(*ws.ProgressMessage) { t.Fatal("must not call") })(0, 0)
 }

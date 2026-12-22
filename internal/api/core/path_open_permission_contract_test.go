@@ -18,12 +18,11 @@ func TestValidateAndOpenPathUnreadableDirectoryContract(t *testing.T) {
 	if os.Geteuid() == 0 {
 		t.Skip("requires unprivileged native directory read permissions")
 	}
-	for _, browse := range []bool{false, true} {
-		name := "scan"
-		if browse {
-			name = "browse"
-		}
-		t.Run(name, func(t *testing.T) {
+	for _, tc := range []struct {
+		name   string
+		browse bool
+	}{{"scan", false}, {"browse", true}} {
+		t.Run(tc.name, func(t *testing.T) {
 			root := t.TempDir()
 			dir := filepath.Join(root, "searchable-not-readable")
 			require.NoError(t, os.Mkdir(dir, 0700))
@@ -38,7 +37,7 @@ func TestValidateAndOpenPathUnreadableDirectoryContract(t *testing.T) {
 			}
 			cfg := &core.SecurityNarrowConfig{AllowedDirectories: []string{root}}
 			validate, open := core.ValidateScanPath, core.ValidateAndOpenPath
-			if browse {
+			if tc.browse {
 				cfg.AllowedDirectories = nil
 				validate, open = core.ValidateBrowsePath, core.ValidateAndOpenBrowsePath
 			}
