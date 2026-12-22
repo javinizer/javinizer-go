@@ -2,6 +2,7 @@ package worker
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"os"
 	"path/filepath"
@@ -15,6 +16,7 @@ import (
 	"github.com/javinizer/javinizer-go/internal/database"
 	"github.com/javinizer/javinizer-go/internal/eventlog"
 	"github.com/javinizer/javinizer-go/internal/models"
+	"github.com/javinizer/javinizer-go/internal/poster"
 	"github.com/javinizer/javinizer-go/internal/scrape"
 	"github.com/javinizer/javinizer-go/internal/worker/resultstore"
 	"github.com/javinizer/javinizer-go/internal/workflow"
@@ -427,3 +429,132 @@ func (r *stubCollisionRepo) CountOpenByMovieBatch(ctx context.Context, ids []str
 }
 
 type stubEventEmitter struct{ eventlog.EventEmitter }
+
+func mustReadStr(t *testing.T, fs afero.Fs, path string) string {
+	t.Helper()
+	b, err := afero.ReadFile(fs, path)
+	require.NoError(t, err)
+	return string(b)
+}
+
+func newSingleStore(path, resID, movieID string) resultstore.Store {
+	st := resultstore.New(1, []string{path})
+	seedFamilyResult(st, path, resID, movieID, "")
+	return st
+}
+
+func newMemEditor(st resultstore.Store, fs afero.Fs, jobID string) *PosterEditor {
+	pe := NewPosterEditor(st, nil)
+	pe.attachEnv(&posterEditEnv{fs: fs, tempDir: "/tmp", jobID: jobID})
+	return pe
+}
+
+func newFailTxEnv(fs afero.Fs, jobID string, err error) *posterEditEnv {
+	return &posterEditEnv{
+		fs: fs, tempDir: "/tmp", jobID: jobID,
+		committer: NewEditCommitter(failTransactor{err: err}, newKeyedMutexRegistry(), jobID, newKeyedMutexRegistry()),
+		envelope:  g2EmptyEnvelope,
+	}
+}
+
+func newExactFailFS(base afero.Fs, target string, statErr, removeErr error) *hookFS {
+	return &hookFS{
+		Fs: base,
+		stat: func(b afero.Fs, n string) (os.FileInfo, error) {
+			if statErr != nil && n == target {
+				return nil, statErr
+			}
+			return b.Stat(n)
+		},
+		remove: func(b afero.Fs, n string) error {
+			if removeErr != nil && n == target {
+				return removeErr
+			}
+			return b.Remove(n)
+		},
+	}
+}
+
+func waitPendingPhase(t *testing.T, job *BatchJob) {
+	t.Helper()
+	require.Eventually(t, func() bool {
+		job.admission.mu.Lock()
+		defer job.admission.mu.Unlock()
+		return job.admission.pendingPhase > 0
+	}, 2*time.Second, 5*time.Millisecond)
+}
+
+func seedFiles(t *testing.T, fs afero.Fs, dir string, files map[string]string) {
+	t.Helper()
+	for k, v := range files {
+		mustWriteFile(t, fs, filepath.Join(dir, k), v)
+	}
+}
+
+func g2JSON(v any) string { b, _ := json.Marshal(v); return string(b) }
+
+func mkPromoteJSON(id, url, resID string, prevRev uint64, oldSHA map[string]string) string {
+	return g2JSON(poster.PromoteWitness{PosterID: id, URL: url, ResultID: resID, PrevRevision: prevRev, OldSHA: oldSHA})
+}
+
+func mkRekeyJSON(oldID, newID, resID string) string {
+	return g2JSON(poster.RekeyWitness{OldID: oldID, NewID: newID, ResultID: resID})
+}
+
+func mkCropJSON(posterID, resID, stageID, url string) string {
+	return g2JSON(poster.CropWitness{PosterID: posterID, ResultID: resID, StageID: stageID, CroppedURL: url})
+}
+
+func mkEvictJSON(oldID, url, fp string) string {
+	return g2JSON(poster.EvictWitness{OldID: oldID, NewSourceURL: url, FilePath: fp})
+}
+
+func newWFJob(wf workflow.WorkflowInterface, status models.JobStatus, files ...string) *BatchJob {
+	j := newBatchJob(files)
+	j.Controller().SetWorkflow(wf)
+	j.lifecycle.Status = status
+	return j
+}
+
+func newWitnessCleaner(fs afero.Fs, repo database.JobRepositoryInterface) *TempDirCleaner {
+	return &TempDirCleaner{fs: fs, tempDir: "/tmp", jobRepo: repo}
+}
+
+func newStoreWithRes(path, rid, mid string, movie *models.Movie, prov *resultstore.ProvenanceData) resultstore.Store {
+	st := resultstore.New(1, []string{path})
+	st.UpdateFileResult(path, &resultstore.MovieResult{
+		ResultID: rid, Status: models.JobStatusCompleted, Movie: movie,
+		FileMatchInfo: models.FileMatchInfo{Path: path, MovieID: mid},
+	})
+	if prov != nil {
+		st.SetProvenance(path, prov)
+	}
+	return st
+}
+
+func wrapFSOrBase(fs afero.Fs, wrap func(afero.Fs) afero.Fs) afero.Fs {
+	if wrap != nil {
+		return wrap(fs)
+	}
+	return fs
+}
+
+func seedAndRunRescrape(t *testing.T, movieID string, files map[string]string, wf workflow.WorkflowInterface, gen poster.PosterGenerator) (*RescrapeResult, resultstore.Store, afero.Fs, string, error) {
+	t.Helper()
+	fs, jobID := afero.NewMemMapFs(), models.NewJobID()
+	dir := mkPosterDir(t, fs, "/tmp", jobID.String(), files)
+	st := newSingleStore("f1.mp4", "res-"+movieID, movieID)
+	res, err := NewRescrapePhase().Rescrape(context.Background(), rescrapePhaseInputs{WF: wf, ResultMap: st, JobID: jobID, Fs: fs, TempDir: "/tmp", PosterGen: gen}, RescrapeCmd{MovieID: movieID, FilePath: "f1.mp4"})
+	return res, st, fs, dir, err
+}
+
+func mustCheckExists(t *testing.T, fs afero.Fs, path string, want bool) {
+	t.Helper()
+	_, err := fs.Stat(path)
+	require.Equal(t, want, err == nil, path)
+}
+
+func mustEqualBody(t *testing.T, fs afero.Fs, path, want string) {
+	t.Helper()
+	require.Equal(t, want, mustReadStr(t, fs, path), path)
+}

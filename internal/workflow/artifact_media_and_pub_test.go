@@ -3,8 +3,6 @@ package workflow
 import (
 	"context"
 	"errors"
-	"net/http"
-	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -44,17 +42,8 @@ func g3MatchPins(t *testing.T, fs afero.Fs, pins map[string]artifactSourceIdenti
 		g3MatchPin(t, fs, p, id)
 	}
 }
-func g3Stat(t *testing.T, fs afero.Fs, p string) os.FileInfo {
-	i, err := fs.Stat(p)
-	require.NoError(t, err, p)
-	_ = os.SameFile(i, i)
-	return i
-}
-func g3Lstat(t *testing.T, p string) os.FileInfo {
-	i, err := os.Lstat(p)
-	require.NoError(t, err, p)
-	return i
-}
+func g3Stat(t *testing.T, fs afero.Fs, p string) os.FileInfo { return g4Stat(t, fs, p) }
+func g3Lstat(t *testing.T, p string) os.FileInfo             { return g4Ok(os.Lstat(p)) }
 func g3Same(t *testing.T, fs afero.Fs, p string, ref os.FileInfo) {
 	require.True(t, os.SameFile(ref, g3Stat(t, fs, p)), p)
 }
@@ -75,9 +64,7 @@ func g3Body(t *testing.T, fs afero.Fs, want map[string]string) {
 }
 func g3Eq(t *testing.T, fs afero.Fs, p, want string) { require.Equal(t, want, wfRead(t, fs, p), p) }
 func g3RevertRepo(t *testing.T, fs afero.Fs, repo database.BatchFileOperationRepositoryInterface, jobID string) *history.RevertBatchResult {
-	res, err := history.NewReverter(fs, repo).RevertBatch(t.Context(), jobID)
-	require.NoError(t, err)
-	return res
+	return g4Revert(t, fs, repo, jobID)
 }
 func g3NoOwnLedger(t *testing.T, l models.GeneratedFilesJSON) {
 	require.True(t, len(l.Replacements)+len(l.MoveBack)+len(l.Delete)+len(l.PlannedDeletes) == 0)
@@ -1052,9 +1039,7 @@ func TestDeferredDuplicateSubtitleEndpoints(t *testing.T) {
 		fs, root := afero.NewOsFs(), t.TempDir()
 		dir, b := filepath.Join(root, "incoming"), "PR260-"+strings.ToUpper(slug)
 		src, s1, s2, mp, oth := filepath.Join(dir, b+".mp4"), filepath.Join(dir, b+".en.srt"), filepath.Join(dir, b+".eng.srt"), filepath.Join(dir, b+"-cd2.mp4"), filepath.Join(dir, "do-not-touch.txt")
-		for p, v := range map[string]string{src: "video", s1: "first", s2: "second", mp: "part", oth: "other"} {
-			wfWrite(t, fs, p, v)
-		}
+		g4WriteAll(t, fs, map[string]string{src: "video", s1: "first", s2: "second", mp: "part", oth: "other"})
 		return fs, root, src, s1, s2, mp, oth, models.FileMatchInfo{Path: src, Name: filepath.Base(src), Extension: ".mp4"}
 	}
 	base, root, src, _, _, _, _, match := dup("copy-dup")
@@ -1217,8 +1202,7 @@ func reopenPublicationRecoveryDB(t *testing.T, env *copyIntentE2EEnv) {
 	}
 	require.NotEmpty(t, file)
 	require.NoError(t, env.db.Close())
-	fresh, err := database.New(&database.Config{Type: "sqlite", DSN: file, LogLevel: "error"})
-	require.NoError(t, err)
+	fresh := g4OpenSQLite(t, file)
 	t.Cleanup(func() { _ = fresh.Close() })
 	env.db, env.repo = fresh, database.NewBatchFileOperationRepository(fresh)
 }
@@ -1333,12 +1317,7 @@ func g3RunResidentPubFailure(t *testing.T, opts g3ResPubOpts) {
 			return env.fs.Remove(p)
 		},
 	}}
-	poster := pr260PosterBytes(t)
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
-		w.Header().Set("Content-Type", "image/jpeg")
-		_, _ = w.Write(poster)
-	}))
-	defer srv.Close()
+	srv := newTestPosterServer(t, pr260PosterBytes(t))
 	env.movie.Poster.PosterURL = srv.URL + "/poster.jpg"
 	orch := pr260RealApply(fs, &env.movie, organizer.MediaFormatConfig{PosterFormat: "poster.jpg"}, srv.Client(), true)
 	orch.revertLog, orch.organizer = env.orch.revertLog, g3NewOrg(t, fs, "<ID>", "<ID>", operationmode.OperationModeOrganize, true, false)

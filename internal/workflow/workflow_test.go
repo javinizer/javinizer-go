@@ -402,11 +402,7 @@ func TestDefaultArtifactSweepSecretKey_ColdStartConcurrencyAndPublishError(t *te
 func TestApplyPosterRecropAndForceRefreshOwnership(t *testing.T) {
 	var src bytes.Buffer
 	require.NoError(t, jpeg.Encode(&src, image.NewRGBA(image.Rect(0, 0, 100, 60)), nil))
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
-		w.Header().Set("Content-Type", "image/jpeg")
-		_, _ = w.Write(src.Bytes())
-	}))
-	defer srv.Close()
+	srv := newTestPosterServer(t, src.Bytes())
 	matchFP := assetidentity.FromBytes(src.Bytes()).Fingerprint
 	for _, fp := range []string{"", assetidentity.FromBytes([]byte("different")).Fingerprint, matchFP} {
 		root, fs := t.TempDir(), afero.NewMemMapFs()
@@ -1269,11 +1265,7 @@ func g4PR260Seed(t *testing.T, db *database.DB) (models.Movie, models.CreditColl
 
 func TestPR260RealArtifactFencedModes(t *testing.T) {
 	poster := pr260PosterBytes(t)
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
-		w.Header().Set("Content-Type", "image/jpeg")
-		_, _ = w.Write(poster)
-	}))
-	defer srv.Close()
+	srv := newTestPosterServer(t, poster)
 	media := organizer.MediaFormatConfig{PosterFormat: "<ACTRESS>-poster.jpg"}
 	assertComplete := func(t *testing.T, fs afero.Fs, res *ApplyResult, finalRoot, title string) {
 		require.True(t, res != nil && res.NFOPath != "" && len(res.DownloadPaths) > 0)
@@ -1424,12 +1416,7 @@ func TestPR260InterleavingDeletionAndStagingEdges(t *testing.T) {
 		src := "/incoming/PR260-ARTIFACT.mp4"
 		wfWrite(t, fs, src, "video")
 		match := models.FileMatchInfo{Path: src, Name: filepath.Base(src), Extension: ".mp4", MovieID: mv.ID}
-		media, poster := organizer.MediaFormatConfig{PosterFormat: "<ACTRESS>-poster.jpg"}, pr260PosterBytes(t)
-		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
-			w.Header().Set("Content-Type", "image/jpeg")
-			_, _ = w.Write(poster)
-		}))
-		defer srv.Close()
+		media, srv := organizer.MediaFormatConfig{PosterFormat: "<ACTRESS>-poster.jpg"}, newTestPosterServer(t, pr260PosterBytes(t))
 		mv.Poster.PosterURL = srv.URL + "/poster.jpg"
 		eng := template.NewEngine()
 		oldDir := g4Ok(organizer.NewOrganizer(fs, &organizer.Config{MediaFormatConfig: media, FolderFormat: "<ACTRESS>", FileFormat: "<ID>", RenameFile: true, OperationMode: operationmode.OperationModeOrganize}, eng, nil).PlanOrganize(context.Background(), organizer.OrganizeCmd{Match: match, Movie: &mv, DestDir: "/library", MoveFiles: true})).TargetDir

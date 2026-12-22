@@ -148,28 +148,21 @@ func TestAdmissionBarrierContracts(t *testing.T) {
 
 func TestAdmissionRescrapeApplyAndTempDirCleanup(t *testing.T) {
 	ctx := context.Background()
-	st := resultstore.New(1, []string{"/f/c.mp4"})
-	seedFamilyResult(st, "/f/c.mp4", "res-c", "CR-1", "")
+	st := newSingleStore("/f/c.mp4", "res-c", "CR-1")
 	cur, _ := st.GetMovieResult("/f/c.mp4")
 	in := &resultstore.MovieResult{ResultID: "res-c", Status: models.JobStatusCompleted, Movie: &models.Movie{ID: "CR-1"}, FileMatchInfo: models.FileMatchInfo{Path: "/f/c.mp4", MovieID: "CR-1"}}
 	out, err := (&rescrapePhase{}).CompleteRescrape(rescrapePhaseInputs{ResultMap: st, Lifecycle: &JobLifecycle{Status: models.JobStatusCompleted, done: make(chan struct{})}}, "/f/c.mp4", in, cur.Revision, "CR-1", "CR-1", &resultstore.ProvenanceData{FieldSources: map[string]string{"studio": "dmm"}})
 	require.NoError(t, err)
 	assert.True(t, out.Status == models.RescrapeStatusSuccess && st.GetProvenance("/f/c.mp4").FieldSources["studio"] == "dmm")
 
-	job := newBatchJob([]string{"/f/a.mp4"})
-	job.Controller().SetWorkflow(noopWorkflow{})
-	job.lifecycle.Status = models.JobStatusCompleted
+	job := newWFJob(noopWorkflow{}, models.JobStatusCompleted, "/f/a.mp4")
 	persists := 0
 	job.deps.PersistFn = func() error { persists++; return nil }
 	rel, _ := job.admission.AdmitShared()
 	aCtx, aCan := context.WithCancel(ctx)
 	done := make(chan error, 1)
 	go func() { done <- job.Controller().StartApply(aCtx, ApplyPhaseConfig{}) }()
-	assert.Eventually(t, func() bool {
-		job.admission.mu.Lock()
-		defer job.admission.mu.Unlock()
-		return job.admission.pendingPhase == 1
-	}, 2*time.Second, 5*time.Millisecond)
+	waitPendingPhase(t, job)
 	aCan()
 	require.NoError(t, <-done)
 	assert.True(t, job.lifecycle.GetJobStatus() == models.JobStatusCancelled && job.lifecycle.CurrentPhase() == "" && persists >= 1)
@@ -384,15 +377,11 @@ func TestPromoteWitnessFencing(t *testing.T) {
 	require.NoError(t, fs.MkdirAll(dir, 0o755))
 	pe.attachEnv(&posterEditEnv{fs: fs, tempDir: "/tmp", jobID: "JOB-9"})
 	assert.False(t, pe.family().isPromoteWitnessUnresolved("PI-1") || pe.family().isPromoteWitnessUnresolved(""))
-	peErr := newEditorForStore(resultstore.New(1, []string{"/f/a.mp4"}))
-	peErr.attachEnv(&posterEditEnv{fs: newOpenFailSuffixFS(fs, dir, "open wedged"), tempDir: "/tmp", jobID: "JOB-9"})
-	assert.True(t, peErr.family().isPromoteWitnessUnresolved("PI-1"))
+	assert.True(t, newMemEditor(resultstore.New(1, []string{"/f/a.mp4"}), newOpenFailSuffixFS(fs, dir, "open wedged"), "JOB-9").family().isPromoteWitnessUnresolved("PI-1"))
 	for _, wf := range []struct{ file, body string }{
 		{".promote-PI-1.json", `{}`}, {".crop-PI-1.crop-x.json", `{"poster_id":"PI-1"}`}, {".rekey-PI-1.json", `{"old_id":"PI-1"}`},
 	} {
-		p := newEditorForStore(resultstore.New(1, []string{"/f/a.mp4"}))
-		p.attachEnv(&posterEditEnv{fs: mkMemFS(t, map[string]string{filepath.Join(dir, wf.file): wf.body}), tempDir: "/tmp", jobID: "JOB-9"})
-		assert.True(t, p.family().isPromoteWitnessUnresolved("PI-1"))
+		assert.True(t, newMemEditor(resultstore.New(1, []string{"/f/a.mp4"}), mkMemFS(t, map[string]string{filepath.Join(dir, wf.file): wf.body}), "JOB-9").family().isPromoteWitnessUnresolved("PI-1"))
 	}
 
 	for _, failApply := range []bool{false, true} {
@@ -432,9 +421,8 @@ func TestPromoteWitnessFencing(t *testing.T) {
 
 func TestStartApplyGenerationFence(t *testing.T) {
 	mkJob := func(gen uint64, st models.JobStatus) *BatchJob {
-		j := newBatchJob(nil)
-		j.Controller().SetWorkflow(&stubApplyWorkflow{})
-		j.lifecycle.Status, j.lifecycle.applyGeneration = st, gen
+		j := newWFJob(&stubApplyWorkflow{}, st)
+		j.lifecycle.applyGeneration = gen
 		return j
 	}
 	for _, status := range []models.JobStatus{models.JobStatusCompleted, models.JobStatusRunning} {
@@ -606,11 +594,7 @@ func TestStartApplyGenerationFence(t *testing.T) {
 		rc := make(chan error, 1)
 		go func() { rc <- jc.Controller().StartApply(ctx, ApplyPhaseConfig{ApplyGenerationRef: &rec}) }()
 		if queued {
-			require.Eventually(t, func() bool {
-				jc.admission.mu.Lock()
-				defer jc.admission.mu.Unlock()
-				return jc.admission.pendingPhase == 1
-			}, 3*time.Second, time.Millisecond)
+			waitPendingPhase(t, jc)
 			if kind == "queued-cancel" {
 				jc.lifecycle.Cancel()
 			} else {
@@ -632,13 +616,12 @@ func TestInterpretSkippedVideoFencing(t *testing.T) {
 		f := g1NewSkippedFenceFixture(t)
 		before, prov := f.store.CloneResults(), f.store.GetProvenance(g1SkippedFencePath)
 		fs, dir := witnessFixture(t)
-		w, _ := json.Marshal(poster.PromoteWitness{PosterID: f.movie.ID, URL: f.movie.Poster.PosterURL, ResultID: before[g1SkippedFencePath].ResultID, PrevRevision: before[g1SkippedFencePath].Revision, OldSHA: map[string]string{"crop": poster.SHA256Hex([]byte("old"))}})
-		mustWriteFile(t, fs, filepath.Join(dir, ".promote-"+f.movie.ID+".json"), string(w))
-		mustWriteFile(t, fs, filepath.Join(dir, f.movie.ID+".jpg"), "uncommitted")
-		mustWriteFile(t, fs, filepath.Join(dir, f.movie.ID+".jpg.bak"), "old")
-		ed := newEditorForStore(f.store)
-		ed.attachEnv(&posterEditEnv{fs: fs, tempDir: "/tmp", jobID: "JOB-W1"})
-		f.inputs.Family = ed.family()
+		seedFiles(t, fs, dir, map[string]string{
+			".promote-" + f.movie.ID + ".json": mkPromoteJSON(f.movie.ID, f.movie.Poster.PosterURL, before[g1SkippedFencePath].ResultID, before[g1SkippedFencePath].Revision, map[string]string{"crop": poster.SHA256Hex([]byte("old"))}),
+			f.movie.ID + ".jpg":                "uncommitted",
+			f.movie.ID + ".jpg.bak":            "old",
+		})
+		f.inputs.Family = newMemEditor(f.store, fs, "JOB-W1").family()
 		upd := &g1SkippedFenceUpdater{Store: f.store}
 		f.inputs.Updater = upd
 		if !withCB {
@@ -647,15 +630,8 @@ func TestInterpretSkippedVideoFencing(t *testing.T) {
 		f.assertFenced(t, f.run(t), before, prov)
 		require.Zero(t, upd.atomicCalls)
 		raw, _ := json.Marshal(f.store.CloneResults())
-		repo := &hookJobRepo{
-			findByIDFn: func(_ context.Context, id string) (*models.Job, error) {
-				assert.Equal(t, "JOB-W1", id)
-				return &models.Job{Results: string(raw)}, nil
-			},
-		}
-		n, err := (&TempDirCleaner{fs: fs, tempDir: "/tmp", jobRepo: repo}).ReconcileRekeyWitnesses(t.Context())
-		got, _ := afero.ReadFile(fs, filepath.Join(dir, f.movie.ID+".jpg"))
-		require.True(t, err == nil && n == 1 && string(got) == "old")
+		n, err := newWitnessCleaner(fs, g2RepoRow(&models.Job{Results: string(raw)}, nil)).ReconcileRekeyWitnesses(t.Context())
+		require.True(t, err == nil && n == 1 && mustReadStr(t, fs, filepath.Join(dir, f.movie.ID+".jpg")) == "old")
 	}
 
 	for _, cbOnly := range []bool{false, true} {
@@ -858,28 +834,17 @@ func g2WitnessLifecycle(t *testing.T, movieID string, files map[string]string) (
 	t.Helper()
 	fs, jobID := afero.NewMemMapFs(), models.NewJobID()
 	dir := mkPosterDir(t, fs, "/tmp", jobID.String(), files)
-	store := resultstore.New(1, []string{"/f/a.mp4"})
-	seedFamilyResult(store, "/f/a.mp4", "res-a", movieID, "")
+	store := newSingleStore("/f/a.mp4", "res-a", movieID)
 	return fs, jobID, dir, store, rescrapeLifecycleShim(jobID, fs, store)
 }
 
 func TestRescrapeWitnessFencing(t *testing.T) {
 	var cfe *EditAdmissionConflictError
-	fs, jobID := afero.NewMemMapFs(), models.NewJobID()
-	dir := mkPosterDir(t, fs, "/tmp", jobID.String(), map[string]string{".promote-ABC-001.json": "{}", "ABC-001.jpg": "canon"})
-	store := resultstore.New(1, []string{"f1.mp4"})
-	seedFamilyResult(store, "f1.mp4", "res-1", "ABC-001", "")
-	res, err := NewRescrapePhase().Rescrape(context.Background(), rescrapePhaseInputs{
-		WF:        &stubRescrapeWorkflow{scrapeResult: &scrape.ScrapeResult{Movie: &models.Movie{ID: "ABC-001"}, Status: scrape.StatusCompleted}},
-		ResultMap: store, JobID: jobID, Fs: fs, TempDir: "/tmp",
-	}, RescrapeCmd{MovieID: "ABC-001", FilePath: "f1.mp4"})
+	_, _, fs, dir, err := seedAndRunRescrape(t, "ABC-001", map[string]string{".promote-ABC-001.json": "{}", "ABC-001.jpg": "canon"}, &stubRescrapeWorkflow{scrapeResult: &scrape.ScrapeResult{Movie: &models.Movie{ID: "ABC-001"}, Status: scrape.StatusCompleted}}, nil)
 	require.ErrorAs(t, err, &cfe)
-	assert.Nil(t, res)
-	b, _ := afero.ReadFile(fs, filepath.Join(dir, "ABC-001.jpg"))
-	assert.Equal(t, "canon", string(b))
+	mustEqualBody(t, fs, filepath.Join(dir, "ABC-001.jpg"), "canon")
 
-	st2 := resultstore.New(1, []string{"/f/a.mp4"})
-	seedFamilyResult(st2, "/f/a.mp4", "res-1", "CAN-1", "")
+	st2 := newSingleStore("/f/a.mp4", "res-1", "CAN-1")
 	mkPosterDir(t, fs, "/tmp", "JOB-RS", map[string]string{".promote-CAN-1.json": "{}"})
 	fam := newMovieFamily(st2, newKeyedMutexRegistry(), fs, "/tmp", "JOB-RS")
 	cur, _ := st2.GetMovieResult("/f/a.mp4")
@@ -909,8 +874,7 @@ func TestRescrapeWitnessFencing(t *testing.T) {
 		return nil, &resultstore.MovieResult{Movie: &models.Movie{ID: "FNC-1"}}, &EditAdmissionConflictError{Message: "poster FNC-1 promote witness unresolved"}
 	})
 	require.Error(t, err)
-	b, _ = afero.ReadFile(fs3, filepath.Join(dir3, "FNC-1.jpg"))
-	assert.Equal(t, "gen-bytes", string(b))
+	mustEqualBody(t, fs3, filepath.Join(dir3, "FNC-1.jpg"), "gen-bytes")
 	mustStatOK(t, fs3, parked.cropBak)
 }
 
@@ -1083,8 +1047,7 @@ func (c *g2FlipErrCtx) Err() error {
 func TestRescrapePosterBackupTeardownAndParkGuards(t *testing.T) {
 	fs, jobID := afero.NewMemMapFs(), models.NewJobID()
 	pdir := mkPosterDir(t, fs, "/tmp", jobID.String(), nil)
-	st := resultstore.New(1, []string{"f1.mp4"})
-	seedFamilyResult(st, "f1.mp4", "res-1", "GEN-9", "")
+	st := newSingleStore("f1.mp4", "res-1", "GEN-9")
 	_, err := NewRescrapePhase().Rescrape(context.Background(), rescrapePhaseInputs{
 		WF:        &stubRescrapeWorkflow{scrapeResult: &scrape.ScrapeResult{Movie: &models.Movie{ID: "GEN-9"}, Status: scrape.StatusCompleted}},
 		ResultMap: st, JobID: jobID, Fs: fs, TempDir: "/tmp",
@@ -1145,8 +1108,7 @@ func TestRescrapePosterBackupTeardownAndParkGuards(t *testing.T) {
 	assert.Nil(t, teardown)
 
 	reg := newKeyedMutexRegistry()
-	pst := resultstore.New(1, []string{"f1.mp4"})
-	seedFamilyResult(pst, "f1.mp4", "res-1", "PAN-1", "")
+	pst := newSingleStore("f1.mp4", "res-1", "PAN-1")
 	memFS, jidP := afero.NewMemMapFs(), models.NewJobID()
 	assert.Panics(t, func() {
 		_, _ = NewRescrapePhase().Rescrape(context.Background(), rescrapePhaseInputs{
@@ -1241,8 +1203,7 @@ func TestOwnershipAndUsagePredicates(t *testing.T) {
 	st := resultstore.New(1, []string{"/f/x.mp4"})
 	st.UpdateFileResult("/f/x.mp4", &resultstore.MovieResult{ResultID: "res-x", Status: models.JobStatusCompleted, FileMatchInfo: models.FileMatchInfo{Path: "/f/x.mp4", MovieID: "AL-1"}})
 	assert.True(t, anyResultUsesMovieID(st, "AL-1") && !anyResultUsesMovieID(st, "UNRELATED-1"))
-	st2 := resultstore.New(1, []string{"/f/x.mp4"})
-	seedFamilyResult(st2, "/f/x.mp4", "res-x", "PI-1", "")
+	st2 := newSingleStore("/f/x.mp4", "res-x", "PI-1")
 	assert.True(t, anyResultUsesMovieID(g2NilEntryAccessor{st2}, "PI-1") && !anyResultUsesMovieID(g2NilEntryAccessor{st2}, "OTHER-1"))
 
 	fs, jobID := afero.NewMemMapFs(), models.NewJobID()
@@ -1299,8 +1260,6 @@ func witnessJobRowPosterRev(t *testing.T, posterURL string, rev uint64) *models.
 	return jobRowWithResult(t, "/f/a.mp4", "res-1", "PI-1", rev, models.PosterState{PosterURL: posterURL})
 }
 
-func g2JSON(v any) string { b, _ := json.Marshal(v); return string(b) }
-
 func g2CorruptRow(t *testing.T, jobID string) *models.Job {
 	t.Helper()
 	j, err := jobpersist.Encode(jobpersist.Snapshot{ID: jobID, Status: models.JobStatusCompleted, Files: []string{"/f/a.mp4"}})
@@ -1344,32 +1303,26 @@ func TestReconcileRekeyWitnesses_Matrix(t *testing.T) {
 		wantExist []string
 		wantGone  []string
 	}{
-		{"pre-commit reverses", map[string]string{"NEW-9-full.jpg": "full", "NEW-9.jpg": "crop", ".rekey-OLD-9.json": g2JSON(poster.RekeyWitness{OldID: "OLD-9", NewID: "NEW-9"})}, witnessJobRowRev(t, "OLD-9", 0), nil, nil, 2, []string{"OLD-9-full.jpg", "OLD-9.jpg"}, []string{".rekey-OLD-9.json"}},
-		{"committed keeps", map[string]string{"NEW-9.jpg": "crop", ".rekey-OLD-9.json": g2JSON(poster.RekeyWitness{OldID: "OLD-9", NewID: "NEW-9"})}, witnessJobRowRev(t, "NEW-9", 1), nil, nil, 0, []string{"NEW-9.jpg"}, []string{".rekey-OLD-9.json"}},
-		{"case-only crash reverses", map[string]string{"ABC-123.jpg": "crop", ".rekey-abc-123.json": g2JSON(poster.RekeyWitness{OldID: "abc-123", NewID: "ABC-123"})}, witnessJobRowRev(t, "abc-123", 0), nil, nil, 1, []string{"abc-123.jpg"}, []string{".rekey-abc-123.json"}},
-		{"orphaned job untouched", map[string]string{"NEW-9.jpg": "crop", ".rekey-OLD-9.json": g2JSON(poster.RekeyWitness{OldID: "OLD-9", NewID: "NEW-9"})}, nil, database.ErrNotFound, nil, 0, []string{".rekey-OLD-9.json"}, nil},
+		{"pre-commit reverses", map[string]string{"NEW-9-full.jpg": "full", "NEW-9.jpg": "crop", ".rekey-OLD-9.json": mkRekeyJSON("OLD-9", "NEW-9", "")}, witnessJobRowRev(t, "OLD-9", 0), nil, nil, 2, []string{"OLD-9-full.jpg", "OLD-9.jpg"}, []string{".rekey-OLD-9.json"}},
+		{"committed keeps", map[string]string{"NEW-9.jpg": "crop", ".rekey-OLD-9.json": mkRekeyJSON("OLD-9", "NEW-9", "")}, witnessJobRowRev(t, "NEW-9", 1), nil, nil, 0, []string{"NEW-9.jpg"}, []string{".rekey-OLD-9.json"}},
+		{"case-only crash reverses", map[string]string{"ABC-123.jpg": "crop", ".rekey-abc-123.json": mkRekeyJSON("abc-123", "ABC-123", "")}, witnessJobRowRev(t, "abc-123", 0), nil, nil, 1, []string{"abc-123.jpg"}, []string{".rekey-abc-123.json"}},
+		{"orphaned job untouched", map[string]string{"NEW-9.jpg": "crop", ".rekey-OLD-9.json": mkRekeyJSON("OLD-9", "NEW-9", "")}, nil, database.ErrNotFound, nil, 0, []string{".rekey-OLD-9.json"}, nil},
 		{"corrupt witness skipped", map[string]string{".rekey-OLD-9.json": "{not json"}, nil, nil, nil, 0, []string{".rekey-OLD-9.json"}, nil},
-		{"case-folded sibling reverses", map[string]string{"ABC-123.jpg": "new", "ABC-123.jpg.bak": "old", ".rekey-abc-123.json": g2JSON(poster.RekeyWitness{OldID: "abc-123", NewID: "ABC-123"})}, sibRow, nil, nil, 1, []string{"abc-123.jpg"}, []string{".rekey-abc-123.json"}},
-		{"reversal failure retains", map[string]string{"NEW-9.jpg": "crop", ".rekey-OLD-9.json": g2JSON(poster.RekeyWitness{OldID: "OLD-9", NewID: "NEW-9"})}, witnessJobRowRev(t, "OLD-9", 0), nil, func(b afero.Fs) afero.Fs { return newRenameFailAllFS(b, "rn") }, 0, []string{".rekey-OLD-9.json"}, nil},
-		{"skips nil rows", map[string]string{".rekey-nil.json": g2JSON(poster.RekeyWitness{OldID: "OLD-N", NewID: "NEW-N"})}, nilRow, nil, nil, 0, nil, []string{".rekey-nil.json"}},
-		{"pinned result ignores sibling", map[string]string{"NEW-9-full.jpg": "nf", "NEW-9.jpg": "nc", "OLD-9.jpg": "oc", ".rekey-OLD-9.json": g2JSON(poster.RekeyWitness{OldID: "OLD-9", NewID: "NEW-9", ResultID: "res-a"})}, pinEnv, nil, nil, 0, []string{"NEW-9.jpg"}, []string{".rekey-OLD-9.json"}},
-		{"decode failure keeps witness", map[string]string{"NEW-9-full.jpg": "f", "NEW-9.jpg": "c", ".rekey-OLD-9.json": g2JSON(poster.RekeyWitness{OldID: "OLD-9", NewID: "NEW-9"})}, g2CorruptRow(t, "JOB-W1"), nil, nil, 0, []string{"NEW-9-full.jpg", ".rekey-OLD-9.json"}, nil},
-		{"unsafe rekey ID kept", map[string]string{".rekey-x1.json": g2JSON(poster.RekeyWitness{OldID: "../evil", NewID: "NEW-1"})}, nil, nil, nil, 0, []string{".rekey-x1.json"}, nil},
+		{"case-folded sibling reverses", map[string]string{"ABC-123.jpg": "new", "ABC-123.jpg.bak": "old", ".rekey-abc-123.json": mkRekeyJSON("abc-123", "ABC-123", "")}, sibRow, nil, nil, 1, []string{"abc-123.jpg"}, []string{".rekey-abc-123.json"}},
+		{"reversal failure retains", map[string]string{"NEW-9.jpg": "crop", ".rekey-OLD-9.json": mkRekeyJSON("OLD-9", "NEW-9", "")}, witnessJobRowRev(t, "OLD-9", 0), nil, func(b afero.Fs) afero.Fs { return newRenameFailAllFS(b, "rn") }, 0, []string{".rekey-OLD-9.json"}, nil},
+		{"skips nil rows", map[string]string{".rekey-nil.json": mkRekeyJSON("OLD-N", "NEW-N", "")}, nilRow, nil, nil, 0, nil, []string{".rekey-nil.json"}},
+		{"pinned result ignores sibling", map[string]string{"NEW-9-full.jpg": "nf", "NEW-9.jpg": "nc", "OLD-9.jpg": "oc", ".rekey-OLD-9.json": mkRekeyJSON("OLD-9", "NEW-9", "res-a")}, pinEnv, nil, nil, 0, []string{"NEW-9.jpg"}, []string{".rekey-OLD-9.json"}},
+		{"decode failure keeps witness", map[string]string{"NEW-9-full.jpg": "f", "NEW-9.jpg": "c", ".rekey-OLD-9.json": mkRekeyJSON("OLD-9", "NEW-9", "")}, g2CorruptRow(t, "JOB-W1"), nil, nil, 0, []string{"NEW-9-full.jpg", ".rekey-OLD-9.json"}, nil},
+		{"unsafe rekey ID kept", map[string]string{".rekey-x1.json": mkRekeyJSON("../evil", "NEW-1", "")}, nil, nil, nil, 0, []string{".rekey-x1.json"}, nil},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			fs, dir := witnessFixture(t)
-			for k, v := range tc.files {
-				mustWriteFile(t, fs, filepath.Join(dir, k), v)
-			}
-			useFS := fs
-			if tc.wrap != nil {
-				useFS = tc.wrap(fs)
-			}
+			seedFiles(t, fs, dir, tc.files)
 			var repo database.JobRepositoryInterface = g2RepoRow(tc.row, tc.rowErr)
 			if tc.name == "corrupt witness skipped" || tc.name == "unsafe rekey ID kept" {
 				repo = &hookJobRepo{}
 			}
-			n, rerr := (&TempDirCleaner{fs: useFS, tempDir: "/tmp", jobRepo: repo}).ReconcileRekeyWitnesses(ctx)
+			n, rerr := newWitnessCleaner(wrapFSOrBase(fs, tc.wrap), repo).ReconcileRekeyWitnesses(ctx)
 			require.NoError(t, rerr)
 			assert.Equal(t, tc.wantN, n)
 			for _, p := range tc.wantExist {
@@ -1383,15 +1336,13 @@ func TestReconcileRekeyWitnesses_Matrix(t *testing.T) {
 
 	t.Run("NewJobStore reconciles witnesses at startup and clean rekey sweeps witness", func(t *testing.T) {
 		fs := afero.NewMemMapFs()
-		dir := mkPosterDir(t, fs, "/tmp", "JOB-W2", map[string]string{"NEW-22.jpg": "crop", ".rekey-OLD-22.json": g2JSON(poster.RekeyWitness{OldID: "OLD-22", NewID: "NEW-22"})})
+		dir := mkPosterDir(t, fs, "/tmp", "JOB-W2", map[string]string{"NEW-22.jpg": "crop", ".rekey-OLD-22.json": mkRekeyJSON("OLD-22", "NEW-22", "")})
 		require.NotNil(t, NewJobStore(g2RepoRow(witnessJobRowRev(t, "OLD-22", 0), nil), nil, nil, "/tmp", nil, fs))
 		mustStatOK(t, fs, filepath.Join(dir, "OLD-22.jpg"))
 		mustNotExist(t, fs, filepath.Join(dir, ".rekey-OLD-22.json"))
 
 		st, fs2, dir2 := familyRelocationSetup(t)
-		pe := newEditorForStore(st)
-		pe.attachEnv(&posterEditEnv{fs: fs2, tempDir: "/tmp", jobID: "JOB-9"})
-		require.NoError(t, (&LockedMovieOps{pe: pe, movieID: "SSNI-R1"}).UpdateMovieFamily(ctx, &models.Movie{ID: "SSNI-N9"}))
+		require.NoError(t, (&LockedMovieOps{pe: newMemEditor(st, fs2, "JOB-9"), movieID: "SSNI-R1"}).UpdateMovieFamily(ctx, &models.Movie{ID: "SSNI-N9"}))
 		mustNotExist(t, fs2, filepath.Join(dir2, ".rekey-SSNI-R1.json"))
 	})
 }
@@ -1412,8 +1363,8 @@ func TestPosterWitnessFences_Matrix(t *testing.T) {
 		call    func(*LockedMovieOps) error
 		wantSub string
 	}{
-		{"unresolved rekey fences rekey", "SSNI-R1", ".rekey-SSNI-R1.json", g2JSON(poster.RekeyWitness{OldID: "SSNI-R1", NewID: "SSNI-OLD-NEW"}), func(m *LockedMovieOps) error { return m.UpdateMovieFamily(ctx, &models.Movie{ID: "SSNI-NEW2"}) }, ""},
-		{"unresolved rekey fences same-ID", "SSNI-R1", ".rekey-SSNI-R1.json", g2JSON(poster.RekeyWitness{OldID: "SSNI-R1", NewID: "SSNI-OLD-NEW"}), func(m *LockedMovieOps) error { return m.UpdateMovieFamily(ctx, &models.Movie{ID: "SSNI-R1"}) }, ""},
+		{"unresolved rekey fences rekey", "SSNI-R1", ".rekey-SSNI-R1.json", mkRekeyJSON("SSNI-R1", "SSNI-OLD-NEW", ""), func(m *LockedMovieOps) error { return m.UpdateMovieFamily(ctx, &models.Movie{ID: "SSNI-NEW2"}) }, ""},
+		{"unresolved rekey fences same-ID", "SSNI-R1", ".rekey-SSNI-R1.json", mkRekeyJSON("SSNI-R1", "SSNI-OLD-NEW", ""), func(m *LockedMovieOps) error { return m.UpdateMovieFamily(ctx, &models.Movie{ID: "SSNI-R1"}) }, ""},
 		{"escaped promote fences rekey", "AB 12", ".promote-AB%2012.json", "{}", func(m *LockedMovieOps) error { return m.UpdateMovieFamily(ctx, &models.Movie{ID: "AB 13"}) }, "promote witness unresolved"},
 		{"promote fences whole patch", "SSNI-R1", ".promote-SSNI-R1.json", "{}", func(m *LockedMovieOps) error {
 			return m.UpdateMovieFamily(ctx, &models.Movie{ID: "SSNI-R1", Title: "r"})
@@ -1429,17 +1380,14 @@ func TestPosterWitnessFences_Matrix(t *testing.T) {
 		{"stored rekey fences single save", "SSNI-R1", ".rekey-OLD-9.json", `{"old_id":"SSNI-R1","new_id":"ELSE-9"}`, func(m *LockedMovieOps) error {
 			return m.updateMovieSingleLocked(ctx, "/f/a.mp4", &models.Movie{ID: "SSNI-NEW-9", Title: "x"})
 		}, "rekey witness unresolved"},
-		{"dest pending witness fences rekey", "SSNI-R1", ".rekey-OTHER-X.json", g2JSON(poster.RekeyWitness{OldID: "OTHER-X", NewID: "SSNI-N9"}), func(m *LockedMovieOps) error { return m.UpdateMovieFamily(ctx, &models.Movie{ID: "SSNI-N9"}) }, "destination"},
+		{"dest pending witness fences rekey", "SSNI-R1", ".rekey-OTHER-X.json", mkRekeyJSON("OTHER-X", "SSNI-N9", ""), func(m *LockedMovieOps) error { return m.UpdateMovieFamily(ctx, &models.Movie{ID: "SSNI-N9"}) }, "destination"},
 		{"dest parked backup fences rekey", "SSNI-R1", "SSNI-N9.jpg.rsbak.a1.b2", "litter", func(m *LockedMovieOps) error { return m.UpdateMovieFamily(ctx, &models.Movie{ID: "SSNI-N9"}) }, "in-flight rescrape"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			st := resultstore.New(1, []string{"/f/a.mp4"})
-			seedFamilyResult(st, "/f/a.mp4", "res-1", tc.movieID, "")
+			st := newSingleStore("/f/a.mp4", "res-1", tc.movieID)
 			fs := afero.NewMemMapFs()
 			mkPosterDir(t, fs, "/tmp", "JOB-9", map[string]string{tc.wFile: tc.wBody})
-			pe := newEditorForStore(st)
-			pe.attachEnv(&posterEditEnv{fs: fs, tempDir: "/tmp", jobID: "JOB-9"})
-			err := tc.call(&LockedMovieOps{pe: pe, movieID: tc.movieID})
+			err := tc.call(&LockedMovieOps{pe: newMemEditor(st, fs, "JOB-9"), movieID: tc.movieID})
 			require.ErrorAs(t, err, &cfe)
 			if tc.wantSub != "" {
 				assert.Contains(t, err.Error(), tc.wantSub)
@@ -1470,8 +1418,8 @@ func TestPosterWitnessFences_Matrix(t *testing.T) {
 		j9 := mkPosterDir(t, fs, "/tmp", "JOB-9", map[string]string{".rekey-SSNI-R1.json": `{"old_id":"SSNI-R1"}`})
 		require.ErrorContains(t, posterWitnessFence(&posterEditEnv{fs: newOpenFailSuffixFS(fs, ".rekey-SSNI-R1.json", "open"), tempDir: "/tmp", jobID: "JOB-9"}, "SSNI-R1"), "rekey witness check")
 
-		st := resultstore.New(1, []string{"/f/a.mp4"})
-		seedFamilyResult(st, "/f/a.mp4", "res-1", "SSNI-R1", "")
+		assert.NoError(t, posterWitnessConflict(nil, "", "", ""))
+		st := newSingleStore("/f/a.mp4", "res-1", "SSNI-R1")
 		pe := newEditorForStore(st)
 		pe.attachEnv(&posterEditEnv{fs: newOpenFailSuffixFS(fs, "JOB-9", "open"), tempDir: "/tmp", jobID: "JOB-9"})
 		require.ErrorContains(t, (&LockedMovieOps{pe: pe, movieID: "SSNI-R1"}).UpdateMovieFamily(ctx, &models.Movie{ID: "SSNI-N9"}), "witness scan")
@@ -1494,8 +1442,7 @@ func TestPosterWitnessFences_Matrix(t *testing.T) {
 		b := parkCanonicalPosterPair(fs, "/tmp/posters/JOB-X", "../escape", 0)
 		assert.False(t, b.hadFull || b.hadCrop)
 
-		pfStore := resultstore.New(1, []string{"/f/a.mp4"})
-		seedFamilyResult(pfStore, "/f/a.mp4", "res-1", "PF-9", "")
+		pfStore := newSingleStore("/f/a.mp4", "res-1", "PF-9")
 		pfFS, pfJobID := afero.NewMemMapFs(), models.NewJobID()
 		pfDir := mkPosterDir(t, pfFS, "/tmp", pfJobID.String(), map[string]string{"PF-9.jpg": "committed"})
 		wedgedPF := newSeqRenameFailFS(pfFS, map[int]bool{1: true})
@@ -1545,8 +1492,7 @@ func TestFamilyMembershipRekeyPinAndSiblingGuards(t *testing.T) {
 	ctx := context.Background()
 
 	t.Run("JobEditor WithEcho, echo fallback, moved family, grown family, ID-less row", func(t *testing.T) {
-		st := resultstore.New(1, []string{"/f/a.mp4"})
-		seedFamilyResult(st, "/f/a.mp4", "res-1", "JEDO-1", "")
+		st := newSingleStore("/f/a.mp4", "res-1", "JEDO-1")
 		ed := &BatchJob{results: st, lifecycle: &JobLifecycle{Status: models.JobStatusCompleted, done: make(chan struct{})}, posterEditor: NewPosterEditor(st, nil)}
 		rev, fam, err := ed.UpdateMovieFamilyWithEcho(ctx, "JEDO-1", "res-1", &models.Movie{ID: "JEDO-1", Title: "echo"}, FamilySaveOptions{})
 		require.NoError(t, err)
@@ -1554,8 +1500,7 @@ func TestFamilyMembershipRekeyPinAndSiblingGuards(t *testing.T) {
 		assert.Equal(t, live.Revision, *rev)
 		assert.Len(t, fam, 1)
 
-		st2 := resultstore.New(1, []string{"/f/e.mp4"})
-		seedFamilyResult(st2, "/f/e.mp4", "res-e2", "FALL-2", "")
+		st2 := newSingleStore("/f/e.mp4", "res-e2", "FALL-2")
 		pe2 := NewPosterEditor(g2FamIDClearedLookup{Store: st2, clearID: "res-e2"}, nil)
 		pe2.attachEnv(&posterEditEnv{fs: afero.NewMemMapFs(), tempDir: "/tmp", jobID: "JOB-F2"})
 		r2, f2, err := pe2.UpdateMovieFamilyWithEcho(ctx, "FALL-2", "res-e2", &models.Movie{ID: "FALL-2", Title: "fallback"}, FamilySaveOptions{})
@@ -1564,22 +1509,19 @@ func TestFamilyMembershipRekeyPinAndSiblingGuards(t *testing.T) {
 		assert.Contains(t, f2, "res-e2")
 
 		var cfe *EditAdmissionConflictError
-		fl := &flipFMLookup{Store: flipStore(t), byCall: map[int]string{1: "NEWB-1"}}
-		peM := NewPosterEditor(fl, nil)
-		peM.attachEnv(&posterEditEnv{fs: afero.NewMemMapFs(), tempDir: "/tmp", jobID: "JOB-MV"})
+		peM := newMemEditor(resultstore.New(1, []string{"/f/a.mp4"}), afero.NewMemMapFs(), "JOB-MV")
+		peM.store = &flipFMLookup{Store: flipStore(t), byCall: map[int]string{1: "NEWB-1"}}
 		require.ErrorAs(t, peM.UpdateMovieFamily(ctx, "PING-1", "res-flip", &models.Movie{ID: "PING-1", Title: "moved"}, FamilySaveOptions{}), &cfe)
 
 		base := flipStore(t)
 		cur, _, _ := base.GetFileResultByResultID("res-flip")
-		peG := NewPosterEditor(&g2FamilyGrowLookup{Store: base, extraPath: "/f/ghost.mp4", extraResult: &resultstore.MovieResult{ResultID: "res-ghost", Revision: 9, Movie: &models.Movie{ID: "PING-1"}}}, nil)
-		peG.attachEnv(&posterEditEnv{fs: afero.NewMemMapFs(), tempDir: "/tmp", jobID: "JOB-GM"})
+		peG := newMemEditor(&g2FamilyGrowLookup{Store: base, extraPath: "/f/ghost.mp4", extraResult: &resultstore.MovieResult{ResultID: "res-ghost", Revision: 9, Movie: &models.Movie{ID: "PING-1"}}}, afero.NewMemMapFs(), "JOB-GM")
 		require.ErrorAs(t, peG.UpdateMovieFamily(ctx, "PING-1", "res-flip", &models.Movie{ID: "PING-1", Title: "save"}, FamilySaveOptions{ExpectedResultRevisions: map[string]uint64{"res-flip": cur.Revision}}), &cfe)
 
 		baseI := flipStore(t)
 		curI, _, _ := baseI.GetFileResultByResultID("res-flip")
 		revI := curI.Revision
-		peI := NewPosterEditor(&g2FamilyGrowLookup{Store: baseI, extraPath: "/f/idlest.mp4", extraResult: &resultstore.MovieResult{}}, nil)
-		peI.attachEnv(&posterEditEnv{fs: afero.NewMemMapFs(), tempDir: "/tmp", jobID: "JOB-IDL"})
+		peI := newMemEditor(&g2FamilyGrowLookup{Store: baseI, extraPath: "/f/idlest.mp4", extraResult: &resultstore.MovieResult{}}, afero.NewMemMapFs(), "JOB-IDL")
 		require.NoError(t, peI.UpdateMovieFamily(ctx, "PING-1", "res-flip", &models.Movie{ID: "PING-1", Title: "save"}, FamilySaveOptions{ExpectedResultRevision: &revI}))
 	})
 
@@ -1603,13 +1545,7 @@ func TestFamilyMembershipRekeyPinAndSiblingGuards(t *testing.T) {
 			base := afero.NewMemMapFs()
 			dir := mkPosterDir(t, base, "/tmp", "JOB-PN", map[string]string{tc.oldID + ".jpg": "x"})
 			pe := newEditorForStore(st)
-			pe.attachEnv(&posterEditEnv{
-				fs: newSeqRenameFailFS(base, map[int]bool{3: true}), tempDir: "/tmp", jobID: "JOB-PN",
-				committer: NewEditCommitter(failTransactor{err: errors.New("tx wedged")}, newKeyedMutexRegistry(), "JOB-PN", newKeyedMutexRegistry()),
-				envelope: func(map[string]*resultstore.MovieResult, map[string]*resultstore.ProvenanceData, map[string]bool) (*models.Job, error) {
-					return &models.Job{}, nil
-				},
-			})
+			pe.attachEnv(newFailTxEnv(newSeqRenameFailFS(base, map[int]bool{3: true}), "JOB-PN", errors.New("tx wedged")))
 			require.Error(t, (&LockedMovieOps{pe: pe, movieID: tc.oldID}).UpdateMovieFamily(ctx, &models.Movie{ID: tc.newID}))
 			data, err := afero.ReadFile(base, filepath.Join(dir, ".rekey-"+tc.oldID+".json"))
 			require.NoError(t, err)
@@ -1630,18 +1566,11 @@ func TestFamilyMembershipRekeyPinAndSiblingGuards(t *testing.T) {
 		peSib.attachEnv(&posterEditEnv{fs: afero.NewMemMapFs(), tempDir: "/tmp", jobID: "JOB-9"})
 		require.ErrorContains(t, (&LockedMovieOps{pe: peSib, movieID: "SHAR-1"}).UpdateMovieFamily(ctx, &models.Movie{ID: "TGT-1"}), "shared with family")
 
-		stZ := resultstore.New(1, []string{"/f/a.mp4"})
-		seedFamilyResult(stZ, "/f/a.mp4", "res-1", "SSNI-R1", "")
+		stZ := newSingleStore("/f/a.mp4", "res-1", "SSNI-R1")
 		fsZ := afero.NewMemMapFs()
 		dirZ := mkPosterDir(t, fsZ, "/tmp", "JOB-9", nil)
 		peZ := newEditorForStore(stZ)
-		peZ.attachEnv(&posterEditEnv{
-			fs: fsZ, tempDir: "/tmp", jobID: "JOB-9",
-			committer: NewEditCommitter(failTransactor{err: errors.New("tx wedged")}, newKeyedMutexRegistry(), "JOB-9", newKeyedMutexRegistry()),
-			envelope: func(map[string]*resultstore.MovieResult, map[string]*resultstore.ProvenanceData, map[string]bool) (*models.Job, error) {
-				return &models.Job{}, nil
-			},
-		})
+		peZ.attachEnv(newFailTxEnv(fsZ, "JOB-9", errors.New("tx wedged")))
 		mZ := &LockedMovieOps{pe: peZ, movieID: "SSNI-R1"}
 		require.ErrorContains(t, mZ.UpdateMovieFamily(ctx, &models.Movie{ID: "SSNI-N9"}), "tx wedged")
 		mustNotExist(t, fsZ, filepath.Join(dirZ, ".rekey-SSNI-R1.json"))
@@ -1659,7 +1588,7 @@ func TestReconcileEvictWitness_Matrix(t *testing.T) {
 		require.NoError(t, err)
 		assert.False(t, hit)
 
-		mustWriteFile(t, fs, filepath.Join(dir, ".evict-pe-1.json"), g2JSON(poster.EvictWitness{OldID: "pe-1", NewSourceURL: "https://n/y.jpg"}))
+		mustWriteFile(t, fs, filepath.Join(dir, ".evict-pe-1.json"), mkEvictJSON("pe-1", "https://n/y.jpg", ""))
 		mustWriteFile(t, fs, filepath.Join(dir, ".evict-LG-9.json"), "{}")
 		hit, err = poster.HasPendingEvictWitness(fs, dir, "PE-1")
 		require.NoError(t, err)
@@ -1684,10 +1613,8 @@ func TestReconcileEvictWitness_Matrix(t *testing.T) {
 		rmWedge := newRemoveFailExactOrSuffixFS(fs, ".evict-pe-1.json", "rm")
 		sweepEvictionWitness(rmWedge, wp)
 		mustStatOK(t, fs, wp)
-		st := resultstore.New(1, []string{"/f/a.mp4"})
-		seedFamilyResult(st, "/f/a.mp4", "res-x", "PE-1", "")
-		pe := newEditorForStore(st)
-		pe.attachEnv(&posterEditEnv{fs: rmWedge, tempDir: "/tmp", jobID: "J-PE"})
+		st := newSingleStore("/f/a.mp4", "res-x", "PE-1")
+		pe := newMemEditor(st, rmWedge, "J-PE")
 		(&LockedMovieOps{pe: pe, movieID: "PE-1"}).evictStalePosterPair("PE-1", wp)
 		mustStatOK(t, fs, wp)
 
@@ -1725,28 +1652,24 @@ func TestReconcileEvictWitness_Matrix(t *testing.T) {
 			wantLeg bool
 			wantWit bool
 		}{
-			{"committed evicts", "EV-1", g2JSON(poster.EvictWitness{OldID: "EV-1", NewSourceURL: "https://new/x.jpg"}), g2EvictRow(t, "EV-1", "https://new/x.jpg"), nil, false, nil, 1, false, false},
-			{"uncommitted sweeps only", "EV-9", g2JSON(poster.EvictWitness{OldID: "EV-9", NewSourceURL: "https://new/x.jpg"}), g2EvictRow(t, "EV-9", "https://old/s.jpg"), nil, false, nil, 1, true, false},
-			{"leg remove wedge retains", "EV-2", g2JSON(poster.EvictWitness{OldID: "EV-2", NewSourceURL: "https://new/y.jpg"}), g2EvictRow(t, "EV-2", "https://new/y.jpg"), nil, false, func(b afero.Fs) afero.Fs { return newRemoveFailSuffixFS(b, "EV-2.jpg", "rm") }, 0, true, true},
-			{"undecodable results kept", "EV-3", g2JSON(poster.EvictWitness{OldID: "EV-3", NewSourceURL: "https://new/z.jpg"}), &models.Job{Results: "{bad"}, nil, false, nil, 0, true, true},
-			{"nil movie skipped", "EV-4", g2JSON(poster.EvictWitness{OldID: "EV-4", NewSourceURL: "https://new/n.jpg"}), nilMovRow, nil, false, nil, 1, true, false},
-			{"sweep err retains", "EV-5", g2JSON(poster.EvictWitness{OldID: "EV-5", NewSourceURL: "https://new/s.jpg"}), g2EvictRow(t, "EV-5", "https://new/s.jpg"), nil, false, func(b afero.Fs) afero.Fs { return newRemoveFailSuffixFS(b, ".evict-EV-5.json", "rm") }, 0, false, true},
-			{"unsafe ID kept", "EV-U", g2JSON(poster.EvictWitness{OldID: "../evil", NewSourceURL: "https://x/z.jpg"}), nil, nil, false, nil, 0, true, true},
+			{"committed evicts", "EV-1", mkEvictJSON("EV-1", "https://new/x.jpg", ""), g2EvictRow(t, "EV-1", "https://new/x.jpg"), nil, false, nil, 1, false, false},
+			{"uncommitted sweeps only", "EV-9", mkEvictJSON("EV-9", "https://new/x.jpg", ""), g2EvictRow(t, "EV-9", "https://old/s.jpg"), nil, false, nil, 1, true, false},
+			{"leg remove wedge retains", "EV-2", mkEvictJSON("EV-2", "https://new/y.jpg", ""), g2EvictRow(t, "EV-2", "https://new/y.jpg"), nil, false, func(b afero.Fs) afero.Fs { return newRemoveFailSuffixFS(b, "EV-2.jpg", "rm") }, 0, true, true},
+			{"undecodable results kept", "EV-3", mkEvictJSON("EV-3", "https://new/z.jpg", ""), &models.Job{Results: "{bad"}, nil, false, nil, 0, true, true},
+			{"nil movie skipped", "EV-4", mkEvictJSON("EV-4", "https://new/n.jpg", ""), nilMovRow, nil, false, nil, 1, true, false},
+			{"sweep err retains", "EV-5", mkEvictJSON("EV-5", "https://new/s.jpg", ""), g2EvictRow(t, "EV-5", "https://new/s.jpg"), nil, false, func(b afero.Fs) afero.Fs { return newRemoveFailSuffixFS(b, ".evict-EV-5.json", "rm") }, 0, false, true},
+			{"unsafe ID kept", "EV-U", mkEvictJSON("../evil", "https://x/z.jpg", ""), nil, nil, false, nil, 0, true, true},
 			{"corrupt kept", "EV-C", "{bad", nil, nil, true, nil, 0, true, true},
-			{"nil repo kept", "ENR-1", g2JSON(poster.EvictWitness{OldID: "ENR-1", NewSourceURL: "https://n/x.jpg"}), nil, nil, true, nil, 0, true, true},
-			{"repo error kept", "ERE-1", g2JSON(poster.EvictWitness{OldID: "ERE-1", NewSourceURL: "https://n/x.jpg"}), nil, assert.AnError, false, nil, 0, true, true},
-			{"scoped sibling ignored", "MW-9", g2JSON(poster.EvictWitness{OldID: "MW-9", NewSourceURL: "https://new/x.jpg", FilePath: "/f/own-row.mp4"}), scopedUncomm, nil, false, nil, 1, true, false},
-			{"scoped own row evicts", "MC-2", g2JSON(poster.EvictWitness{OldID: "MC-2", NewSourceURL: "https://new/x.jpg", FilePath: "/f/own-row.mp4"}), scopedComm, nil, false, nil, 1, false, false},
-			{"legacy empty ID alias evicts", "LEG-9", g2JSON(poster.EvictWitness{OldID: "LEG-9", NewSourceURL: "https://new/l.jpg", FilePath: "/f/leg.mp4"}), legacyAlias, nil, false, nil, 1, false, false},
+			{"nil repo kept", "ENR-1", mkEvictJSON("ENR-1", "https://n/x.jpg", ""), nil, nil, true, nil, 0, true, true},
+			{"repo error kept", "ERE-1", mkEvictJSON("ERE-1", "https://n/x.jpg", ""), nil, assert.AnError, false, nil, 0, true, true},
+			{"scoped sibling ignored", "MW-9", mkEvictJSON("MW-9", "https://new/x.jpg", "/f/own-row.mp4"), scopedUncomm, nil, false, nil, 1, true, false},
+			{"scoped own row evicts", "MC-2", mkEvictJSON("MC-2", "https://new/x.jpg", "/f/own-row.mp4"), scopedComm, nil, false, nil, 1, false, false},
+			{"legacy empty ID alias evicts", "LEG-9", mkEvictJSON("LEG-9", "https://new/l.jpg", "/f/leg.mp4"), legacyAlias, nil, false, nil, 1, false, false},
 		} {
 			t.Run(tc.name, func(t *testing.T) {
 				fs := afero.NewMemMapFs()
 				dir := mkPosterDir(t, fs, "/tmp", "J-EV", map[string]string{tc.id + ".jpg": "c", tc.id + "-full.jpg": "f", ".evict-" + tc.id + ".json": tc.wBody})
 				wp := filepath.Join(dir, ".evict-"+tc.id+".json")
-				useFS := fs
-				if tc.wrap != nil {
-					useFS = tc.wrap(fs)
-				}
 				var repo database.JobRepositoryInterface
 				if !tc.nilRepo {
 					if tc.name == "unsafe ID kept" {
@@ -1755,23 +1678,15 @@ func TestReconcileEvictWitness_Matrix(t *testing.T) {
 						repo = g2RepoRow(tc.row, tc.rowErr)
 					}
 				}
-				assert.Equal(t, tc.wantN, (&TempDirCleaner{fs: useFS, tempDir: "/tmp", jobRepo: repo}).reconcileEvictWitness(ctx, dir, "JOB-W1", wp))
-				if tc.wantLeg {
-					mustStatOK(t, fs, filepath.Join(dir, tc.id+".jpg"))
-				} else {
-					mustNotExist(t, fs, filepath.Join(dir, tc.id+".jpg"))
-				}
-				if tc.wantWit {
-					mustStatOK(t, fs, wp)
-				} else {
-					mustNotExist(t, fs, wp)
-				}
+				assert.Equal(t, tc.wantN, newWitnessCleaner(wrapFSOrBase(fs, tc.wrap), repo).reconcileEvictWitness(ctx, dir, "JOB-W1", wp))
+				mustCheckExists(t, fs, filepath.Join(dir, tc.id+".jpg"), tc.wantLeg)
+				mustCheckExists(t, fs, wp, tc.wantWit)
 			})
 		}
 
 		fsR := afero.NewMemMapFs()
-		dirR := mkPosterDir(t, fsR, "/tmp", "J-RT", map[string]string{"EVT-1-full.jpg": "of", "EVT-1.jpg": "oc", ".evict-EVT-1.json": g2JSON(poster.EvictWitness{OldID: "EVT-1", NewSourceURL: "https://final/z.jpg"})})
-		_, err := (&TempDirCleaner{fs: fsR, tempDir: "/tmp", jobRepo: g2RepoRow(g2EvictRow(t, "EVT-1", "https://final/z.jpg"), nil)}).ReconcileRekeyWitnesses(ctx)
+		dirR := mkPosterDir(t, fsR, "/tmp", "J-RT", map[string]string{"EVT-1-full.jpg": "of", "EVT-1.jpg": "oc", ".evict-EVT-1.json": mkEvictJSON("EVT-1", "https://final/z.jpg", "")})
+		_, err := newWitnessCleaner(fsR, g2RepoRow(g2EvictRow(t, "EVT-1", "https://final/z.jpg"), nil)).ReconcileRekeyWitnesses(ctx)
 		require.NoError(t, err)
 		mustNotExist(t, fsR, filepath.Join(dirR, "EVT-1.jpg"))
 		mustNotExist(t, fsR, filepath.Join(dirR, ".evict-EVT-1.json"))
@@ -1799,37 +1714,30 @@ func TestReconcilePromoteCropAndParkedBelts(t *testing.T) {
 		wantWit   string
 		witExists bool
 	}{
-		{"promote restores bak", map[string]string{"PI-1.jpg": "new", "PI-1.jpg.bak": "old", ".promote-PI-1.json": g2JSON(poster.PromoteWitness{PosterID: "PI-1", URL: "https://new/p.jpg", ResultID: "res-1", OldSHA: map[string]string{"crop": poster.SHA256Hex([]byte("old"))}})}, witnessJobRowPosterRev(t, "https://old/p.jpg", 0), false, 1, "old", ".promote-PI-1.json", false},
-		{"promote committed keeps", map[string]string{"PI-1.jpg": "new", ".promote-PI-1.json": g2JSON(poster.PromoteWitness{PosterID: "PI-1", URL: "https://new/p.jpg", ResultID: "res-1", PrevRevision: 1})}, witnessJobRowPosterRev(t, "https://new/p.jpg", 2), false, 0, "new", ".promote-PI-1.json", false},
-		{"promote same-URL refresh reverses", map[string]string{"PI-1.jpg": "new", "PI-1.jpg.bak": "old", ".promote-PI-1.json": g2JSON(poster.PromoteWitness{PosterID: "PI-1", URL: "https://same/p.jpg", ResultID: "res-1", PrevRevision: 5, OldSHA: map[string]string{"crop": poster.SHA256Hex([]byte("old"))}})}, witnessJobRowPosterRev(t, "https://same/p.jpg", 5), false, 1, "old", ".promote-PI-1.json", false},
-		{"promote other result reverses", map[string]string{"PI-1.jpg": "new", "PI-1.jpg.bak": "old", ".promote-PI-1.json": g2JSON(poster.PromoteWitness{PosterID: "PI-1", URL: "https://shared/p.jpg", ResultID: "res-target", OldSHA: map[string]string{"crop": poster.SHA256Hex([]byte("old"))}})}, otherRow, false, 1, "old", ".promote-PI-1.json", false},
-		{"promote idempotent restored full", map[string]string{"PI-1-full.jpg": "old-full", "PI-1.jpg": "new", "PI-1.jpg.bak": "old-crop", ".promote-PI-1.json": g2JSON(poster.PromoteWitness{PosterID: "PI-1", URL: "https://new/p.jpg", ResultID: "res-1", OldSHA: map[string]string{"full": poster.SHA256Hex([]byte("old-full")), "crop": poster.SHA256Hex([]byte("old-crop"))}})}, witnessJobRowPosterRev(t, "https://old/p.jpg", 0), false, 1, "old-crop", ".promote-PI-1.json", false},
-		{"promote decode failure keeps", map[string]string{"PI-1.jpg": "new", ".promote-PI-1.json": g2JSON(poster.PromoteWitness{PosterID: "PI-1", URL: "https://x/p.jpg", ResultID: "res-1"})}, g2CorruptRow(t, "JOB-W1"), false, 0, "new", ".promote-PI-1.json", true},
-		{"crop decode failure keeps", map[string]string{"PI-1.crop-9.jpg": "st", ".crop-PI-1.crop-9.json": g2JSON(poster.CropWitness{PosterID: "PI-1", ResultID: "res-1", StageID: "PI-1.crop-9", CroppedURL: "/x/PI-1.jpg"})}, g2CorruptRow(t, "JOB-W1"), false, 0, "", ".crop-PI-1.crop-9.json", true},
-		{"promote unsafe ID kept", map[string]string{".promote-x1.json": g2JSON(poster.PromoteWitness{PosterID: "../evil", URL: "https://x/p.jpg", ResultID: "res-1"})}, nil, true, 0, "", ".promote-x1.json", true},
-		{"crop unsafe stage ID kept", map[string]string{".crop-x1.json": g2JSON(poster.CropWitness{PosterID: "CP-1", ResultID: "res-c1", StageID: "../evil", CroppedURL: "https://x/c.jpg"})}, nil, true, 0, "", ".crop-x1.json", true},
+		{"promote restores bak", map[string]string{"PI-1.jpg": "new", "PI-1.jpg.bak": "old", ".promote-PI-1.json": mkPromoteJSON("PI-1", "https://new/p.jpg", "res-1", 0, map[string]string{"crop": poster.SHA256Hex([]byte("old"))})}, witnessJobRowPosterRev(t, "https://old/p.jpg", 0), false, 1, "old", ".promote-PI-1.json", false},
+		{"promote committed keeps", map[string]string{"PI-1.jpg": "new", ".promote-PI-1.json": mkPromoteJSON("PI-1", "https://new/p.jpg", "res-1", 1, nil)}, witnessJobRowPosterRev(t, "https://new/p.jpg", 2), false, 0, "new", ".promote-PI-1.json", false},
+		{"promote same-URL refresh reverses", map[string]string{"PI-1.jpg": "new", "PI-1.jpg.bak": "old", ".promote-PI-1.json": mkPromoteJSON("PI-1", "https://same/p.jpg", "res-1", 5, map[string]string{"crop": poster.SHA256Hex([]byte("old"))})}, witnessJobRowPosterRev(t, "https://same/p.jpg", 5), false, 1, "old", ".promote-PI-1.json", false},
+		{"promote other result reverses", map[string]string{"PI-1.jpg": "new", "PI-1.jpg.bak": "old", ".promote-PI-1.json": mkPromoteJSON("PI-1", "https://shared/p.jpg", "res-target", 0, map[string]string{"crop": poster.SHA256Hex([]byte("old"))})}, otherRow, false, 1, "old", ".promote-PI-1.json", false},
+		{"promote idempotent restored full", map[string]string{"PI-1-full.jpg": "old-full", "PI-1.jpg": "new", "PI-1.jpg.bak": "old-crop", ".promote-PI-1.json": mkPromoteJSON("PI-1", "https://new/p.jpg", "res-1", 0, map[string]string{"full": poster.SHA256Hex([]byte("old-full")), "crop": poster.SHA256Hex([]byte("old-crop"))})}, witnessJobRowPosterRev(t, "https://old/p.jpg", 0), false, 1, "old-crop", ".promote-PI-1.json", false},
+		{"promote decode failure keeps", map[string]string{"PI-1.jpg": "new", ".promote-PI-1.json": mkPromoteJSON("PI-1", "https://x/p.jpg", "res-1", 0, nil)}, g2CorruptRow(t, "JOB-W1"), false, 0, "new", ".promote-PI-1.json", true},
+		{"crop decode failure keeps", map[string]string{"PI-1.crop-9.jpg": "st", ".crop-PI-1.crop-9.json": mkCropJSON("PI-1", "res-1", "PI-1.crop-9", "/x/PI-1.jpg")}, g2CorruptRow(t, "JOB-W1"), false, 0, "", ".crop-PI-1.crop-9.json", true},
+		{"promote unsafe ID kept", map[string]string{".promote-x1.json": mkPromoteJSON("../evil", "https://x/p.jpg", "res-1", 0, nil)}, nil, true, 0, "", ".promote-x1.json", true},
+		{"crop unsafe stage ID kept", map[string]string{".crop-x1.json": mkCropJSON("CP-1", "res-c1", "../evil", "https://x/c.jpg")}, nil, true, 0, "", ".crop-x1.json", true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			fs, dir := witnessFixture(t)
-			for k, v := range tc.files {
-				mustWriteFile(t, fs, filepath.Join(dir, k), v)
-			}
+			seedFiles(t, fs, dir, tc.files)
 			var repo database.JobRepositoryInterface = g2RepoRow(tc.row, nil)
 			if tc.zeroMock {
 				repo = &hookJobRepo{}
 			}
-			n, err := (&TempDirCleaner{fs: fs, tempDir: "/tmp", jobRepo: repo}).ReconcileRekeyWitnesses(ctx)
+			n, err := newWitnessCleaner(fs, repo).ReconcileRekeyWitnesses(ctx)
 			require.NoError(t, err)
 			assert.Equal(t, tc.wantN, n)
 			if tc.wantCrop != "" {
-				b, _ := afero.ReadFile(fs, filepath.Join(dir, "PI-1.jpg"))
-				assert.Equal(t, tc.wantCrop, string(b))
+				mustEqualBody(t, fs, filepath.Join(dir, "PI-1.jpg"), tc.wantCrop)
 			}
-			if tc.witExists {
-				mustStatOK(t, fs, filepath.Join(dir, tc.wantWit))
-			} else {
-				mustNotExist(t, fs, filepath.Join(dir, tc.wantWit))
-			}
+			mustCheckExists(t, fs, filepath.Join(dir, tc.wantWit), tc.witExists)
 		})
 	}
 

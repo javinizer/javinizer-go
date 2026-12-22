@@ -2,6 +2,8 @@ package workflow
 
 import (
 	"context"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -59,6 +61,16 @@ func wfMemFS(t *testing.T, files map[string]string) afero.Fs {
 		wfWrite(t, fs, p, body)
 	}
 	return fs
+}
+
+func newTestPosterServer(t *testing.T, body []byte) *httptest.Server {
+	t.Helper()
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", "image/jpeg")
+		_, _ = w.Write(body)
+	}))
+	t.Cleanup(srv.Close)
+	return srv
 }
 
 func seedFailedHistoryStatus(t *testing.T, repo *database.BatchFileOperationRepository, id OperationID) {
