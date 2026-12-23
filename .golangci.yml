@@ -93,6 +93,14 @@ linters:
         text: "G115:"
       - linters:
           - gosec
+        text: "G301:"
+        source: '(config\.)?DirPerm\b'
+      - linters:
+          - gosec
+        text: "G302:"
+        source: '(config\.)?FilePerm\b'
+      - linters:
+          - gosec
         text: "G304:"
       - linters:
           - gosec
