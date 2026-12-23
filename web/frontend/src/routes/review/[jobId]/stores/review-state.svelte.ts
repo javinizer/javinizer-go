@@ -519,6 +519,21 @@ export function createReviewState(
 		if (!fp || !editedMovies.has(fp)) return '';
 		return JSON.stringify(editedMovies.get(fp));
 	});
+	let debouncedEditedMovieKey = $state('');
+	let debouncedEditedMoviePath = '';
+	$effect(() => {
+		const fp = currentResult?.file_path ?? '';
+		const key = editedMovieKey;
+		if (fp !== debouncedEditedMoviePath || key === '') {
+			debouncedEditedMoviePath = fp;
+			debouncedEditedMovieKey = key;
+			return;
+		}
+		const timer = setTimeout(() => {
+			debouncedEditedMovieKey = key;
+		}, 250);
+		return () => clearTimeout(timer);
+	});
 
 	function getEffectiveOperationMode(): string {
 		const planned = job?.apply_plan?.video_operation;
@@ -590,7 +605,7 @@ export function createReviewState(
 				applyPreset,
 				applyScalarStrategy,
 				applyArrayStrategy,
-				editedMovieKey,
+				debouncedEditedMovieKey,
 			],
 			queryFn: () => {
 				const copyOnly = organizeOperation !== 'move';

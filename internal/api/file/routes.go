@@ -6,10 +6,10 @@ import (
 )
 
 // RegisterRoutes registers the protected file-system routes on the given router group.
-func RegisterRoutes(protected *gin.RouterGroup, rt *core.APIRuntime) {
+func RegisterRoutes(protected *gin.RouterGroup, writeProtected *gin.RouterGroup, rt *core.APIRuntime) {
 	protected.GET("/cwd", getCurrentWorkingDirectory(rt))
-	protected.POST("/scan", scanDirectory(rt))
 	protected.POST("/browse", browseDirectory(rt))
 	protected.POST("/browse/autocomplete", autocompletePath(rt))
 	protected.GET("/browse/thumbnail", serveThumbnail(rt))
+	writeProtected.POST("/scan", scanDirectory(rt))
 }

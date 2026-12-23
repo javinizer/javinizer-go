@@ -231,6 +231,24 @@ it('ignores stale destination review controls while organizing and preserves dec
 	expect(state.videoCollisionDecisions).toEqual(decisions);
 });
 
+it('keeps previous destination review error visible while retrying until success', async () => {
+	const review = vi
+		.spyOn(apiClient, 'reviewVideoCollisions')
+		.mockRejectedValueOnce(new Error('too many requests, please try again later'));
+	const { state } = await mount();
+	await state.reviewVideoCollisions();
+	expect(state.videoCollisionError).toBe('too many requests, please try again later');
+	const retry = deferred<VideoCollisionReport>();
+	review.mockReturnValueOnce(retry.promise);
+	const retrying = state.reviewVideoCollisions();
+	expect(state.videoCollisionPending).toBe(true);
+	expect(state.videoCollisionError).toBe('too many requests, please try again later');
+	retry.resolve({ ...videoReport, unresolved: 0, new: 1 });
+	await retrying;
+	expect(state.videoCollisionError).toBeNull();
+	expect(state.videoCollisionReport?.new).toBe(1);
+});
+
 it.each([
 	{ outcome: 'resolve', newer: false, during: false },
 	{ outcome: 'resolve', newer: false, during: true },

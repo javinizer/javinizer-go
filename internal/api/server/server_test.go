@@ -352,12 +352,22 @@ func TestMutatingRouteGroupsEnforceWriteRateLimitWhileReadsRemainUnthrottled(t *
 			assert.Equal(t, 429, w.Code)
 		}
 	}
-	for _, p := range []string{"/api/v1/actresses", "/api/v1/config", "/api/v1/jobs", "/api/v1/history", "/api/v1/desktop/upgrade/status"} {
-		req := httptest.NewRequest("GET", p, nil)
+	for _, tc := range []struct{ m, p, b string }{
+		{"GET", "/api/v1/actresses", ""}, {"GET", "/api/v1/config", ""}, {"GET", "/api/v1/jobs", ""},
+		{"GET", "/api/v1/history", ""}, {"GET", "/api/v1/desktop/upgrade/status", ""},
+		{"GET", "/api/v1/movies", ""}, {"GET", "/api/v1/batch", ""}, {"GET", "/api/v1/cwd", ""},
+		{"POST", "/api/v1/browse", `{}`},
+		{"POST", "/api/v1/batch/00000000-0000-0000-0000-000000000000/video-collisions", `{}`},
+		{"POST", "/api/v1/batch/00000000-0000-0000-0000-000000000000/results/00000000-0000-0000-0000-000000000000/preview", `{}`},
+	} {
+		req := httptest.NewRequest(tc.m, tc.p, strings.NewReader(tc.b))
 		req.RemoteAddr = "198.51.100.7:12345"
+		if tc.b != "" {
+			req.Header.Set("Content-Type", "application/json")
+		}
 		w := httptest.NewRecorder()
 		router.ServeHTTP(w, req)
-		assert.NotEqual(t, 429, w.Code, p)
+		assert.NotEqual(t, 429, w.Code, tc.m+" "+tc.p)
 	}
 }
 
@@ -1094,7 +1104,8 @@ func TestE2E_ManualScrapeInputAndOrphanKey(t *testing.T) {
 	deps := testkit.CreateTestDeps(t, cfg, "")
 	deps.CoreDeps.ScraperRegistry.RegisterInstance(&manualScrapeFixture{Scraper: &e2emock.Scraper{}, imageURL: artwork.URL + "/poster.jpg"})
 	r := gin.New()
-	batch.RegisterRoutes(r.Group(""), testkit.GetTestRuntime(deps))
+	g := r.Group("")
+	batch.RegisterRoutes(g, g, testkit.GetTestRuntime(deps))
 	wo := jsonReq(t, r, "POST", "/batch/scrape", map[string]any{"files": []string{fp}, "manual_inputs": map[string]string{filepath.Join(dir, "NONEXISTENT-999.mp4"): "GOOD-999"}})
 	assert.Equal(t, 400, wo.Code)
 	assert.Contains(t, wo.Body.String(), "is not in files")

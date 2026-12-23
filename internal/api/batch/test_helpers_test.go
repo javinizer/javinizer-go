@@ -833,7 +833,8 @@ func setupBatchProfileEnv(t *testing.T) (*gin.Engine, *core.APIDeps, *core.APIRu
 	deps := createTestDeps(t, cfg, "")
 	rt := testkit.GetTestRuntime(deps)
 	r := gin.New()
-	RegisterRoutes(r.Group("/api/v1"), rt)
+	g := r.Group("/api/v1")
+	RegisterRoutes(g, g, rt)
 	return r, deps, rt, src, dst
 }
 

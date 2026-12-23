@@ -758,7 +758,8 @@ func TestPreviewEndpointsAndErrors(t *testing.T) {
 			findByID: func(ctx context.Context, id string) (*models.Movie, error) { uReads++; return uOrig.FindByID(ctx, id) },
 		}
 		ur := gin.New()
-		RegisterRoutes(ur.Group(""), testkit.GetTestRuntime(ud))
+		g := ur.Group("")
+		RegisterRoutes(g, g, testkit.GetTestRuntime(ud))
 		uw := doJSON(t, ur, http.MethodPost, "/batch/"+uj.GetID()+"/results/preview-result/preview", contracts.OrganizePreviewRequest{Destination: dest, OperationMode: "organize"})
 		uOps, _ := ud.Repos.BatchFileOpRepo.FindByBatchJobID(context.Background(), uj.GetID())
 		require.True(t, uw.Code == 403 && mustUnmarshal[contracts.ErrorResponse](t, uw).Error == "Access denied to requested directory" && len(statPaths) == 0 && uReads == 0 && len(uOps) == 0)

@@ -261,7 +261,8 @@ func TestRescrapeWitnessGoneTrailingAndProgressAndMultipart(t *testing.T) {
 	jt := deps2.JobStore.CreateJobBatch(nil)
 	setJobStatus(jt, models.JobStatusCompleted)
 	rt2 := gin.New()
-	RegisterRoutes(rt2.Group("/api/v1"), testkit.GetTestRuntime(deps2))
+	g := rt2.Group("/api/v1")
+	RegisterRoutes(g, g, testkit.GetTestRuntime(deps2))
 	path, valid := "/api/v1/batch/"+jt.GetID()+"/results/missing/rescrape", `{"manual_search_input":"IPX-001"}`
 	assert.JSONEq(t, `{"error":"invalid request body"}`, doJSON(t, rt2, http.MethodPost, path, valid+strings.Repeat(" ", 64*1024)+`{"operation_mode":`).Body.String())
 	_, rel, err := deps2.JobStore.AcquireRescrapeAccess(jt.GetID())

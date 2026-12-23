@@ -1,5 +1,6 @@
 import { describe, expect, it, vi } from 'vitest';
 import { fireEvent, render } from '@testing-library/svelte';
+import * as m from '$lib/paraglide/messages';
 import VideoCollisionPanel from './VideoCollisionPanel.svelte';
 import type { VideoCollision } from '$lib/api/types';
 
@@ -136,4 +137,35 @@ describe('video collision review', () => {
 			expect(view.queryByRole('option', { name: 'Replace reviewed video' })).toBeNull();
 		},
 	);
+
+	it.each([
+		{ name: 'initial load', report: null, error: null, show: false },
+		{
+			name: 'refresh with zero conflicts',
+			report: { items: [], new: 1, replaced: 0, skipped: 0, unresolved: 0, same_file: 0 },
+			error: null,
+			show: false,
+		},
+		{ name: 'error', report: null, error: 'too many requests', show: true },
+		{
+			name: 'unresolved conflicts',
+			report: { items: [], new: 0, replaced: 0, skipped: 0, unresolved: 1, same_file: 0 },
+			error: null,
+			show: true,
+		},
+	])('blocked warning visibility on $name', ({ report, error, show }) => {
+		const view = render(VideoCollisionPanel, {
+			report,
+			pending: false,
+			error,
+			blocked: true,
+			decisions: {},
+			onReview: vi.fn(),
+			onDecide: vi.fn(),
+		});
+		const warning = view.queryByText(m.review_video_blocked());
+		if (show) expect(warning).not.toBeNull();
+		else expect(warning).toBeNull();
+		if (error) expect(view.getByRole('alert').textContent).toContain(error);
+	});
 });

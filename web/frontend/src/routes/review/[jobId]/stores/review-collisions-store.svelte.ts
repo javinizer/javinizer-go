@@ -112,7 +112,9 @@ export function createReviewCollisionsStore(deps: ReviewCollisionsStoreDeps) {
 		pendingJob = targetJobId;
 		attemptSignature = currentSignature();
 		pending = true;
-		error = null;
+		if (decisionsJobId !== targetJobId) {
+			error = null;
+		}
 		try {
 			if (decisionsJobId !== targetJobId) {
 				decisionsJobId = targetJobId;
@@ -124,6 +126,7 @@ export function createReviewCollisionsStore(deps: ReviewCollisionsStoreDeps) {
 			if (deps.getJobId() !== targetJobId || myEpoch !== epoch) return;
 			report = nextReport;
 			signature = sig;
+			error = null;
 		} catch (err) {
 			if (deps.getJobId() === targetJobId && myEpoch === epoch)
 				error = getErrorMessage(err, m.review_video_review_failed());
@@ -181,7 +184,12 @@ export function createReviewCollisionsStore(deps: ReviewCollisionsStoreDeps) {
 		{
 			report: () => (decisionsJobId === deps.getJobId() ? report : null),
 			pending: () => pending && pendingJob === deps.getJobId(),
-			error: () => (deps.getEditedMoviesSize() > 0 ? m.review_video_save_first() : error),
+			error: () =>
+				deps.getEditedMoviesSize() > 0
+					? m.review_video_save_first()
+					: decisionsJobId === deps.getJobId()
+						? error
+						: null,
 			blocked: () => blocked(),
 			decisions: () => decisions,
 		},
