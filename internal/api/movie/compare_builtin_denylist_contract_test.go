@@ -29,7 +29,8 @@ func TestCompareNFOBuiltInDenylistPrecedesWorkflowEvenWhenExplicitlyAllowed(t *t
 	require.NoError(t, os.Symlink("/dev/null", link))
 	workflowCalls := 0
 	router := gin.New()
-	movie.RegisterRoutes(router.Group("/api/v1"), movie.NewMovieDeps(nil,
+	g := router.Group("/api/v1")
+	movie.RegisterRoutes(g, g, movie.NewMovieDeps(nil,
 		func(d *movie.MovieDeps) { d.AllowedDirs = []string{"/dev"} },
 		movie.WithWorkflow(func() workflow.WorkflowInterface { workflowCalls++; return nil }),
 	))

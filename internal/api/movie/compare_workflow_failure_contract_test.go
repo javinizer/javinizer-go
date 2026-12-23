@@ -68,7 +68,8 @@ func TestCompareWorkflowFailuresRespectTypedMappingAndCancellationPrecedence(t *
 				deps := movieapi.NewMovieDeps(nil, movieapi.WithWorkflow(func() workflow.WorkflowInterface { calls++; return adapter }))
 				deps.AllowedDirs = []string{root}
 				r := gin.New()
-				movieapi.RegisterRoutes(r.Group("/api/v1"), deps)
+				g := r.Group("/api/v1")
+				movieapi.RegisterRoutes(g, g, deps)
 				in := contracts.NFOComparisonRequest{NFOPath: path, SelectedScrapers: []string{"adapter-source"}}
 				payload, err := json.Marshal(in)
 				require.NoError(t, err)

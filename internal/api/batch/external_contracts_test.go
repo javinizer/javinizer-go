@@ -85,7 +85,8 @@ func assertUnchangedFile(t *testing.T, path, content string, orig os.FileInfo) {
 
 func newBatchRouter(rt *core.APIRuntime) *gin.Engine {
 	r := gin.New()
-	batch.RegisterRoutes(r.Group("/api/v1"), rt)
+	g := r.Group("/api/v1")
+	batch.RegisterRoutes(g, g, rt)
 	return r
 }
 

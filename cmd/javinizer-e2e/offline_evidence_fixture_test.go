@@ -216,7 +216,8 @@ func TestOfflineEvidenceFixtureGenuineSourceThroughBatchAPI(t *testing.T) {
 	t.Cleanup(rt.Shutdown)
 	gin.SetMode(gin.TestMode)
 	router := gin.New()
-	batch.RegisterRoutes(router.Group("/api/v1"), rt)
+	g := router.Group("/api/v1")
+	batch.RegisterRoutes(g, g, rt)
 	req := func(method, path string, body any) *httptest.ResponseRecorder {
 		t.Helper()
 		b, err := json.Marshal(body)

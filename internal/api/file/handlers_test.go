@@ -431,7 +431,8 @@ func TestAutocompleteCurrentDirectory(t *testing.T) {
 			cfg := config.DefaultConfig(nil, nil)
 			cfg.API.Security.AllowedDirectories, cfg.API.Security.DeniedDirectories = tc.allow, tc.deny
 			router := gin.New()
-			RegisterRoutes(router.Group("/api/v1"), testkit.GetTestRuntime(newTestDepsFromConfig(cfg)))
+			g := router.Group("/api/v1")
+			RegisterRoutes(g, g, testkit.GetTestRuntime(newTestDepsFromConfig(cfg)))
 			for _, input := range []string{".", "./", "./.", "inside/..", " ./inside/../. "} {
 				t.Run(input, func(t *testing.T) {
 					w := reqCurrentAuto(t, router, input, tc.scope)
@@ -455,7 +456,8 @@ func TestAutocompleteCurrentDirectoryPreservesPrefixCompletion(t *testing.T) {
 	mkdirs(t, root, "inside", "incoming", "other")
 	t.Chdir(root)
 	router := gin.New()
-	RegisterRoutes(router.Group("/api/v1"), newFileRT(root))
+	g := router.Group("/api/v1")
+	RegisterRoutes(g, g, newFileRT(root))
 	for _, input := range []string{"in", "./in", "inside/../in", filepath.Join(root, "in")} {
 		t.Run(input, func(t *testing.T) {
 			w := reqCurrentAuto(t, router, input, "")
@@ -484,7 +486,8 @@ func TestAutocompleteDriveRelativePreservesEmptyFragment(t *testing.T) {
 		t.Skip("drive-relative fixture requires a local drive, not a UNC temp root")
 	}
 	router := gin.New()
-	RegisterRoutes(router.Group("/api/v1"), newFileRT(root))
+	g := router.Group("/api/v1")
+	RegisterRoutes(g, g, newFileRT(root))
 	for _, input := range []string{volume, volume + "."} {
 		t.Run(input, func(t *testing.T) {
 			resolved, err := filepath.Abs(input)

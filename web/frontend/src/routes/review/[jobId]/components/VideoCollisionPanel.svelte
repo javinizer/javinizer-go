@@ -58,5 +58,5 @@
 			</div>
 		{/if}
 	{/if}
-	{#if blocked}<p class="text-xs text-amber-700 dark:text-amber-400">{m.review_video_blocked()}</p>{/if}
+	{#if blocked && (error || (report && report.unresolved > 0))}<p class="text-xs text-amber-700 dark:text-amber-400">{m.review_video_blocked()}</p>{/if}
 </section>
