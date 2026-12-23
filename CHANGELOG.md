@@ -11,11 +11,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - Add left/right arrow-key navigation between scraped movies in the Review detail view and hide redundant Skip NFO and Skip Download toggles already configured during scrape (#882).
 
+### Fixed
+
+- Exempt read-only `file`, `movie`, and `batch` API endpoints (including destination review preflight, preview, and browse thumbnails) from the shared write rate limiter while keeping mutations and forced-scrape endpoints (`compare-nfo`, `scrape`, `rescrape`, `scan`, etc.) rate-limited, debounce metadata-edit organize previews, and stop transient flashing in the Video destination review panel (#952).
+
 ### Changed
 
 - Reduce binary footprint by gzip-compressing the embedded `r18devdump` content ID prefix lookup table, embedding compacted `swagger.json` directly instead of generated `docs.go`, and removing duplicate embedded example configuration (#875, #898, #930, #943).
 - Deduplicate Go core/scraper/API/database/worker/CLI/TUI helpers and SvelteKit UI/store/i18n modules, remove dead code and generated `mockery` mocks, and trim redundant comments (#867–#874, #876–#881, #883–#885, #891–#892, #896–#897, #906–#908, #913, #915–#919, #927–#928, #936, #938, #941, #948, #950).
-- Consolidate Go, Vitest, and Playwright test suites with shared helpers and table-driven cases while keeping 100% project coverage, and harden CI against macOS runner starvation and shallow-clone ancestry flakes (#886–#890, #893–#895, #899–#905, #909–#912, #914, #920–#926, #929, #931–#935, #937, #939–#940, #942, #944–#947, #949).
+- Consolidate Go, Vitest, and Playwright test suites with shared helpers and table-driven cases while keeping 100% project coverage, harden CI against macOS runner starvation and shallow-clone ancestry flakes, combine macOS CLI and desktop release builds into a single runner job, and apply the `darwin_undo` path filter to single-commit pushes on `main` (#886–#890, #893–#895, #899–#905, #909–#912, #914, #920–#926, #929, #931–#935, #937, #939–#940, #942, #944–#947, #949, #953).
 
 ## [v1.8.5] - 2026-12-19
 
