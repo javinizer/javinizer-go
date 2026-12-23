@@ -8,7 +8,7 @@ import (
 func RegisterRoutes(protected *gin.RouterGroup, writeProtected *gin.RouterGroup, deps MovieDeps) {
 	protected.GET("/movies/:id", getMovie(deps))
 	protected.GET("/movies", listMovies(deps))
-	protected.POST("/movies/:id/compare-nfo", compareNFO(deps))
 	writeProtected.POST("/scrape", scrapeMovie(deps))
 	writeProtected.POST("/movies/:id/rescrape", rescrapeMovie(deps))
+	writeProtected.POST("/movies/:id/compare-nfo", compareNFO(deps))
 }

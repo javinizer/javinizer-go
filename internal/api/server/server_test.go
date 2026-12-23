@@ -338,6 +338,7 @@ func TestMutatingRouteGroupsEnforceWriteRateLimitWhileReadsRemainUnthrottled(t *
 	router := NewServer(rt)
 	for i, tc := range []struct{ m, p, b string }{
 		{"POST", "/api/v1/actresses", `{}`}, {"PUT", "/api/v1/config/security", `{}`},
+		{"POST", "/api/v1/movies/CHECK-001/compare-nfo", `{}`},
 		{"POST", "/api/v1/jobs/00000000-0000-0000-0000-000000000000/revert", ""},
 		{"DELETE", "/api/v1/history", ""}, {"POST", "/api/v1/desktop/upgrade", ""},
 	} {
