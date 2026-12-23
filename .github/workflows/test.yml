@@ -41,6 +41,8 @@ jobs:
     - name: Classify changed paths
       id: filter
       shell: python3 {0}
+      env:
+        PUSH_BEFORE: ${{ github.event.before }}
       run: |
         import os, subprocess
 
@@ -61,21 +63,6 @@ jobs:
                     out.write(f"{key}={val}\n")
                     print(f"{key}={val}")
 
-        if os.environ.get("GITHUB_EVENT_NAME") != "pull_request":
-            emit({k: True for k in keys})
-            raise SystemExit(0)
-
-        head_parent = subprocess.run(["git", "rev-parse", "--verify", "HEAD^1"], capture_output=True, text=True)
-        if head_parent.returncode != 0:
-            emit({k: True for k in keys})
-            raise SystemExit(0)
-
-        diff = subprocess.run(["git", "diff", "--name-only", "HEAD^1", "HEAD"], capture_output=True, text=True)
-        files = [line.strip() for line in diff.stdout.splitlines() if line.strip()]
-        if diff.returncode != 0 or not files:
-            emit({k: True for k in keys})
-            raise SystemExit(0)
-
         def match_any(path, prefixes=(), exact=(), suffixes=()):
             return (
                 path in exact
@@ -84,12 +71,9 @@ jobs:
             )
 
         shared_ci = {"Makefile", ".github/workflows/test.yml"}
-        flags = {k: False for k in keys}
-        for path in files:
-            if match_any(path, ("internal/", "cmd/", "scripts/", "configs/", "test/", "testdata/"),
-                         shared_ci | {"go.mod", "go.sum", ".golangci.yml"}, (".go",)):
-                flags["go"] = True
-            if match_any(
+
+        def is_darwin_undo(path):
+            return match_any(
                 path,
                 (
                     "internal/history/",
@@ -101,7 +85,39 @@ jobs:
                     "internal/downloader/",
                 ),
                 shared_ci | {"go.mod", "go.sum", "codecov.yml"},
+            )
+
+        event_name = os.environ.get("GITHUB_EVENT_NAME")
+        head_parent = subprocess.run(["git", "rev-parse", "--verify", "HEAD^1"], capture_output=True, text=True)
+        files = []
+        if head_parent.returncode == 0:
+            diff = subprocess.run(["git", "diff", "--name-only", "HEAD^1", "HEAD"], capture_output=True, text=True)
+            if diff.returncode == 0:
+                files = [line.strip() for line in diff.stdout.splitlines() if line.strip()]
+
+        if event_name != "pull_request":
+            flags = {k: True for k in keys}
+            push_before = os.environ.get("PUSH_BEFORE", "").strip()
+            if (
+                event_name == "push"
+                and files
+                and push_before
+                and head_parent.stdout.strip() == push_before
             ):
+                flags["darwin_undo"] = any(is_darwin_undo(path) for path in files)
+            emit(flags)
+            raise SystemExit(0)
+
+        if head_parent.returncode != 0 or not files:
+            emit({k: True for k in keys})
+            raise SystemExit(0)
+
+        flags = {k: False for k in keys}
+        for path in files:
+            if match_any(path, ("internal/", "cmd/", "scripts/", "configs/", "test/", "testdata/"),
+                         shared_ci | {"go.mod", "go.sum", ".golangci.yml"}, (".go",)):
+                flags["go"] = True
+            if is_darwin_undo(path):
                 flags["darwin_undo"] = True
             if match_any(path, ("web/",), shared_ci):
                 flags["frontend_unit"] = True
