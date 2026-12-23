@@ -5,6 +5,16 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [v1.8.7] - 2026-12-24
+
+### Fixed
+
+- Exempt read-only `file`, `movie`, and `batch` API endpoints (including destination review preflight, preview, and browse thumbnails) from the shared write rate limiter while keeping mutations and forced-scrape endpoints (`compare-nfo`, `scrape`, `rescrape`, `scan`, etc.) rate-limited, debounce metadata-edit organize previews, and stop transient flashing in the Video destination review panel (#952).
+
+### Changed
+
+- Combine macOS CLI and desktop release builds into a single runner job and apply the `darwin_undo` path filter to single-commit pushes on `main` to reduce macOS runner contention (#953).
+
 ## [v1.8.6] - 2026-12-24
 
 ### Added
