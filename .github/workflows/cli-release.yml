@@ -345,13 +345,15 @@ jobs:
           path: dist/*
 
   build-darwin:
-    name: Build darwin binaries
+    name: Build darwin CLI and desktop binaries
     needs: [prepare-release, build-web-assets]
     if: github.event_name != 'schedule' || needs.prepare-release.outputs.nightly_should_run == 'true'
     runs-on: macos-latest
     steps:
       - name: Checkout
         uses: actions/checkout@93cb6efe18208431cddfb8368fd83d5badbf9bfd # v5
+        with:
+          persist-credentials: false
 
       - name: Set up Go
         uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16 # v6
@@ -385,7 +387,7 @@ jobs:
             -X github.com/javinizer/javinizer-go/internal/version.BuildDate=${BUILD_DATE}" \
             -o "dist/${{ env.BINARY_NAME }}-darwin-arm64" ./cmd/javinizer
 
-      - name: Create universal binary
+      - name: Create universal CLI binary
         shell: bash
         run: |
           set -euo pipefail
@@ -394,11 +396,57 @@ jobs:
             "dist/${{ env.BINARY_NAME }}-darwin-arm64" \
             -output "dist/${{ env.BINARY_NAME }}-darwin-universal"
 
-      - name: Upload artifact
+      - name: Upload CLI artifact
         uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
         with:
           name: darwin
           path: dist/*
+
+      - name: Build AMD64 and ARM64 desktop binaries
+        shell: bash
+        env:
+          CGO_ENABLED: '1'
+          CGO_LDFLAGS: '-framework UniformTypeIdentifiers'
+          VERSION: ${{ needs.prepare-release.outputs.version }}
+          COMMIT: ${{ needs.prepare-release.outputs.commit }}
+          BUILD_DATE: ${{ needs.prepare-release.outputs.build_date }}
+        run: |
+          set -euo pipefail
+          mkdir -p dist-desktop
+
+          for arch in amd64 arm64; do
+            GOOS=darwin GOARCH="${arch}" go build -trimpath -tags 'desktop,production' \
+              -ldflags="-w -s \
+                -X github.com/javinizer/javinizer-go/internal/version.Version=${VERSION} \
+                -X github.com/javinizer/javinizer-go/internal/version.Commit=${COMMIT} \
+                -X github.com/javinizer/javinizer-go/internal/version.BuildDate=${BUILD_DATE} \
+                -X github.com/javinizer/javinizer-go/internal/desktop.BuildDesktop=1" \
+              -o "dist-desktop/javinizer-app-darwin-${arch}" ./cmd/javinizer
+          done
+
+      - name: Create universal desktop binary
+        shell: bash
+        run: |
+          set -euo pipefail
+          lipo -create dist-desktop/javinizer-app-darwin-amd64 dist-desktop/javinizer-app-darwin-arm64 \
+            -output dist-desktop/javinizer-app-darwin-universal
+          rm -f dist-desktop/javinizer-app-darwin-amd64 dist-desktop/javinizer-app-darwin-arm64
+
+      - name: Package .app bundle
+        shell: bash
+        env:
+          VERSION: ${{ needs.prepare-release.outputs.version }}
+        run: |
+          set -euo pipefail
+          ./scripts/package-app-darwin.sh dist-desktop/javinizer-app-darwin-universal dist-desktop/Javinizer.app "${VERSION}" internal/desktop/icons/javinizer.icns
+          cd dist-desktop && ditto -c -k --keepParent Javinizer.app javinizer-desktop-macos-universal.zip
+          rm -rf Javinizer.app javinizer-app-darwin-universal
+
+      - name: Upload desktop artifact
+        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
+        with:
+          name: desktop-darwin
+          path: dist-desktop/*
 
   build-windows-amd64:
     name: Build windows-amd64
@@ -436,72 +484,6 @@ jobs:
         uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
         with:
           name: windows-amd64
-          path: dist/*
-
-  build-desktop-darwin:
-    name: Build desktop app (macOS)
-    needs: [prepare-release, build-web-assets]
-    if: github.event_name != 'schedule' || needs.prepare-release.outputs.nightly_should_run == 'true'
-    runs-on: macos-latest
-    steps:
-      - name: Checkout
-        uses: actions/checkout@93cb6efe18208431cddfb8368fd83d5badbf9bfd # v5
-        with:
-          persist-credentials: false
-
-      - name: Set up Go
-        uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16 # v6
-        with:
-          go-version-file: ${{ env.GO_VERSION_FILE }}
-          cache: false
-
-      - name: Restore and verify web assets
-        uses: ./.github/actions/restore-web-assets
-
-      - name: Build AMD64 and ARM64 desktop binaries
-        shell: bash
-        env:
-          CGO_ENABLED: '1'
-          CGO_LDFLAGS: '-framework UniformTypeIdentifiers'
-          VERSION: ${{ needs.prepare-release.outputs.version }}
-          COMMIT: ${{ needs.prepare-release.outputs.commit }}
-          BUILD_DATE: ${{ needs.prepare-release.outputs.build_date }}
-        run: |
-          set -euo pipefail
-          mkdir -p dist
-
-          for arch in amd64 arm64; do
-            GOOS=darwin GOARCH="${arch}" go build -trimpath -tags 'desktop,production' \
-              -ldflags="-w -s \
-                -X github.com/javinizer/javinizer-go/internal/version.Version=${VERSION} \
-                -X github.com/javinizer/javinizer-go/internal/version.Commit=${COMMIT} \
-                -X github.com/javinizer/javinizer-go/internal/version.BuildDate=${BUILD_DATE} \
-                -X github.com/javinizer/javinizer-go/internal/desktop.BuildDesktop=1" \
-              -o "dist/javinizer-app-darwin-${arch}" ./cmd/javinizer
-          done
-
-      - name: Create universal binary
-        shell: bash
-        run: |
-          set -euo pipefail
-          lipo -create dist/javinizer-app-darwin-amd64 dist/javinizer-app-darwin-arm64 \
-            -output dist/javinizer-app-darwin-universal
-          rm -f dist/javinizer-app-darwin-amd64 dist/javinizer-app-darwin-arm64
-
-      - name: Package .app bundle
-        shell: bash
-        env:
-          VERSION: ${{ needs.prepare-release.outputs.version }}
-        run: |
-          set -euo pipefail
-          ./scripts/package-app-darwin.sh dist/javinizer-app-darwin-universal dist/Javinizer.app "${VERSION}" internal/desktop/icons/javinizer.icns
-          cd dist && ditto -c -k --keepParent Javinizer.app javinizer-desktop-macos-universal.zip
-          rm -rf Javinizer.app javinizer-app-darwin-universal
-
-      - name: Upload artifact
-        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
-        with:
-          name: desktop-darwin
           path: dist/*
 
   build-desktop-windows:
@@ -783,7 +765,7 @@ jobs:
 
   create-release:
     name: Create GitHub release
-    needs: [prepare-release, build-linux, build-darwin, build-windows-amd64, build-desktop-darwin, build-desktop-windows, build-desktop-linux, merge-manifest]
+    needs: [prepare-release, build-linux, build-darwin, build-windows-amd64, build-desktop-windows, build-desktop-linux, merge-manifest]
     if: needs.prepare-release.outputs.create_release == 'true'
     runs-on: ubuntu-latest
     permissions:
