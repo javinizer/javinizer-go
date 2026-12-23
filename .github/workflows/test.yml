@@ -1368,7 +1368,7 @@ jobs:
     name: Primary Undo Contracts (macOS)
     needs: changes
     if: ${{ needs.changes.outputs.darwin_undo == 'true' }}
-    runs-on: macos-latest
+    runs-on: macos-15
     timeout-minutes: 45
 
     steps:
