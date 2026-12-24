@@ -514,23 +514,19 @@ export function createReviewState(
 		})(),
 	);
 
-	const editedMovieKey = $derived.by(() => {
-		const fp = currentResult?.file_path;
-		if (!fp || !editedMovies.has(fp)) return '';
-		return JSON.stringify(editedMovies.get(fp));
-	});
-	let debouncedEditedMovieKey = $state('');
-	let debouncedEditedMoviePath = '';
+	const previewMovieKey = $derived(currentMovie ? JSON.stringify(currentMovie) : '');
+	let debouncedPreviewMovieKey = $state('');
+	let debouncedPreviewMoviePath = '';
 	$effect(() => {
 		const fp = currentResult?.file_path ?? '';
-		const key = editedMovieKey;
-		if (fp !== debouncedEditedMoviePath || key === '') {
-			debouncedEditedMoviePath = fp;
-			debouncedEditedMovieKey = key;
+		const key = previewMovieKey;
+		if (fp !== debouncedPreviewMoviePath || !editedMovies.has(fp)) {
+			debouncedPreviewMoviePath = fp;
+			debouncedPreviewMovieKey = key;
 			return;
 		}
 		const timer = setTimeout(() => {
-			debouncedEditedMovieKey = key;
+			debouncedPreviewMovieKey = key;
 		}, 250);
 		return () => clearTimeout(timer);
 	});
@@ -605,7 +601,7 @@ export function createReviewState(
 				applyPreset,
 				applyScalarStrategy,
 				applyArrayStrategy,
-				debouncedEditedMovieKey,
+				debouncedPreviewMovieKey,
 			],
 			queryFn: () => {
 				const copyOnly = organizeOperation !== 'move';
