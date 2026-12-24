@@ -348,7 +348,7 @@ jobs:
     name: Build darwin CLI and desktop binaries
     needs: [prepare-release, build-web-assets]
     if: github.event_name != 'schedule' || needs.prepare-release.outputs.nightly_should_run == 'true'
-    runs-on: macos-latest
+    runs-on: macos-15-intel
     steps:
       - name: Checkout
         uses: actions/checkout@93cb6efe18208431cddfb8368fd83d5badbf9bfd # v5
@@ -375,13 +375,13 @@ jobs:
           set -euo pipefail
           mkdir -p dist
 
-          GOOS=darwin GOARCH=amd64 go build -trimpath -ldflags="-w -s \
+          GOOS=darwin GOARCH=amd64 CC="clang -arch x86_64" CXX="clang++ -arch x86_64" go build -trimpath -ldflags="-w -s \
             -X github.com/javinizer/javinizer-go/internal/version.Version=${VERSION} \
             -X github.com/javinizer/javinizer-go/internal/version.Commit=${COMMIT} \
             -X github.com/javinizer/javinizer-go/internal/version.BuildDate=${BUILD_DATE}" \
             -o "dist/${{ env.BINARY_NAME }}-darwin-amd64" ./cmd/javinizer
 
-          GOOS=darwin GOARCH=arm64 go build -trimpath -ldflags="-w -s \
+          GOOS=darwin GOARCH=arm64 CC="clang -arch arm64" CXX="clang++ -arch arm64" go build -trimpath -ldflags="-w -s \
             -X github.com/javinizer/javinizer-go/internal/version.Version=${VERSION} \
             -X github.com/javinizer/javinizer-go/internal/version.Commit=${COMMIT} \
             -X github.com/javinizer/javinizer-go/internal/version.BuildDate=${BUILD_DATE}" \
@@ -395,6 +395,9 @@ jobs:
             "dist/${{ env.BINARY_NAME }}-darwin-amd64" \
             "dist/${{ env.BINARY_NAME }}-darwin-arm64" \
             -output "dist/${{ env.BINARY_NAME }}-darwin-universal"
+          archs="$(lipo -archs "dist/${{ env.BINARY_NAME }}-darwin-universal")"
+          echo "CLI universal archs: ${archs}"
+          [[ " ${archs} " == *" x86_64 "* && " ${archs} " == *" arm64 "* ]]
 
       - name: Upload CLI artifact
         uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
@@ -415,7 +418,10 @@ jobs:
           mkdir -p dist-desktop
 
           for arch in amd64 arm64; do
-            GOOS=darwin GOARCH="${arch}" go build -trimpath -tags 'desktop,production' \
+            clang_arch="${arch}"
+            if [[ "${arch}" == "amd64" ]]; then clang_arch="x86_64"; fi
+            GOOS=darwin GOARCH="${arch}" CC="clang -arch ${clang_arch}" CXX="clang++ -arch ${clang_arch}" \
+              go build -trimpath -tags 'desktop,production' \
               -ldflags="-w -s \
                 -X github.com/javinizer/javinizer-go/internal/version.Version=${VERSION} \
                 -X github.com/javinizer/javinizer-go/internal/version.Commit=${COMMIT} \
@@ -430,6 +436,9 @@ jobs:
           set -euo pipefail
           lipo -create dist-desktop/javinizer-app-darwin-amd64 dist-desktop/javinizer-app-darwin-arm64 \
             -output dist-desktop/javinizer-app-darwin-universal
+          archs="$(lipo -archs dist-desktop/javinizer-app-darwin-universal)"
+          echo "Desktop universal archs: ${archs}"
+          [[ " ${archs} " == *" x86_64 "* && " ${archs} " == *" arm64 "* ]]
           rm -f dist-desktop/javinizer-app-darwin-amd64 dist-desktop/javinizer-app-darwin-arm64
 
       - name: Package .app bundle
