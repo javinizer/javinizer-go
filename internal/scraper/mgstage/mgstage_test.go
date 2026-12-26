@@ -405,8 +405,42 @@ func TestCancellationAndFailures(t *testing.T) {
 		return &http.Response{StatusCode: 200, Header: make(http.Header), Request: final, Body: io.NopCloser(strings.NewReader(`<table><tr><th>品番：</th><td>200GANA-123</td></tr></table>`))}, nil
 	}), 0)
 	require.False(t, rs.checkDirectURL(context.Background(), testProductURL))
-	require.Empty(t, extractTrailerURL(docFromHTML(t, `<iframe title="empty trailer"></iframe>`), rs.Client))
 	require.Equal(t, 1, rCalls)
+}
+
+func TestScrapeURLTrailer(t *testing.T) {
+	const (
+		detailURI  = "/product/product_detail/200GANA-123/"
+		sampleURI  = "/sampleplayer/sampleRespons.php?pid=own-1"
+		ownSample  = `<p class="sample_movie_btn"><a href="/sampleplayer/sampleplayer.html/own-1" class="button_sample"></a></p>`
+		related    = `<div class="rank_list"><p class="sample_movie_btn"><a href="/sampleplayer/sampleplayer.html/other-2" class="button_sample"></a></p></div>`
+		streamJSON = `{"url":"https:\/\/sample.mgstage.com\/sample\/nanpatv\/200gana\/123\/200gana-123_20260512T183005.ism\/request?uid=1&amp;pid=own-1"}`
+	)
+	page := func(sample string) mockResp {
+		return mockResp{200, strings.Replace(detailHTML("200GANA-123", "T"), `<div class="detail_data">`, `<div class="detail_data">`+sample, 1) + related}
+	}
+	for name, tc := range map[string]struct {
+		routes map[string]mockResp
+		want   string
+	}{
+		"own sample":             {map[string]mockResp{detailURI: page(ownSample), sampleURI: {200, streamJSON}}, "https://sample.mgstage.com/sample/nanpatv/200gana/123/200gana-123_20260512T183005.mp4"},
+		"only related samples":   {map[string]mockResp{detailURI: page("")}, ""},
+		"sample has no url":      {map[string]mockResp{detailURI: page(ownSample), sampleURI: {200, `{"url":""}`}}, ""},
+		"sample is not a stream": {map[string]mockResp{detailURI: page(ownSample), sampleURI: {200, `{"url":"https://sample.mgstage.com/age-check"}`}}, ""},
+		"sample lookup fails":    {map[string]mockResp{detailURI: page(ownSample), sampleURI: {500, "error"}}, ""},
+	} {
+		t.Run(name, func(t *testing.T) {
+			res, err := newScriptedScraper(t, true, tc.routes).ScrapeURL(context.Background(), testProductURL)
+			require.NoError(t, err)
+			assert.Equal(t, "200GANA-123", res.ID)
+			assert.Equal(t, tc.want, res.TrailerURL)
+		})
+	}
+
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	s := newScriptedScraper(t, true, nil)
+	assert.Empty(t, s.fetchTrailerURL(ctx, docFromHTML(t, `<div class="detail_data">`+ownSample+`</div>`)))
 }
 
 func TestOfflineHTMLNestingLimit(t *testing.T) {
