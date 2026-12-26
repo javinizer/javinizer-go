@@ -37,9 +37,6 @@ var (
 	videoIDTextRe      = regexp.MustCompile(`<td\s+class="text">([^<]+)</td>`)
 	genreAnchorRe      = regexp.MustCompile(`class="genre"[^>]*><a[^>]*>([^<]+)</a>`)
 	starAnchorRe       = regexp.MustCompile(`class="star"[^>]*><a([^>]*)>([^<]+)</a>`)
-	metaDescRe         = regexp.MustCompile(`(?i)<meta[^>]*name=["']description["'][^>]*content=["']([^"']+)["']`)
-	reviewCellRe       = regexp.MustCompile(`id="video_review"[^>]*>[\s\S]*?class="text"[^>]*>([\s\S]*?)</td>`)
-	reviewDivRe        = regexp.MustCompile(`id="video_review"[^>]*>([\s\S]*?)</div>`)
 	reVideoThumbDiv    = regexp.MustCompile(`<div[^>]*class="video"[^>]*>[\s\S]*?<div class="id">([^<]+)</div>`)
 	reVideoThumbID     = regexp.MustCompile(`id="vid_([a-zA-Z0-9]+)"`)
 	reLegacyHrefLang   = regexp.MustCompile(`href="(/?(?:en|ja|cn|tw)/\?v=[a-zA-Z0-9]+)"`)
@@ -330,6 +327,9 @@ func extractIDFromURL(u *url.URL) string {
 }
 
 func (s *scraper) parseDetailPage(html, id, sourceURL, language string) (*models.ScraperResult, error) {
+	// Reviews and comments follow the movie's own data. Their links point to file hosts, not samples.
+	html, _, _ = strings.Cut(html, `<div id="video_reviews"`)
+	html, _, _ = strings.Cut(html, `<div id="video_comments"`)
 	canonicalID := s.extractVideoID(html)
 	if canonicalID == "" {
 		canonicalID = id
@@ -349,6 +349,9 @@ func (s *scraper) parseDetailPage(html, id, sourceURL, language string) (*models
 	}
 
 	result.Title = s.extractTitle(html, id)
+	if language == "ja" {
+		result.OriginalTitle = result.Title
+	}
 	result.ReleaseDate = s.extractReleaseDate(html)
 	result.Runtime = s.extractRuntime(html)
 	result.Director = s.extractField(doc, "video_director")
@@ -358,7 +361,6 @@ func (s *scraper) parseDetailPage(html, id, sourceURL, language string) (*models
 	result.Genres = s.extractGenres(html)
 	result.Actresses, result.CastNameEvidence = s.extractActressesWithEvidence(html)
 	result.CastNameProvenance = castNameProvenance(result.Actresses, result.CastNameEvidence)
-	result.Description = s.extractDescription(html)
 	result.Rating = s.extractRating(html, doc)
 	result.CoverURL = scraperutil.NormalizeDMMCoverURL(s.extractCoverURL(html))
 
@@ -482,22 +484,6 @@ func (s *scraper) extractActressesWithEvidence(html string) ([]models.ActressInf
 		}
 	}
 	return actresses, evidence
-}
-
-func (s *scraper) extractDescription(html string) string {
-	if desc := strings.TrimSpace(scraperutil.FirstRegexGroup(html, metaDescRe)); desc != "" {
-		return desc
-	}
-	if desc := strings.TrimSpace(scraperutil.FirstRegexGroup(html, reviewCellRe)); len(desc) >= 20 && !strings.Contains(desc, "star-rating-control") {
-		return desc
-	}
-	if raw := scraperutil.FirstRegexGroup(html, reviewDivRe); raw != "" {
-		text := scraperutil.CleanString(scraperutil.StripTags(raw))
-		if len(text) > 50 && !strings.Contains(text, "star-rating-control") {
-			return text
-		}
-	}
-	return ""
 }
 
 func (s *scraper) extractRating(html string, doc *goquery.Document) *models.Rating {

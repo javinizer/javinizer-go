@@ -116,8 +116,8 @@ func (d *Downloader) downloadAttempts(ctx context.Context, url, destPath string,
 		return failDownloadResult(result, startTime, fmt.Errorf(failure, err))
 	}
 
-	if d.config.UserAgent != "" {
-		req.Header.Set("User-Agent", d.config.UserAgent)
+	if ua := httpclient.ResolveMediaUserAgent(url, d.config.UserAgent); ua != "" {
+		req.Header.Set("User-Agent", ua)
 	}
 	switch mediaType {
 	case MediaTypeCover, MediaTypePoster, MediaTypeExtrafanart, MediaTypeActress:
@@ -154,7 +154,7 @@ func (d *Downloader) cleanupStagedTemp(tempPath, destPath string, id installedDe
 func (d *Downloader) downloadOnce(ctx context.Context, req *http.Request, url, destPath string, mediaType MediaType, startTime time.Time, initialSize int64, options []any) (*DownloadResult, error) {
 	result := &DownloadResult{URL: url, LocalPath: destPath, Type: mediaType, Size: initialSize}
 
-	resp, err := d.httpClient.Do(req)
+	resp, err := d.openMedia(req)
 	if err != nil {
 		return failDownloadResult(result, startTime, fmt.Errorf("failed to download: %w", err))
 	}

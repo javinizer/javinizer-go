@@ -281,3 +281,17 @@ func TestOfflineFailuresAndNestingLimit(t *testing.T) {
 		require.Equal(t, 1, calls)
 	}
 }
+
+func TestParseRuntime(t *testing.T) {
+	for in, want := range map[string]int{
+		"【収録時間】11:28<br />":        11,
+		"【収録時間】1:05:10<br />":      65,
+		"【収録時間 】55分36秒<br />":      55,
+		"収録時間：約６０分":                60,
+		"９０分":                      90,
+		"5分間我慢できずに<br />":          0,
+		"5分間我慢できずに【収録時間】30分<br />": 30,
+	} {
+		assert.Equal(t, want, parseRuntime(in), in)
+	}
+}

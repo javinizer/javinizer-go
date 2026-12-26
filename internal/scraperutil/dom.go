@@ -14,10 +14,11 @@ import (
 )
 
 var (
-	stripTagsRe    = regexp.MustCompile(`(?s)<[^>]*>`)
-	idHyphenRe     = regexp.MustCompile(`(?i)\b([A-Za-z0-9]*[A-Za-z][A-Za-z0-9]*-\d+[A-Za-z]*)\b`)
-	idCompactRe    = regexp.MustCompile(`(?i)\b([A-Za-z]+\d+[A-Za-z]*)\b`)
-	clockRuntimeRe = regexp.MustCompile(`(\d{1,2}):(\d{2})(?::(\d{2}))?`)
+	performerProfileRe = regexp.MustCompile(`(?s)\s*[0-9０-９]{2}\s*歳.*$`)
+	stripTagsRe        = regexp.MustCompile(`(?s)<[^>]*>`)
+	idHyphenRe         = regexp.MustCompile(`(?i)\b([A-Za-z0-9]*[A-Za-z][A-Za-z0-9]*-\d+[A-Za-z]*)\b`)
+	idCompactRe        = regexp.MustCompile(`(?i)\b([A-Za-z]+\d+[A-Za-z]*)\b`)
+	clockRuntimeRe     = regexp.MustCompile(`(\d{1,2}):(\d{2})(?::(\d{2}))?`)
 )
 
 // AttrSelector pairs a CSS selector with an HTML attribute name (empty reads element text).
@@ -271,6 +272,11 @@ func ExtractHyphenOrCompactID(v string) string {
 		return strings.ToUpper(m[1])
 	}
 	return ""
+}
+
+// StripPerformerProfile drops the age and occupation that amateur credits append to a name, as in "みら 22歳 アパレル関係".
+func StripPerformerProfile(name string) string {
+	return CleanString(performerProfileRe.ReplaceAllString(name, ""))
 }
 
 // ActressFromName builds an ActressInfo from a single display name, splitting non-Japanese names into FirstName and trailing LastName.

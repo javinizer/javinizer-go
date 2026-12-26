@@ -515,7 +515,7 @@ func responseLocalizedFields(data *r18Response) localizedMovieFields {
 	return localizedMovieFields{
 		TitleEn:          data.TitleEn,
 		TitleJa:          data.TitleJA,
-		DescriptionEn:    data.DescriptionEn,
+		DescriptionEn:    cmp.Or(data.DescriptionEn, data.CommentEn),
 		DescriptionJa:    data.Description,
 		DirectorEn:       directorEn,
 		DirectorJa:       directorJa,
@@ -849,6 +849,7 @@ type r18Response struct {
 	TitleEn       string `json:"title_en"`
 	Description   string `json:"description"`
 	DescriptionEn string `json:"description_en"`
+	CommentEn     string `json:"comment_en"`
 	ReleaseDate   string `json:"release_date"`
 	Runtime       int    `json:"runtime_mins"`
 

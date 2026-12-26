@@ -264,8 +264,6 @@ func TestURLAndFieldHelpers(t *testing.T) {
 	_ = s.extractTrailerURL(`<video src="https://example.com/sample.mp4">test</video>`)
 	assert.Equal(t, 2024, s.extractReleaseDate(`Release Date: 2024-06-01`).Year())
 	assert.Equal(t, 90, s.extractRuntime(`Length: 90 min`))
-	assert.Equal(t, "A great movie description", s.extractDescription(`<meta name="description" content="A great movie description">`))
-	_ = s.extractDescription(`<div id="video_review">` + strings.Repeat("This is a great movie with many scenes. ", 3) + `</div>`)
 	for _, tc := range []struct {
 		host string
 		want bool
@@ -721,4 +719,20 @@ func TestGalleryFallbacksFilterInvalidMediaAndDeduplicate(t *testing.T) {
 	require.Equal(t, "?v=valid123", s.extractMovieURLFromHTML(`<div class="video"><div class="id">ABC-123</div></div><div class="video" id="vid_valid123"><div class="id">ABC-123</div></div>`, "ABC-123"))
 	actresses, _ := s.extractActressesWithEvidence(`<span class="star"><a href="vl_star.php?s=aa"> </a></span><span class="star"><a href="vl_star.php?s=bb">Alice</a></span><span class="star"><a href="vl_star.php?s=cc">Alice</a></span>`)
 	require.Len(t, actresses, 1)
+}
+
+func TestDetailPageIgnoresUserPostsAndBoilerplate(t *testing.T) {
+	const page = `<html><head><title>IPX-535 作品タイトル - JAVLibrary</title><meta name="description" content="「IPX-535 作品タイトル」の詳細情報とディスカッション。このビデオをレビューや他人と議論することができます。"></head><body>
+<div id="video_id"><table><tr><td class="text">IPX-535</td></tr></table></div><div class="previewthumbs"><img src="https://pics.dmm.co.jp/digital/video/ipx00535/ipx00535-1.jpg"></div>%s
+<div id="video_reviews"><div class="header">User Reviews</div></div><div id="video_comments"><a href="redirect.php?url=https%%3A%%2F%%2Fwww.extmatrix.com%%2Ffiles%%2FIPX-535_4K.mp4.html">x</a><img src="https://host.example/sample.jpg"></div></body></html>`
+	s := newScraper(&models.ScraperSettings{Enabled: true}, nil, models.FlareSolverrConfig{})
+	for _, tc := range []struct{ language, body, wantOriginal, wantTrailer string }{
+		{"ja", "", "作品タイトル", ""},
+		{"en", `<a href="https://example.com/sample_movie.mp4">sample</a>`, "", "https://example.com/sample_movie.mp4"},
+	} {
+		res, err := s.parseDetailPage(fmt.Sprintf(page, tc.body), "IPX-535", "https://www.javlibrary.com/x", tc.language)
+		require.NoError(t, err)
+		assert.Equal(t, []string{"作品タイトル", tc.wantOriginal, tc.wantTrailer, ""}, []string{res.Title, res.OriginalTitle, res.TrailerURL, res.Description})
+		assert.NotContains(t, res.ScreenshotURL, "https://host.example/sample.jpg")
+	}
 }

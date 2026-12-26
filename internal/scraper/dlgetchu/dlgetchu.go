@@ -20,6 +20,7 @@ var (
 	itemIDRegex             = regexp.MustCompile(`(?i)(?:作品ID[:：]\s*|id=|/item)(\d{4,})|^(\d{4,})$`)
 	descriptionRegex        = regexp.MustCompile(`(?is)作品内容</td>(.*?)</td>`)
 	releaseDateRegex        = regexp.MustCompile(`(\d{4}/\d{2}/\d{2})`)
+	labeledRuntimeRegex     = regexp.MustCompile(`(?:収録|再生)時間\s*】?\s*[:：]?\s*約?\s*(?:([0-9０-９]{1,3})\s*分|(\d{1,2}(?::\d{2}){1,2}))`)
 	runtimeRegex            = regexp.MustCompile(`([０-９\s]{1,3})分`)
 	makerRegex              = regexp.MustCompile(`(?is)dojin_circle_detail\.php\?id=\d+[^>]*>([^<]+)</a>`)
 	genreRegex              = regexp.MustCompile(`(?is)genre_id=\d+[^>]*>([^<]+)</a>`)
@@ -188,11 +189,7 @@ func parseDetailPage(doc *goquery.Document, html, sourceURL, fallbackID string) 
 		result.ReleaseDate = scraperutil.ParseDate(m[1])
 	}
 
-	if m := runtimeRegex.FindStringSubmatch(html); len(m) > 1 {
-		if v, err := strconv.Atoi(strings.TrimSpace(strings.ReplaceAll(fullWidthDigitsReplacer.Replace(m[1]), " ", ""))); err == nil {
-			result.Runtime = v
-		}
-	}
+	result.Runtime = parseRuntime(html)
 
 	if m := descriptionRegex.FindStringSubmatch(html); len(m) > 1 {
 		result.Description = scraperutil.CleanString(scraperutil.StripTags(m[1]))
@@ -248,4 +245,22 @@ func extractNumericID(v string) string {
 		return strings.TrimSpace(m[2])
 	}
 	return ""
+}
+
+// parseRuntime prefers the uploader's labeled runtime, which is written as minutes or as a clock.
+// Without a label only full-width minutes count, because plots mention unrelated durations.
+func parseRuntime(html string) int {
+	m := labeledRuntimeRegex.FindStringSubmatch(html)
+	if m == nil {
+		m = runtimeRegex.FindStringSubmatch(html)
+	}
+	if len(m) == 0 {
+		return 0
+	}
+	if m[1] == "" {
+		minutes, _ := scraperutil.ParseClockMinutes(m[2], true, true)
+		return minutes
+	}
+	minutes, _ := strconv.Atoi(strings.ReplaceAll(fullWidthDigitsReplacer.Replace(strings.TrimSpace(m[1])), " ", ""))
+	return minutes
 }

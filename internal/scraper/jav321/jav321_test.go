@@ -291,3 +291,22 @@ func TestOfflineHTMLNestingLimit(t *testing.T) {
 		require.Equal(t, 1, calls)
 	}
 }
+
+func TestDetailPageMetadata(t *testing.T) {
+	const page = `<div class="panel-heading"><h3>作品タイトル 桜空もも <small>ipx-535 桜空もも</small></h3></div><div class="panel-body"><div class="row"><div class="col-md-9"><b>出演者</b>: %s<br><b>品番</b>: ipx-535<br><b>平均評価</b>: %s<br></div></div>
+<div class="row"><div class="col-md-12"><video><source src="https://example.com/a.mp4"></video><script>videojs("vjs_sample_player")</script></div></div><div class="row"><div class="col-md-12">%s</div></div></div>`
+	const plot = "事前周知なしでハメまくりシリーズ完全復活！"
+	parse := func(cast, rating, text string) *models.ScraperResult {
+		return ParseHTML(mustDoc(t, fmt.Sprintf(page, cast, rating, text)), "https://jp.jav321.com/video/ipx00535")
+	}
+
+	res := parse(`<a href="/star/1039157/1">桜空もも</a> &nbsp; `, "4.5", plot)
+	assert.Equal(t, []string{"IPX-535", "作品タイトル 桜空もも", "作品タイトル 桜空もも", plot}, []string{res.ID, res.Title, res.OriginalTitle, res.Description})
+	assert.Equal(t, &models.Rating{Score: 9}, res.Rating)
+	assert.Equal(t, []models.ActressInfo{{JapaneseName: "桜空もも"}}, res.Actresses)
+
+	res = parse("西城奈々美 34歳 宝石販売", "", "")
+	assert.Empty(t, res.Description)
+	assert.Nil(t, res.Rating)
+	assert.Equal(t, []models.ActressInfo{{JapaneseName: "西城奈々美"}}, res.Actresses)
+}

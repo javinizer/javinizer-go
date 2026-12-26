@@ -473,3 +473,21 @@ func TestOfflineHTMLNestingLimit(t *testing.T) {
 	require.ErrorContains(t, err, "open stack of elements exceeds 512 nodes")
 	require.Equal(t, 2, calls)
 }
+
+func TestReviewRatingAndPlainTextCast(t *testing.T) {
+	rating := func(review string) *models.Rating {
+		return extractRating(docFromHTML(t, `<table><tr><th>評価：</th><td class="review">`+review+`</td></tr></table>`))
+	}
+	assert.Equal(t, &models.Rating{Score: 8.2, Votes: 11}, rating(`<span class="star_45_49"></span>4.1 (11 件)`))
+	assert.Nil(t, rating(`<span class="star_00"></span>0.0 (0 件)`))
+
+	for cell, want := range map[string][]models.ActressInfo{
+		"みら 22歳 アパレル関係":                   {{JapaneseName: "みら"}},
+		`<a href="/s">西城奈々美 34歳 宝石販売</a>`: {{JapaneseName: "西城奈々美"}},
+		`<a href="/s">乙都さきの</a>`:          {{JapaneseName: "乙都さきの"}},
+		"":                                {},
+		"----":                            {},
+	} {
+		assert.Equal(t, want, extractActresses(docFromHTML(t, `<table><tr><th>出演：</th><td> `+cell+` </td></tr></table>`)), cell)
+	}
+}

@@ -928,3 +928,12 @@ func Benchmark_ErrorHandling(b *testing.B) {
 		_, _ = s.GetURL(context.Background(), fmt.Sprintf("TEST-%d", i))
 	}
 }
+
+func TestLiveCommentIsDescription(t *testing.T) {
+	var data r18Response
+	require.NoError(t, json.Unmarshal([]byte(`{"dvd_id":"MIDE-001","title_en":"Title","comment_en":"A plot summary."}`), &data))
+	result := &models.ScraperResult{}
+	resolveLocalizedStrings("en", &data, result)
+	assert.Equal(t, "A plot summary.", result.Description)
+	assert.Equal(t, "A plot summary.", (&scraper{}).buildTranslations(&data, "")[0].Description)
+}

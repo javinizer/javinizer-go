@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"html"
 	"net/url"
 	"regexp"
 	"strconv"
@@ -11,6 +12,8 @@ import (
 	"time"
 
 	"github.com/PuerkitoBio/goquery"
+	"github.com/javinizer/javinizer-go/internal/httpclient"
+	"github.com/javinizer/javinizer-go/internal/logging"
 	"github.com/javinizer/javinizer-go/internal/models"
 	"github.com/javinizer/javinizer-go/internal/scraperutil"
 )
@@ -26,6 +29,7 @@ var (
 	runtimeClockRegex = regexp.MustCompile(`^(\d{1,2}):(\d{2})(?::(\d{2}))?$`)
 	runtimeMinRegex   = regexp.MustCompile(`(\d{1,4})\s*(?:minutes|min|分)?`)
 	releaseDateRegex  = regexp.MustCompile(`(\d{4})[/-](\d{1,2})[/-](\d{1,2})`)
+	playerTagRegex    = regexp.MustCompile(`(?i)<FC2_VideoPlayer[^>]*>`)
 	productIDRegex    = regexp.MustCompile(`(?i)商品ID\s*:\s*FC2\s*PPV\s*(\d{5,10})`)
 )
 
@@ -74,7 +78,10 @@ func (s *scraper) ScrapeURL(ctx context.Context, rawURL string) (*models.Scraper
 		return nil, models.NewScraperNotFoundError("FC2", "page not found")
 	}
 
-	return parseIdentifiedDetailPage(doc, rawURL, resolveDetailArticleID(html, rawURL, articleID)), nil
+	articleID = resolveDetailArticleID(html, rawURL, articleID)
+	result := parseIdentifiedDetailPage(doc, rawURL, articleID)
+	result.TrailerURL = s.fetchTrailerURL(ctx, doc, articleID)
+	return result, nil
 }
 
 func (s *scraper) ResolveSearchQuery(input string) (string, bool) {
@@ -119,8 +126,36 @@ func (s *scraper) Search(ctx context.Context, id string) (*models.ScraperResult,
 	if actualArticleID := extractArticleID(result.ID); actualArticleID != "" && expectedArticleID != actualArticleID {
 		return nil, models.NewScraperNotFoundError("FC2", fmt.Sprintf("movie %s not found on FC2", id))
 	}
+	result.TrailerURL = s.fetchTrailerURL(ctx, doc, expectedArticleID)
 
 	return result, nil
+}
+
+// fetchTrailerURL looks up the MP4 behind the page's sample player; the page itself links only an
+// HTML embed. FC2 signs the video URL, so it stops working after a while. The lookup is best effort:
+// a failure must not discard the scraped metadata.
+func (s *scraper) fetchTrailerURL(ctx context.Context, doc *goquery.Document, articleID string) string {
+	if doc.Find("meta[property='og:video']").AttrOr("content", "") == "" || s.RateLimiter.Wait(ctx) != nil {
+		return ""
+	}
+	var sample struct {
+		Path string `json:"path"`
+	}
+	target := fmt.Sprintf("%s/api/v2/videos/%s/sample", s.BaseURL, articleID)
+	resp, err := s.Client.R().SetContext(ctx).
+		SetHeader("User-Agent", httpclient.ResolveMediaUserAgent(defaultBaseURL, "")).
+		Get(target)
+	if err == nil {
+		err = json.Unmarshal(resp.Body(), &sample)
+	}
+	if err != nil {
+		logging.Debugf("FC2: failed to look up sample video for %s: %v", articleID, err)
+		return ""
+	}
+	if !scraperutil.IsHTTPURL(sample.Path) {
+		return ""
+	}
+	return sample.Path
 }
 
 // ParseHTML parses an FC2 detail page from a goquery.Document and the original raw HTML string.
@@ -170,10 +205,11 @@ func parseIdentifiedDetailPage(doc *goquery.Document, sourceURL, articleID strin
 	}
 	result.OriginalTitle = result.Title
 
-	result.Description = stripFC2IDPrefix(scraperutil.FirstValue(doc,
+	// Sellers' embedded player tags arrive in the summary as escaped markup.
+	result.Description = scraperutil.CleanString(playerTagRegex.ReplaceAllString(html.UnescapeString(stripFC2IDPrefix(scraperutil.FirstValue(doc,
 		scraperutil.AttrSelector{Selector: "meta[property='og:description']", Attr: "content"},
 		scraperutil.AttrSelector{Selector: "meta[name='description']", Attr: "content"},
-	))
+	))), ""))
 	result.ReleaseDate = parseReleaseDate(extractInfoValue(doc, "販売日"))
 	result.Runtime = parseRuntime(scraperutil.CleanString(doc.Find(".items_article_MainitemThumb .items_article_info").First().Text()))
 	result.Maker = scraperutil.CleanString(doc.Find(".items_article_headerInfo a[href*='/users/']").First().Text())
@@ -186,7 +222,6 @@ func parseIdentifiedDetailPage(doc *goquery.Document, sourceURL, articleID strin
 	result.CoverURL = coverURL
 	result.PosterURL = coverURL
 	result.ScreenshotURL = extractScreenshotURLs(doc, sourceURL)
-	result.TrailerURL = normalizeURL(doc.Find("meta[property='og:video']").AttrOr("content", ""), sourceURL)
 	result.Rating = extractRating(doc)
 
 	return result
@@ -212,7 +247,11 @@ func extractRating(doc *goquery.Document) *models.Rating {
 		if score <= 0 && votes == 0 {
 			return true
 		}
-		rating = &models.Rating{Score: score, Votes: votes}
+		best := toFloat64(agg["bestRating"])
+		if best <= 0 {
+			best = 5 // schema.org default
+		}
+		rating = &models.Rating{Score: score * 10 / best, Votes: votes}
 		return false
 	})
 	return rating

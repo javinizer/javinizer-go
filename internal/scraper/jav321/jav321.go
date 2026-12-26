@@ -210,7 +210,12 @@ func parseDetailPage(doc *goquery.Document, sourceURL, fallbackID string) *model
 	}
 
 	htmlText, _ := doc.Html()
-	rawHeading := scraperutil.CleanString(doc.Find(".panel-heading h3").First().Text())
+	heading := doc.Find(".panel-heading h3").First()
+	rawHeading := scraperutil.CleanString(heading.Text())
+	// The nested <small> repeats the ID and cast after the title.
+	titleNode := heading.Clone()
+	titleNode.Find("small").Remove()
+	titleText := scraperutil.CleanString(titleNode.Text())
 
 	if id := extractLabeledValue(htmlText, idLabels); id != "" {
 		result.ID = strings.ToUpper(scraperutil.ExtractHyphenOrCompactID(id))
@@ -225,8 +230,8 @@ func parseDetailPage(doc *goquery.Document, sourceURL, fallbackID string) *model
 	result.ID = preferPrefixedVideoPathID(sourceURL, result.ID)
 	result.ContentID = result.ID
 
-	if rawHeading != "" {
-		result.Title = stripTitleID(rawHeading, result.ID)
+	if titleText != "" {
+		result.Title = stripTitleID(titleText, result.ID)
 		if pageID != "" && pageID != result.ID {
 			result.Title = stripTitleID(result.Title, pageID)
 		}
@@ -261,6 +266,7 @@ func parseDetailPage(doc *goquery.Document, sourceURL, fallbackID string) *model
 	result.Maker = extractLabeledAnchorValue(htmlText, []string{"メーカー", "片商", "maker", "studio"})
 	result.Series = extractLabeledAnchorValue(htmlText, []string{"シリーズ", "系列", "series"})
 	result.Description = extractDescription(doc, htmlText)
+	result.Rating = extractRating(htmlText)
 	result.Genres = extractGenres(doc)
 	result.Actresses = extractActresses(htmlText)
 	result.CoverURL = extractCoverURL(doc, sourceURL)
@@ -300,8 +306,20 @@ func extractLabeledAnchorValue(htmlText string, labels []string) string {
 	return ""
 }
 
+func extractRating(htmlText string) *models.Rating {
+	score, err := strconv.ParseFloat(extractLabeledValue(htmlText, []string{"平均評価"}), 64)
+	if err != nil || score <= 0 {
+		return nil
+	}
+	return &models.Rating{Score: score * 2}
+}
+
 func extractDescription(doc *goquery.Document, htmlText string) string {
+	plot := doc.Find(".panel-body > .row > .col-md-12").FilterFunction(func(_ int, s *goquery.Selection) bool {
+		return s.Find("a, img, ins, script, video").Length() == 0 && isUsableDescription(s.Text())
+	}).First()
 	for _, candidate := range []string{
+		scraperutil.CleanString(plot.Text()),
 		scraperutil.CleanString(doc.Find("meta[name='description']").AttrOr("content", "")),
 		scraperutil.CleanString(doc.Find("meta[property='og:description']").AttrOr("content", "")),
 		extractLabeledValue(htmlText, []string{"説明", "介紹", "介绍", "内容", "description"}),
@@ -341,7 +359,7 @@ func extractActresses(htmlText string) []models.ActressInfo {
 	}
 
 	for _, rawName := range names {
-		name := scraperutil.CleanString(rawName)
+		name := scraperutil.StripPerformerProfile(rawName)
 		if name == "" || seen[name] || len(name) > 80 {
 			continue
 		}
@@ -374,7 +392,7 @@ func extractLabeledAnchorValues(htmlText string, labels []string) []string {
 			add(html.UnescapeString(scraperutil.StripTags(match[1])))
 		}
 		if len(values) == 0 {
-			for _, v := range splitValues(html.UnescapeString(scraperutil.StripTags(section))) {
+			for _, v := range splitValues(scraperutil.StripPerformerProfile(html.UnescapeString(scraperutil.StripTags(section)))) {
 				add(v)
 			}
 		}

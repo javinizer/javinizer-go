@@ -59,6 +59,10 @@ func newTestScraper(t *testing.T, cfg site, rateLimit int) (*scraper, *httptest.
 		case r.URL.Path == "/result_published/":
 			assert.Equal(t, srv.URL+"/", r.Header.Get("Referer"))
 			assert.Equal(t, "star835", r.URL.Query().Get("q"))
+			if c, err := r.Cookie("xcity_js"); err != nil || c.Value != "1" {
+				_, _ = w.Write(fixture(t, "search_gate.html"))
+				return
+			}
 			if cfg.searchStatus != 0 {
 				w.WriteHeader(cfg.searchStatus)
 				return
@@ -147,6 +151,7 @@ func TestSearchErrorsCapsAndCancellation(t *testing.T) {
 		{"STAR-835", site{search: "search.html", detailStatus: map[string]int{"200001": 503, "118151": 503}}, models.ScraperErrorKindUnavailable},
 		{"STAR-835", site{search: "search.html", detailStatus: map[string]int{"118151": 503}}, models.ScraperErrorKindNotFound},
 		{"STAR-835", site{search: "search_outside.html"}, models.ScraperErrorKindNotFound},
+		{"STAR-835", site{search: "search_gate.html"}, models.ScraperErrorKindBlocked},
 	} {
 		s, _ := newTestScraper(t, tc.site, 0)
 		got, err := s.Search(context.Background(), tc.id)
