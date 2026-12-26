@@ -266,6 +266,7 @@ func parseDetailPage(doc *goquery.Document, sourceURL, fallbackID string) *model
 	result.CoverURL = extractCoverURL(doc, sourceURL)
 	result.PosterURL = result.CoverURL
 	result.ScreenshotURL = extractScreenshotURLs(doc, sourceURL)
+	result.TrailerURL = extractTrailerURL(doc, sourceURL)
 	scraperutil.EnsureTitle(result)
 
 	return result
@@ -400,6 +401,13 @@ func extractScreenshotURLs(doc *goquery.Document, base string) []string {
 		return urls
 	}
 	return scraperutil.CollectResolvedURLs(doc.Selection, base, "a[href*='/snapshot/']", "href", nil)
+}
+
+// extractTrailerURL returns the page's sample video. JAV321 still links DMM samples on
+// awscc3001.r18.com, which no longer serves them; DMM hosts the same paths on cc3001.dmm.co.jp.
+func extractTrailerURL(doc *goquery.Document, base string) string {
+	trailerURL := scraperutil.FirstResolvedURL(doc, base, scraperutil.AttrSelector{Selector: "video source[src]", Attr: "src"})
+	return strings.Replace(trailerURL, "://awscc3001.r18.com/", "://cc3001.dmm.co.jp/", 1)
 }
 
 func extractHyphenID(v string) string {
