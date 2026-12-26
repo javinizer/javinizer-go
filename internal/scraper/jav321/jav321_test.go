@@ -131,6 +131,26 @@ func TestParsers(t *testing.T) {
 	assert.Equal(t, []string{"https://www.jav321.com/one.jpg"}, extractScreenshotURLs(mustDoc(t, `<a href="/snapshot/1"><img src=" "></a><a href="/snapshot/2"><img src="/one.jpg"></a><a href="/snapshot/3"><img src="/one.jpg"></a>`), "https://www.jav321.com"))
 }
 
+func TestParseTrailerURL(t *testing.T) {
+	for name, tc := range map[string]struct{ body, want string }{
+		"mgstage sample": {
+			`<video id="vjs_sample_player"><source src="https://sample.mgstage.com/sample/nanpatv/200gana/3398/200gana-3398_20260512T183005.mp4" type="video/mp4"></video>`,
+			"https://sample.mgstage.com/sample/nanpatv/200gana/3398/200gana-3398_20260512T183005.mp4",
+		},
+		"retired r18 host": {
+			`<video id="vjs_sample_player"><source src="https://awscc3001.r18.com/litevideo/freepv/i/ipx/ipx00535/ipx00535_dmb_w.mp4" type="video/mp4"></video>`,
+			"https://cc3001.dmm.co.jp/litevideo/freepv/i/ipx/ipx00535/ipx00535_dmb_w.mp4",
+		},
+		"relative source": {`<video><source src="/sample/a.mp4"></video>`, "https://www.jav321.com/sample/a.mp4"},
+		"no video":        {`<img src="/a.jpg">`, ""},
+	} {
+		t.Run(name, func(t *testing.T) {
+			got := ParseHTML(mustDoc(t, `<b>品番</b>: ABC-123<br>`+tc.body), "https://www.jav321.com/video/abc-123")
+			assert.Equal(t, tc.want, got.TrailerURL)
+		})
+	}
+}
+
 func assertErrKind(t *testing.T, err error, want models.ScraperErrorKind) {
 	t.Helper()
 	se, ok := models.AsScraperError(err)

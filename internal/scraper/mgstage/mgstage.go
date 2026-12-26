@@ -2,6 +2,7 @@ package mgstage
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"net/http"
 	"net/url"
@@ -21,6 +22,7 @@ const (
 	baseURL    = "https://www.mgstage.com"
 	searchURL  = baseURL + "/search/cSearch.php?search_word=%s&type=top&page=1&list_cnt=120"
 	productURL = baseURL + "/product/product_detail/%s/"
+	sampleURL  = baseURL + "/sampleplayer/sampleRespons.php?pid=%s"
 )
 
 type scraper struct {
@@ -41,6 +43,8 @@ var (
 	mgstageRuntimeRe     = regexp.MustCompile(`(\d+)\s*(?:min|分)`)
 	mgstagePathIDRe      = regexp.MustCompile(`/product/product_detail/([^/]+)/`)
 	mgstageTitleQuoteRe  = regexp.MustCompile(`「([^」]+)」`)
+	mgstageSamplePIDRe   = regexp.MustCompile(`/sampleplayer\.html/([\w-]+)`)
+	mgstageSampleISMRe   = regexp.MustCompile(`^(https://.+)\.ism/`)
 )
 
 func newScraper(settings *models.ScraperSettings, globalProxy *models.ProxyConfig, globalFlareSolverr models.FlareSolverrConfig) *scraper {
@@ -109,7 +113,34 @@ func (s *scraper) fetchAndParseDetail(ctx context.Context, rawURL, expectedID st
 	if !mgstageIDsMatch(expectedID, result.ID) {
 		return nil, models.NewScraperNotFoundError("MGStage", fmt.Sprintf("movie %s not found on MGStage", strings.TrimSpace(expectedID)))
 	}
+	result.TrailerURL = s.fetchTrailerURL(ctx, doc)
 	return result, nil
+}
+
+// fetchTrailerURL looks up the product's sample video. It is best effort: a failed lookup must not
+// discard the scraped metadata. Related products on the page have sample buttons too, so only the
+// one in the detail block is used. MGStage returns a streaming manifest; the MP4 sits beside it.
+func (s *scraper) fetchTrailerURL(ctx context.Context, doc *goquery.Document) string {
+	href := doc.Find(".detail_data .sample_movie_btn a").AttrOr("href", "")
+	pid := scraperutil.FirstRegexGroup(href, mgstageSamplePIDRe)
+	if pid == "" || s.RateLimiter.Wait(ctx) != nil {
+		return ""
+	}
+	var sample struct {
+		URL string `json:"url"`
+	}
+	resp, err := s.Client.R().SetContext(ctx).Get(fmt.Sprintf(sampleURL, pid))
+	if err == nil {
+		err = json.Unmarshal(resp.Body(), &sample)
+	}
+	if err != nil {
+		logging.Debugf("MGStage: failed to look up sample video %s: %v", pid, err)
+		return ""
+	}
+	if stream := scraperutil.FirstRegexGroup(sample.URL, mgstageSampleISMRe); stream != "" {
+		return stream + ".mp4"
+	}
+	return ""
 }
 
 func (s *scraper) ScrapeURL(ctx context.Context, rawURL string) (*models.ScraperResult, error) {
@@ -299,7 +330,6 @@ func (s *scraper) parseHTML(doc *goquery.Document, sourceURL string) (*models.Sc
 	result.CoverURL = extractCoverURL(doc)
 	result.PosterURL = result.CoverURL
 	result.ScreenshotURL = extractScreenshots(doc)
-	result.TrailerURL = extractTrailerURL(doc, s.Client)
 
 	if !hasProductSignals(result, tableID) {
 		lookupID := result.ID
@@ -502,8 +532,6 @@ func extractScreenshots(doc *goquery.Document) []string {
 	})
 	return screenshots
 }
-
-func extractTrailerURL(_ *goquery.Document, _ *resty.Client) string { return "" }
 
 func extractDescription(doc *goquery.Document) string {
 	if doc == nil {
