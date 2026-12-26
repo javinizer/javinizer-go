@@ -94,10 +94,13 @@ func (d *Downloader) copyHLSSegments(req *http.Request, playlist *http.Response,
 		if err != nil {
 			return err
 		}
-		_, err = io.Copy(w, resp.Body)
+		written, err := io.Copy(w, resp.Body)
 		_ = resp.Body.Close()
 		if err != nil {
 			return err
+		}
+		if written == 0 {
+			return fmt.Errorf("%w: HLS segment %s", errDownloadEmpty, segment)
 		}
 	}
 	return nil
@@ -123,9 +126,12 @@ func (d *Downloader) getHLSResource(req *http.Request, base *url.URL, ref string
 
 func readHLSPlaylist(resp *http.Response) ([]string, error) {
 	defer func() { _ = resp.Body.Close() }()
-	data, err := io.ReadAll(io.LimitReader(resp.Body, maxHLSPlaylistBytes))
+	data, err := io.ReadAll(io.LimitReader(resp.Body, maxHLSPlaylistBytes+1))
 	if err != nil {
 		return nil, err
+	}
+	if len(data) > maxHLSPlaylistBytes {
+		return nil, fmt.Errorf("HLS playlist is larger than %d bytes", maxHLSPlaylistBytes)
 	}
 	text := strings.TrimPrefix(string(data), "\ufeff")
 	if !strings.HasPrefix(text, "#EXTM3U") {

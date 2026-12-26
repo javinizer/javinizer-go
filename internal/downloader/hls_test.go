@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -34,6 +35,8 @@ func TestDownloadHLSTrailer(t *testing.T) {
 		"missing variant":    {files: map[string]string{"/v/t.m3u8": hlsMaster}, wantErr: "HTTP 404"},
 		"broken variant":     {files: map[string]string{"/v/t.m3u8": hlsMaster, "/v/high/index.m3u8": "<html>"}, wantErr: "not an HLS playlist"},
 		"missing segment":    {files: map[string]string{"/v/t.m3u8": media, "/v/a.ts": "G-one"}, wantErr: "HTTP 404"},
+		"empty segment":      {files: map[string]string{"/v/t.m3u8": media, "/v/a.ts": "G-one", "/v/b.ts": ""}, wantErr: errDownloadEmpty.Error()},
+		"oversized playlist": {files: map[string]string{"/v/t.m3u8": "#EXTM3U\na.ts\n#" + strings.Repeat("x", maxHLSPlaylistBytes) + "\nb.ts\n", "/v/a.ts": "G-one", "/v/b.ts": "G-two"}, wantErr: "HLS playlist is larger than"},
 		"not a playlist":     {files: map[string]string{"/v/t.m3u8": "<html>login</html>"}, wantErr: "not an HLS playlist"},
 		"no segments":        {files: map[string]string{"/v/t.m3u8": "#EXTM3U\n"}, wantErr: "no segments"},
 		"encrypted":          {files: map[string]string{"/v/t.m3u8": "#EXTM3U\n#EXT-X-KEY:METHOD=AES-128,URI=\"k\"\na.ts\n"}, wantErr: "unsupported HLS stream: #EXT-X-KEY"},
