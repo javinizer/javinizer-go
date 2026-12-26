@@ -14,6 +14,7 @@ import (
 
 	"github.com/PuerkitoBio/goquery"
 	"github.com/go-resty/resty/v2"
+	"github.com/javinizer/javinizer-go/internal/config"
 	"github.com/javinizer/javinizer-go/internal/models"
 	"github.com/javinizer/javinizer-go/internal/ratelimit"
 	"github.com/javinizer/javinizer-go/internal/scraperutil"
@@ -123,7 +124,7 @@ func TestBasicsAndHelpers(t *testing.T) {
 	assert.Equal(t, []string{"Tag1", "Tag2"}, extractTags(mustDoc(t, `<div class="items_article_TagArea"><a class="tagTag">Tag1</a><a class="tagTag">Tag2</a><a class="tagTag">Tag1</a></div>`)))
 
 	ratingDoc := mustDoc(t, `<script type="application/ld+json"> </script><script type="application/ld+json">broken</script><script type="application/ld+json">{}</script><script type="application/ld+json">{"aggregateRating":[]}</script><script type="application/ld+json">{"aggregateRating":{"ratingValue":0,"reviewCount":0}}</script><script type="application/ld+json">{"aggregateRating":{"ratingValue":4.5,"reviewCount":12}}</script><script type="application/ld+json">{"aggregateRating":{"ratingValue":1,"reviewCount":2}}</script>`)
-	require.Equal(t, &models.Rating{Score: 4.5, Votes: 12}, extractRating(ratingDoc))
+	require.Equal(t, &models.Rating{Score: 9, Votes: 12}, extractRating(ratingDoc))
 
 	infoDoc := mustDoc(t, `<div class="items_article_softDevice"><p>unrelated</p><p>Runtime</p></div><div class="items_article_SampleImagesArea"><a href=""></a><a href="/one.jpg"></a><a href="/one.jpg"></a></div>`)
 	require.Empty(t, extractInfoValue(infoDoc, " "))
@@ -314,4 +315,58 @@ func TestResolveDownloadProxyForHost(t *testing.T) {
 			assert.Equal(t, dlProxy, dl)
 		}
 	}
+}
+
+func TestExtractRatingScale(t *testing.T) {
+	for in, want := range map[string]*models.Rating{
+		`{"ratingValue":5,"bestRating":5,"reviewCount":1680}`: {Score: 10, Votes: 1680},
+		`{"ratingValue":8,"bestRating":10,"reviewCount":3}`:   {Score: 8, Votes: 3},
+		`{"ratingValue":4,"reviewCount":3}`:                   {Score: 8, Votes: 3},
+	} {
+		assert.Equal(t, want, extractRating(mustDoc(t, `<script type="application/ld+json">{"aggregateRating":`+in+`}</script>`)), in)
+	}
+}
+
+func TestSampleVideoAndDescription(t *testing.T) {
+	const page = `<title>FC2-PPV-4761557 Title | FC2</title><meta property="og:description" content="FC2-PPV-4761557 &amp;lt;FC2_VideoPlayer id=&quot;20250914dHZW2tbL&quot;&amp;gt;
+
+１８歳色白バンドボーカル">%s`
+	const embed = `<meta property="og:video" content="https://adult.contents.fc2.com/embed/4761557/">`
+	const video = "https://vip-videoprem2190.fc2.com/up/cut.mp4?mid=abc"
+	for name, tc := range map[string]struct {
+		embed, sample string
+		status        int
+		want          string
+	}{
+		"sample video":  {embed, `{"path":"https:\/\/vip-videoprem2190.fc2.com\/up\/cut.mp4?mid=abc","code":200}`, 200, video},
+		"no sample":     {"", "", 500, ""},
+		"no path":       {embed, `{"code":404}`, 200, ""},
+		"lookup fails":  {embed, "error", 500, ""},
+		"unusable path": {embed, `{"path":"javascript:void(0)"}`, 200, ""},
+	} {
+		t.Run(name, func(t *testing.T) {
+			sampleCalls := 0
+			s := newFC2Server(t, func(w http.ResponseWriter, r *http.Request) {
+				if r.URL.Path == "/api/v2/videos/4761557/sample" {
+					sampleCalls++
+					assert.Equal(t, config.DefaultScraperUserAgent, r.Header.Get("User-Agent"))
+					w.WriteHeader(tc.status)
+					_, _ = fmt.Fprint(w, tc.sample)
+					return
+				}
+				_, _ = fmt.Fprintf(w, page, tc.embed)
+			})
+			for _, fetch := range []func(context.Context, string) (*models.ScraperResult, error){s.Search, s.ScrapeURL} {
+				res, err := fetch(context.Background(), "https://adult.contents.fc2.com/article/4761557/")
+				require.NoError(t, err)
+				assert.Equal(t, tc.want, res.TrailerURL)
+				assert.Equal(t, "１８歳色白バンドボーカル", res.Description)
+			}
+			assert.Equal(t, tc.embed != "", sampleCalls > 0)
+		})
+	}
+
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	assert.Empty(t, newFC2Server(t, nil).fetchTrailerURL(ctx, mustDoc(t, embed), "4761557"))
 }

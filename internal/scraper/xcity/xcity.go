@@ -21,6 +21,7 @@ import (
 
 const (
 	scraperName       = "XCITY"
+	searchGateText    = "JavaScript と Cookie を有効にしてください"
 	defaultBaseURL    = "https://xcity.jp"
 	defaultImageURL   = "https://fs.xcity.jp/imgsrc/"
 	defaultPackageURL = "https://faws.xcity.jp/"
@@ -48,7 +49,9 @@ type scraper struct {
 
 func newScraper(settings *models.ScraperSettings, globalProxy *models.ProxyConfig, globalFlareSolverr models.FlareSolverrConfig, downloadProxy ...*models.ProxyConfig) *scraper {
 	return &scraper{
-		BaseScraper: scraperutil.NewHTMLBaseScraper("", defaultBaseURL, "ja,en-US;q=0.8,en;q=0.6", settings, globalProxy, globalFlareSolverr),
+		BaseScraper: scraperutil.NewHTMLBaseScraper("", defaultBaseURL, "ja,en-US;q=0.8,en;q=0.6", settings, globalProxy, globalFlareSolverr,
+			// Search serves a gate page until its script has set this cookie.
+			httpclient.WithCookies(map[string]string{"xcity_js": "1"})),
 		imageClient: httpclient.NewImageClient(settings, globalProxy, downloadProxy...),
 		imageURL:    defaultImageURL,
 		packageURL:  defaultPackageURL,
@@ -137,6 +140,10 @@ func (s *scraper) findDetail(ctx context.Context, id string) (detailURL, page, m
 	results, err := s.get(ctx, searchURL, s.BaseURL+"/")
 	if err != nil {
 		return "", "", "", err
+	}
+
+	if strings.Contains(results, searchGateText) {
+		return "", "", "", models.NewScraperChallengeError(scraperName, "XCITY rejected the search at its JavaScript and cookie check")
 	}
 
 	var listing string

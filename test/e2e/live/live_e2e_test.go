@@ -54,7 +54,7 @@ var scraperFixtures = map[string]string{
 	"r18dev": "SSIS-123", "javlibrary": "IPX-535", "javbus": "ABW-013", "javdb": "SONE-267",
 	"mgstage": "ABW-102", "jav321": "STARS-136", "javstash": "DASS-643", "libredmm": "ROYD-191",
 	"dmm": "SONE-267", "caribbeancom": "120614-753", "fc2": "FC2-PPV-4761557", "tokyohot": "n0814",
-	"dlgetchu": "4021016", "aventertainment": "1PON-020326-001", "libredmm_fc2": "FC2-PPV-4761557",
+	"dlgetchu": "4039134", "aventertainment": "1PON-020326-001", "libredmm_fc2": "FC2-PPV-4761557",
 }
 
 var pendingFixtures = map[string]bool{"libredmm_fc2": true}

@@ -15,6 +15,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/javinizer/javinizer-go/internal/config"
 	"github.com/javinizer/javinizer-go/internal/fsutil"
 	"github.com/spf13/afero"
 	"github.com/stretchr/testify/assert"
@@ -341,4 +342,20 @@ func TestStallReaderAndErrorHelpers(t *testing.T) {
 	}
 	_, ok := unwrapClient(&adaptiveDownloaderHTTPClient{})
 	assert.True(t, IsDownloadTruncated(fmt.Errorf("%w: 5 of 10", errDownloadTruncated)) && !IsDownloadTruncated(errDownloadStalled) && IsDownloadEmpty(fmt.Errorf("%w: 0", errDownloadEmpty)) && !IsDownloadEmpty(errDownloadStalled) && redactURL("://invalid") == "://invalid" && !ok)
+}
+
+func TestDownload_FC2UsesTheUserAgentThatSignedTheURL(t *testing.T) {
+	for url, want := range map[string]string{
+		"https://vip-videoprem2190.fc2.com/up/cut.mp4": config.DefaultScraperUserAgent,
+		"https://notfc2.com/cut.mp4":                   "custom",
+	} {
+		var got string
+		client := stubHTTPClient{fn: func(req *http.Request) (*http.Response, error) {
+			got = req.Header.Get("User-Agent")
+			return nil, errors.New("stop")
+		}}
+		_, err := newMemDL(client, &Config{DownloadTimeout: 60, UserAgent: "custom"}).download(context.Background(), url, "/tmp/trailer.mp4", MediaTypeTrailer)
+		require.Error(t, err)
+		assert.Equal(t, want, got, url)
+	}
 }

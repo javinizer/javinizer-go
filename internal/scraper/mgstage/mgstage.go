@@ -38,6 +38,7 @@ var (
 	mgstageCompactIDRe   = regexp.MustCompile(`^(\d{2,4}[A-Z]{2,8})(\d{3,5}[A-Z]?)$`)
 	mgstageLettersOnlyRe = regexp.MustCompile(`^[A-Z]+$`)
 	mgstageStarRe        = regexp.MustCompile(`star_(\d+)`)
+	mgstageReviewRe      = regexp.MustCompile(`(\d+(?:\.\d+)?)\s*\(\s*(\d+)\s*件`)
 	mgstageVotesRe       = regexp.MustCompile(`(\d+)`)
 	mgstageDigitsOnlyRe  = regexp.MustCompile(`^\d+$`)
 	mgstageRuntimeRe     = regexp.MustCompile(`(\d+)\s*(?:min|分)`)
@@ -461,13 +462,19 @@ func extractGenres(doc *goquery.Document) []string {
 func extractActresses(doc *goquery.Document) []models.ActressInfo {
 	actresses := make([]models.ActressInfo, 0)
 	seen := make(map[string]bool)
+	add := func(raw string) {
+		if name := scraperutil.StripPerformerProfile(raw); name != "" && !seen[name] {
+			seen[name] = true
+			actresses = append(actresses, createActressInfo(name))
+		}
+	}
 	forEachTableCell(doc, "出演：", func(td *goquery.Selection, _ bool) bool {
-		td.Find("a").Each(func(_ int, link *goquery.Selection) {
-			if name := scraperutil.CleanString(link.Text()); name != "" && !seen[name] {
-				seen[name] = true
-				actresses = append(actresses, createActressInfo(name))
-			}
-		})
+		links := td.Find("a")
+		links.Each(func(_ int, link *goquery.Selection) { add(link.Text()) })
+		// Amateur titles credit the performer as plain text instead of a link.
+		if text := td.Text(); links.Length() == 0 && scraperutil.HasJapanese(text) {
+			add(text)
+		}
 		return true
 	})
 	return actresses
@@ -478,6 +485,15 @@ func createActressInfo(name string) models.ActressInfo {
 }
 
 func extractRating(doc *goquery.Document) *models.Rating {
+	if m := mgstageReviewRe.FindStringSubmatch(doc.Find("td.review").First().Text()); m != nil {
+		score, _ := strconv.ParseFloat(m[1], 64)
+		votes, _ := strconv.Atoi(m[2])
+		if score == 0 {
+			return nil
+		}
+		return &models.Rating{Score: score * 2, Votes: votes}
+	}
+
 	var rating float64
 	doc.Find(".star_, [class*='star']").EachWithBreak(func(_ int, sel *goquery.Selection) bool {
 		if raw := scraperutil.FirstRegexGroup(sel.AttrOr("class", ""), mgstageStarRe); raw != "" {

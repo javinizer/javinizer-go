@@ -20,6 +20,9 @@ import (
 const defaultBaseURL = "https://www.aventertainments.com"
 
 var (
+	itemTagRe         = regexp.MustCompile(`(?is)<span class="tag-title">\s*([^<]+?)\s*</span>`)
+	trailerURLRe      = regexp.MustCompile(`https?://[^"'\s<>]+\.m3u8`)
+	downloadPrefixRe  = regexp.MustCompile(`(?i)^DL([a-z0-9].*)$`)
 	tokenSplitRegex   = regexp.MustCompile(`[^\w-]+`)
 	standardIDRegex   = regexp.MustCompile(`(?i)^([a-z0-9]*[a-z][a-z0-9]*[-_]\d{2,8}(?:[-_]?[a-z]{1,3})?)$`)
 	multiPartIDRegex  = regexp.MustCompile(`(?i)^([a-z0-9]*[a-z][a-z0-9]*[-_][a-z0-9]{1,8}[-_]\d{2,8}(?:[-_]?[a-z]{1,3})?)$`)
@@ -41,7 +44,7 @@ var (
 	infoLabelReplacer = strings.NewReplacer(" ", "", "\u3000", "", ":", "", "：", "", "-", "", "_", "", "#", "")
 
 	candidateIDPatterns = []*regexp.Regexp{
-		regexp.MustCompile(`(?is)<span class="tag-title">\s*([^<]+?)\s*</span>`),
+		itemTagRe,
 		regexp.MustCompile(`(?is)item_no=([A-Za-z0-9_-]+)`),
 		regexp.MustCompile(`(?is)vodimages/(?:x?large|screenshot/large|gallery/large)/([A-Za-z0-9_-]+)`),
 		regexp.MustCompile(`(?is)(?:Product\s*ID|品番|品號|识别码|識別碼)\s*[:：]?\s*([A-Za-z0-9_-]+)`),
@@ -302,7 +305,7 @@ func parseDetailPage(doc *goquery.Document, html, sourceURL, fallbackID, languag
 
 	id := extractID(detail.ProductID)
 	if id == "" {
-		id = extractID(scraperutil.CleanString(doc.Find("span.tag-title").First().Text()))
+		id = extractID(stripDownloadPrefix(doc.Find("span.tag-title").First().Text()))
 	}
 	if id == "" {
 		id = extractCandidateID(html)
@@ -347,6 +350,7 @@ func parseDetailPage(doc *goquery.Document, html, sourceURL, fallbackID, languag
 	if result.Maker == "" {
 		result.Maker = scraperutil.CleanString(findMaker(html))
 	}
+	result.Series = detail.Series
 	result.Description = extractDescription(doc)
 	result.Genres = detail.Categories
 	if len(result.Genres) == 0 {
@@ -364,6 +368,7 @@ func parseDetailPage(doc *goquery.Document, html, sourceURL, fallbackID, languag
 	result.PosterURL = posterURL
 	result.CoverURL = posterURL
 	result.ScreenshotURL = extractScreenshotURLs(doc, html, sourceURL, scrapeBonus)
+	result.TrailerURL = trailerURLRe.FindString(html)
 	scraperutil.EnsureTitle(result)
 
 	return result
@@ -382,12 +387,26 @@ func extractDetailLinks(html, base string) []string {
 func extractCandidateID(html string) string {
 	for _, re := range candidateIDPatterns {
 		if m := re.FindStringSubmatch(html); len(m) > 1 {
-			if id := extractID(scraperutil.CleanString(m[1])); id != "" {
+			raw := scraperutil.CleanString(m[1])
+			if re == itemTagRe {
+				raw = stripDownloadPrefix(raw)
+			}
+			if id := extractID(raw); id != "" {
 				return id
 			}
 		}
 	}
 	return ""
+}
+
+// stripDownloadPrefix removes the "DL" that AV Entertainment puts straight in front of the real ID
+// in a download's item number, as in "DLSMBD-115".
+func stripDownloadPrefix(item string) string {
+	item = scraperutil.CleanString(item)
+	if bare := scraperutil.FirstRegexGroup(item, downloadPrefixRe); extractID(bare) != "" {
+		return bare
+	}
+	return item
 }
 
 func findDate(html string) string {
@@ -431,7 +450,10 @@ func extractDescription(doc *goquery.Document) string {
 	if block := doc.Find(".product-description").First(); block.Length() > 0 {
 		clone := block.Clone()
 		clone.Find("script,style,a[data-toggle='collapse'],a[data-target],.text-black a").Remove()
-		if v := scraperutil.CleanString(clone.Text()); v != "" {
+		// The site prints "--" when a title has no description.
+		if v := scraperutil.CleanString(clone.Text()); v == "--" {
+			return ""
+		} else if v != "" {
 			return v
 		}
 	}
@@ -451,6 +473,7 @@ type detailInfo struct {
 	Title          string
 	ProductID      string
 	Studio         string
+	Series         string
 	ReleaseDateRaw string
 	RuntimeRaw     string
 	Categories     []string
@@ -470,7 +493,7 @@ func extractDetailInfo(doc *goquery.Document) detailInfo {
 		case label == "item" || scraperutil.ContainsAny(label, "商品番号", "品番", "productid", "itemno", "item#"):
 			if info.ProductID == "" {
 				if tagID := scraperutil.CleanString(row.Find(".tag-title").First().Text()); tagID != "" {
-					info.ProductID = tagID
+					info.ProductID = stripDownloadPrefix(tagID)
 				} else if value != "" {
 					info.ProductID = value
 				}
@@ -482,6 +505,10 @@ func extractDetailInfo(doc *goquery.Document) detailInfo {
 		case scraperutil.ContainsAny(label, "スタジオ", "studio"):
 			if info.Studio == "" {
 				info.Studio = scraperutil.CleanString(row.Find(".value a, .value").First().Text())
+			}
+		case scraperutil.ContainsAny(label, "シリーズ", "series"):
+			if info.Series == "" {
+				info.Series = scraperutil.CleanString(row.Find(".value a, .value").First().Text())
 			}
 		case scraperutil.ContainsAny(label, "カテゴリ", "category", "categories"):
 			if len(info.Categories) == 0 {

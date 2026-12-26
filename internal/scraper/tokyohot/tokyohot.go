@@ -24,7 +24,7 @@ var (
 	dateRegex           = regexp.MustCompile(`(\d{4}/\d{2}/\d{2}|\d{4}-\d{2}-\d{2})`)
 	tokyoHotURLIDRe     = regexp.MustCompile(`(?i)^https?://(?:www\.)?tokyo-hot\.com/product/([A-Za-z]{1,4})[-_]?(\d{2,5})(?:[A-Za-z])?(?:/?\?.*)?$`)
 	tokyoHotShortIDRe   = regexp.MustCompile(`(?i)^([A-Za-z]{1,2})[-_]?(\d{2,5})$`)
-	productIDLabels     = []string{"Product ID", "品番", "商品番号"}
+	productIDLabels     = []string{"Product ID", "品番", "商品番号", "作品番号", "作品號碼"}
 )
 
 type scraper struct {
@@ -209,7 +209,7 @@ func parseDetailPage(doc *goquery.Document, sourceURL, fallbackID, language stri
 		}
 	}
 
-	if runtimeRaw := extractInfoDD(doc, []string{"収録時間", "再生時間", "Length", "Runtime"}); runtimeRaw != "" {
+	if runtimeRaw := extractInfoDD(doc, []string{"収録時間", "再生時間", "Length", "Runtime", "Duration"}); runtimeRaw != "" {
 		if timeRuntimeRegex.MatchString(runtimeRaw) {
 			if mins, ok := scraperutil.ParseClockMinutes(runtimeRaw, false, true); ok {
 				result.Runtime = mins
@@ -222,7 +222,8 @@ func parseDetailPage(doc *goquery.Document, sourceURL, fallbackID, language stri
 	}
 
 	result.Maker = extractInfoLinkValue(doc, []string{"メーカー", "Maker", "Studio"})
-	result.Series = extractInfoLinkValue(doc, []string{"シリーズ", "Series"})
+	result.Label = extractInfoLinkValue(doc, []string{"レーベル", "Label"})
+	result.Series = extractInfoLinkValue(doc, []string{"シリーズ", "Series", "系列", "Theme"})
 	result.Description = scraperutil.CleanString(doc.Find("div.sentence").First().Text())
 	result.Actresses = extractActresses(doc)
 	result.Genres = extractGenres(doc)
@@ -312,6 +313,7 @@ func extractTrailerURL(doc *goquery.Document, base string) string {
 	return scraperutil.FirstResolvedURL(doc, base,
 		scraperutil.AttrSelector{Selector: "video source[src$='.mp4']", Attr: "src"},
 		scraperutil.AttrSelector{Selector: "source[src$='.mp4']", Attr: "src"},
+		scraperutil.AttrSelector{Selector: "[data-sample-player][data-mp4-src]", Attr: "data-mp4-src"},
 	)
 }
 

@@ -3,7 +3,18 @@ package httpclient
 import (
 	"net/url"
 	"strings"
+
+	"github.com/javinizer/javinizer-go/internal/config"
 )
+
+// ResolveMediaUserAgent returns the User-Agent for a media download. FC2 signs each video URL for the
+// User-Agent that requested it, so its lookup and its download both use the default browser value.
+func ResolveMediaUserAgent(downloadURL, configured string) string {
+	if parsed, err := url.Parse(downloadURL); err == nil && strings.HasSuffix(strings.ToLower(parsed.Hostname()), ".fc2.com") {
+		return config.DefaultScraperUserAgent
+	}
+	return configured
+}
 
 // ResolveMediaReferer selects a compatible Referer header for media requests.
 func ResolveMediaReferer(downloadURL, configuredReferer string) string {

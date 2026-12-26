@@ -252,3 +252,19 @@ func TestOfflineOpaquePathAndNestingLimit(t *testing.T) {
 		require.Equal(t, 1, n)
 	}
 }
+
+func TestLocalizedDetailLabels(t *testing.T) {
+	const page = `<title>Title | Tokyo-Hot</title><dl class="info"><dt>%s</dt><dd><a href="/product/?type=genre&amp;filter=x">Series X</a></dd><dt>%s</dt><dd><a href="/product/?vendor=x">Tokyo-Hot</a></dd><dt>%s</dt><dd>01:53:00</dd><dt>%s</dt><dd>n0814</dd></dl>
+<div class="sample-player-shell" data-sample-player data-mp4-src="https://my.cdn.tokyo-hot.com/media/samples/21029.mp4"></div>`
+	for lang, labels := range map[string][]any{
+		"en": {"Theme", "Label", "Duration", "Product ID"},
+		"ja": {"シリーズ", "レーベル", "収録時間", "作品番号"},
+		"zh": {"系列", "レーベル", "収録時間", "作品號碼"},
+	} {
+		t.Run(lang, func(t *testing.T) {
+			res := ParseHTML(mustDoc(t, fmt.Sprintf(page, labels...)), "https://my.tokyo-hot.com/product/21029/?lang="+lang, lang)
+			assert.Equal(t, []string{"N0814", "Series X", "Tokyo-Hot", "https://my.cdn.tokyo-hot.com/media/samples/21029.mp4"}, []string{res.ID, res.Series, res.Label, res.TrailerURL})
+			assert.Equal(t, 113, res.Runtime)
+		})
+	}
+}

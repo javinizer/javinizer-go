@@ -879,7 +879,7 @@ See [Template System](./04-template-system.md) for available tags and modifiers.
 
 **Note**: In the original Javinizer, screenshots and extrafanart refer to the same thing. The screenshots are saved in the `extrafanart/` subfolder as `fanart<number>.jpg` files for Kodi/Plex compatibility.
 
-**download_trailer**: Download trailer video (`<ID>-trailer.mp4`).
+**download_trailer**: Download trailer video (`<ID>-trailer.mp4`). Trailers that a site only streams (HLS, used by AV Entertainment) are saved as `<ID>-trailer.ts`.
 
 **download_actress**: Download actress thumbnail images to `.actors/` subfolder.
 
