@@ -1116,7 +1116,15 @@ func TestDumpLocksClearAndConcurrency(t *testing.T) {
 		}, 5*time.Second, 5*time.Millisecond)
 		sdDone := make(chan struct{})
 		go func() { hc.rt.Shutdown(); close(sdDone) }()
-		require.Eventually(t, func() bool { return hc.rt.ServerCtx().Err() != nil }, 5*time.Second, 5*time.Millisecond)
+		// ServerCtx().Err() is set before the download's child context is cancelled, so polling it is too early.
+		// TrackServerTask waits for the lock that Shutdown holds until every child is cancelled.
+		require.Eventually(t, func() bool {
+			taskDone := hc.rt.TrackServerTask()
+			if taskDone != nil {
+				taskDone()
+			}
+			return taskDone == nil
+		}, 5*time.Second, 5*time.Millisecond)
 		unlock()
 		locked = false
 		mustSignal(t, sdDone, 5*time.Second, "shutdown did not finish")
