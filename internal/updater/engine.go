@@ -46,6 +46,12 @@ type Swapper interface {
 	SwapAndRelaunch(ctx context.Context, stagedPath string, oldPID int) error
 }
 
+// installedStarter is implemented by swappers that install the new bundle while
+// the app is still running, leaving the app to start it after shutting down.
+type installedStarter interface {
+	StartInstalled() error
+}
+
 // BundleUpdater is the seam the API layer (internal/api/desktop) and the desktop app (internal/desktop) use to drive a bundle self-upgrade without importing internal/updater's concrete Engine (which would pull the download machinery into the API layer).
 type BundleUpdater interface {
 	Upgrade(ctx context.Context, opts UpgradeOptions) (*UpgradeResult, error)
@@ -53,7 +59,7 @@ type BundleUpdater interface {
 	Relaunch(ctx context.Context) error
 }
 
-// Relauncher shuts down the running app so the detached helper can complete the swap.
+// Relauncher shuts down the running app so the update can finish.
 type Relauncher interface {
 	Relaunch(ctx context.Context) error
 }
@@ -142,7 +148,7 @@ type UpgradeOptions struct {
 	PreRelease bool
 }
 
-// UpgradeResult is the outcome of a successful Upgrade (the swap helper has been spawned; the caller should now shut the app down via Relaunch).
+// UpgradeResult is the outcome of a successful Upgrade (the update is installed, or a helper is waiting to install it; the caller should now shut the app down via Relaunch).
 type UpgradeResult struct {
 	CurrentVersion string
 	LatestVersion  string
@@ -151,7 +157,7 @@ type UpgradeResult struct {
 	UpToDate       bool
 }
 
-// Upgrade checks for, downloads, verifies, and stages the latest desktop bundle, then spawns the detached swap+relaunch helper.
+// Upgrade checks for, downloads, verifies, and stages the latest desktop bundle, then hands it to the platform swapper to install.
 func (e *Engine) Upgrade(ctx context.Context, opts UpgradeOptions) (*UpgradeResult, error) {
 	if err := e.begin(); err != nil {
 		return nil, err
@@ -274,21 +280,32 @@ func (e *Engine) Upgrade(ctx context.Context, opts UpgradeOptions) (*UpgradeResu
 	pid := os.Getpid()
 	if err := e.swapper.SwapAndRelaunch(ctx, staged, pid); err != nil {
 		cleanupStagedBundle(staged, tmpPath)
-		e.fail("spawn swap helper: " + err.Error())
-		return nil, fmt.Errorf("spawn swap helper: %w", err)
+		e.fail("install update: " + err.Error())
+		return nil, fmt.Errorf("install update: %w", err)
 	}
 
 	e.setState(StateRelaunching, latest.Version)
-	logging.Infof("updater: swap helper spawned; bundle %s -> %s, relaunching", e.current, latest.Version)
+	logging.Infof("updater: bundle %s -> %s ready, relaunching", e.current, latest.Version)
 	return result, nil
 }
 
-// Relaunch shuts the app down so the detached helper can complete the swap.
+// Relaunch shuts the app down so the update can finish.
 func (e *Engine) Relaunch(ctx context.Context) error {
 	if e.relauncher == nil {
 		return nil
 	}
 	return e.relauncher.Relaunch(ctx)
+}
+
+// StartInstalledUpdate starts the new version if this run installed one. Call it
+// last, once the app has shut down. It does nothing on platforms where a helper
+// process does the restart.
+func (e *Engine) StartInstalledUpdate() error {
+	s, ok := e.swapper.(installedStarter)
+	if !ok || e.Status().State != StateRelaunching {
+		return nil
+	}
+	return s.StartInstalled()
 }
 
 func (e *Engine) begin() error {

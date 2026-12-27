@@ -8,8 +8,8 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
-	"strconv"
-	"syscall"
+
+	"github.com/javinizer/javinizer-go/internal/update"
 )
 
 type windowsSwapper struct {
@@ -59,30 +59,26 @@ func (w *windowsSwapper) Stage(ctx context.Context, downloadedPath, assetName st
 	return downloadedPath, nil
 }
 
-func (w *windowsSwapper) SwapAndRelaunch(ctx context.Context, stagedPath string, oldPID int) error {
-	exePath, err := w.Target()
+// SwapAndRelaunch installs the staged exe while the app is still running: Windows
+// allows a running exe to be renamed, so no helper process is needed. The app
+// starts the new version itself through StartInstalled once it has shut down.
+func (w *windowsSwapper) SwapAndRelaunch(_ context.Context, stagedPath string, _ int) error {
+	target, err := w.Target()
 	if err != nil {
 		return err
 	}
-	script := renderWindowsBatScript(oldPID, exePath, stagedPath)
-	batchPath := filepath.Join(os.TempDir(), fmt.Sprintf("javinizer-update-%d.bat", oldPID))
-	if err := os.WriteFile(batchPath, []byte(script), 0o644); err != nil {
-		return fmt.Errorf("write batch helper: %w", err)
-	}
-	cmd := newWindowsHelperCmd(oldPID, exePath, batchPath, stagedPath)
-	if err := cmd.Start(); err != nil {
-		return fmt.Errorf("start detached helper: %w", err)
-	}
-	_ = cmd.Process.Release()
-	return nil
+	return update.ReplaceBinary(target, stagedPath)
 }
 
-func newWindowsHelperCmd(oldPID int, exePath, batchPath, stagedPath string) *exec.Cmd {
-	cmd := exec.Command("cmd.exe", "/c", "call", batchPath, strconv.Itoa(oldPID), exePath, stagedPath)
-	cmd.SysProcAttr = &syscall.SysProcAttr{
-		CreationFlags: windowsHelperCreationFlags,
-		HideWindow:    true,
+// StartInstalled starts the newly installed exe.
+func (w *windowsSwapper) StartInstalled() error {
+	target, err := w.Target()
+	if err != nil {
+		return err
 	}
-	cmd.Stdin, cmd.Stdout, cmd.Stderr = nil, nil, nil
-	return cmd
+	cmd := exec.CommandContext(context.Background(), target) //nolint:gosec // G204: target is this app's own executable path
+	if err := cmd.Start(); err != nil {
+		return fmt.Errorf("start updated app: %w", err)
+	}
+	return cmd.Process.Release()
 }

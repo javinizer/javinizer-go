@@ -475,6 +475,15 @@ jobs:
       - name: Restore and verify web assets
         uses: ./.github/actions/restore-web-assets
 
+      - name: Embed Windows icon and version details
+        shell: pwsh
+        env:
+          VERSION: ${{ needs.prepare-release.outputs.version }}
+        run: |
+          go run ./internal/desktop/icons/genicon `
+            -ico internal/desktop/icons/javinizer.ico `
+            -o cmd/javinizer/javinizer_windows_amd64.syso -arch amd64 -version "$env:VERSION"
+
       - name: Build binary
         shell: pwsh
         env:
@@ -488,6 +497,8 @@ jobs:
           New-Item -ItemType Directory -Force -Path dist | Out-Null
           $output = "${{ env.BINARY_NAME }}-windows-amd64.exe"
           go build -trimpath -ldflags "-w -s -X github.com/javinizer/javinizer-go/internal/version.Version=$env:VERSION -X github.com/javinizer/javinizer-go/internal/version.Commit=$env:COMMIT -X github.com/javinizer/javinizer-go/internal/version.BuildDate=$env:BUILD_DATE" -o "dist/$output" ./cmd/javinizer
+          $details = (Get-Item "dist/$output").VersionInfo
+          if ($details.ProductName -ne 'Javinizer' -or -not $details.ProductVersion) { throw "Version details are missing from dist/$output" }
 
       - name: Upload artifact
         uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
@@ -515,12 +526,14 @@ jobs:
       - name: Restore and verify web assets
         uses: ./.github/actions/restore-web-assets
 
-      - name: Embed Windows icon
+      - name: Embed Windows icon and version details
         shell: pwsh
+        env:
+          VERSION: ${{ needs.prepare-release.outputs.version }}
         run: |
           go run ./internal/desktop/icons/genicon `
             -ico internal/desktop/icons/javinizer.ico `
-            -o cmd/javinizer/javinizer.syso -arch amd64
+            -o cmd/javinizer/javinizer_windows_amd64.syso -arch amd64 -version "$env:VERSION"
 
       - name: Build desktop binary
         shell: pwsh
@@ -534,6 +547,8 @@ jobs:
         run: |
           New-Item -ItemType Directory -Force -Path dist | Out-Null
           go build -trimpath -tags 'desktop,production' -ldflags "-w -s -H windowsgui -X github.com/javinizer/javinizer-go/internal/version.Version=$env:VERSION -X github.com/javinizer/javinizer-go/internal/version.Commit=$env:COMMIT -X github.com/javinizer/javinizer-go/internal/version.BuildDate=$env:BUILD_DATE -X github.com/javinizer/javinizer-go/internal/desktop.BuildDesktop=1" -o "dist/javinizer-desktop-windows-amd64.exe" ./cmd/javinizer
+          $details = (Get-Item "dist/javinizer-desktop-windows-amd64.exe").VersionInfo
+          if ($details.ProductName -ne 'Javinizer' -or -not $details.ProductVersion) { throw "Version details are missing from dist/javinizer-desktop-windows-amd64.exe" }
 
       - name: Upload artifact
         uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6

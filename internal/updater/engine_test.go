@@ -167,6 +167,40 @@ func TestEngine_NewRelaunchAndSuccess(t *testing.T) {
 	}
 }
 
+type startingSwapper struct {
+	*mockSwapper
+	starts   int
+	startErr error
+}
+
+func (s *startingSwapper) StartInstalled() error { s.starts++; return s.startErr }
+
+func TestEngine_StartInstalledUpdate(t *testing.T) {
+	require.NoError(t, NewEngine(&mockSwapper{}, "v1.0.0").StartInstalledUpdate())
+
+	sw := &startingSwapper{mockSwapper: &mockSwapper{target: filepath.Join(t.TempDir(), "fake-bundle")}}
+	srv := newBundleTestServer(t, []byte("bundle"), "", "")
+	e := NewEngine(sw, "v1.0.0", WithChecker(&stubChecker{version: "v9.9.9"}), WithHTTPClient(srv.Client()), WithDownloadBase(srv.URL))
+	require.NoError(t, e.StartInstalledUpdate())
+	assert.Zero(t, sw.starts, "closing the app without updating must not reopen it")
+
+	sw.swapErr = errors.New("exe locked")
+	_, err := e.Upgrade(t.Context(), UpgradeOptions{})
+	require.ErrorContains(t, err, "exe locked")
+	require.NoError(t, e.StartInstalledUpdate())
+	assert.Zero(t, sw.starts, "a failed update must not reopen the app")
+
+	sw.swapErr = nil
+	_, err = e.Upgrade(t.Context(), UpgradeOptions{})
+	require.NoError(t, err)
+	assert.Zero(t, sw.starts, "the new version must wait for the app to shut down")
+	require.NoError(t, e.StartInstalledUpdate())
+	assert.Equal(t, 1, sw.starts)
+
+	sw.startErr = errors.New("start failed")
+	require.ErrorIs(t, e.StartInstalledUpdate(), sw.startErr)
+}
+
 func TestEngine_UpgradeErrors(t *testing.T) {
 	assetName, err := BundleAssetName(runtime.GOOS, runtime.GOARCH)
 	if err != nil {
@@ -216,8 +250,8 @@ func TestEngine_UpgradeErrors(t *testing.T) {
 		}},
 		{name: "checksum_mismatch", current: "v1.0.0", checksumLine: strings.Repeat("0", 64) + "  " + assetName + "\n", wantState: StateFailed},
 		{name: "stage_err", current: "v1.0.0", wantSub: "stage bundle", wantState: StateFailed, setup: func(_ *testing.T, _ *Engine, sw *mockSwapper) { sw.stageErr = errors.New("disk full") }},
-		{name: "swap_err_file_cleanup", current: "v1.0.0", wantSub: "spawn swap helper", wantState: StateFailed, checkEmptyDir: true, setup: func(_ *testing.T, _ *Engine, sw *mockSwapper) { sw.swapErr = errors.New("boom") }},
-		{name: "swap_err_dir_cleanup", current: "v1.0.0", wantSub: "spawn swap helper", wantState: StateFailed, checkEmptyDir: true, setup: func(_ *testing.T, _ *Engine, sw *mockSwapper) {
+		{name: "swap_err_file_cleanup", current: "v1.0.0", wantSub: "install update", wantState: StateFailed, checkEmptyDir: true, setup: func(_ *testing.T, _ *Engine, sw *mockSwapper) { sw.swapErr = errors.New("boom") }},
+		{name: "swap_err_dir_cleanup", current: "v1.0.0", wantSub: "install update", wantState: StateFailed, checkEmptyDir: true, setup: func(_ *testing.T, _ *Engine, sw *mockSwapper) {
 			sw.stageDir, sw.swapErr = true, errors.New("boom")
 		}},
 	} {

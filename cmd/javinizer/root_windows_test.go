@@ -4,9 +4,12 @@ package main
 
 import (
 	"errors"
+	"io"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/require"
 )
@@ -78,4 +81,44 @@ func TestCleanupStaleWindowsOldExe_RemovesStaleOld(t *testing.T) {
 
 func TestCleanupStaleWindowsOldExe_NoOpWhenAbsent(t *testing.T) {
 	cleanupStaleWindowsOldExe()
+}
+
+func TestRemoveOldExe_WaitsUntilFileIsReleased(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "app.exe.old")
+	self, err := os.Executable()
+	require.NoError(t, err)
+	data, err := os.ReadFile(self)
+	require.NoError(t, err)
+	require.NoError(t, os.WriteFile(path, data, 0o755))
+
+	cmd := exec.CommandContext(t.Context(), path, "-test.run=^TestOldExeStandIn$")
+	cmd.Env = append(os.Environ(), "JAVINIZER_OLD_EXE_STAND_IN=1")
+	stdin, err := cmd.StdinPipe()
+	require.NoError(t, err)
+	stdout, err := cmd.StdoutPipe()
+	require.NoError(t, err)
+	require.NoError(t, cmd.Start())
+	_, err = stdout.Read(make([]byte, 1))
+	require.NoError(t, err)
+
+	removeOldExe(path, 0)
+	require.FileExists(t, path, "a running exe cannot be deleted")
+
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		removeOldExe(path, 30*time.Second)
+	}()
+	require.NoError(t, stdin.Close())
+	require.NoError(t, cmd.Wait())
+	<-done
+	require.NoFileExists(t, path)
+}
+
+func TestOldExeStandIn(t *testing.T) {
+	if os.Getenv("JAVINIZER_OLD_EXE_STAND_IN") != "1" {
+		t.Skip("helper process for TestRemoveOldExe_WaitsUntilFileIsReleased")
+	}
+	_, _ = os.Stdout.WriteString("ready")
+	_, _ = io.Copy(io.Discard, os.Stdin)
 }

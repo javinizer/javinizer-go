@@ -3,24 +3,43 @@
 package main
 
 import (
+	"errors"
+	"io/fs"
 	"os"
 	"path/filepath"
+	"time"
 )
 
-// cleanupStaleWindowsOldExeWithResolver removes a leftover <exe>.old from a prior
-// interrupted desktop self-upgrade. Windows can't overwrite a running exe, so
-// the upgrade renames it to .old and the detached helper deletes it after the
-// swap; if the helper was killed before cleanup, the .old survives and is
-// cleared here on the next launch.
+const (
+	staleOldExeWait = 5 * time.Second
+	staleOldExePoll = 100 * time.Millisecond
+)
+
+// cleanupStaleWindowsOldExeWithResolver removes the <exe>.old left by a desktop
+// self-upgrade. Windows can't overwrite or delete a running exe, so the upgrade
+// renames it to .old and the new version deletes it here at startup.
 func cleanupStaleWindowsOldExeWithResolver(executable func() (string, error)) {
 	exe, err := executable()
 	if err != nil {
 		return
 	}
 	if resolved, err := filepath.EvalSymlinks(exe); err == nil {
-		_ = os.Remove(resolved + ".old")
-	} else {
-		_ = os.Remove(exe + ".old")
+		exe = resolved
+	}
+	removeOldExe(exe+".old", staleOldExeWait)
+}
+
+// removeOldExe retries until the file is gone or wait runs out. The delete only
+// succeeds once the old version has exited, so this also keeps the new version
+// from starting while the old one is still closing.
+func removeOldExe(path string, wait time.Duration) {
+	deadline := time.Now().Add(wait)
+	for {
+		err := os.Remove(path)
+		if err == nil || errors.Is(err, fs.ErrNotExist) || time.Now().After(deadline) {
+			return
+		}
+		time.Sleep(staleOldExePoll)
 	}
 }
 
