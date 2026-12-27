@@ -27,7 +27,7 @@ CONTRACTS = {
     "fsutil": (FSUTIL_PACKAGE, "TestIsCrossDeviceError_Windows",
                FSUTIL_PACKAGE + "/move_crossdev_windows.go", 13),
     "cleanup": (CLI_PACKAGE, "TestCleanupStaleWindowsOldExe_RemovesStaleOld",
-                CLI_PACKAGE + "/cleanup_windows.go", 16),
+                CLI_PACKAGE + "/cleanup_windows.go", 22),
     "catalog": ("github.com/javinizer/javinizer-go/internal/catalogname", "TestLoadReadOnlyDetachedSnapshot",
                 "github.com/javinizer/javinizer-go/internal/catalogname/catalogname.go", 66),
     "autocomplete": (PACKAGE, ROOT, SOURCE, 113),
@@ -100,7 +100,7 @@ def verify(profile, log, metadata, expected_head, event_name, declared_head, dec
                 raise ValueError("duplicate terminal test event")
             terminal[test] = event["Action"]
     required = CLEANUP_ROOTS if contract == "cleanup" else {root}
-    target_lines = {16, 17, 20, 21} if contract == "cleanup" else {target_line}
+    target_lines = {22, 23, 26, 27, 29, 38, 39, 40} if contract == "cleanup" else {target_line}
     if contract == "autocomplete":
         children = set(terminal) - {root}
         volumes = {name[len(root) + 1:] for name in children

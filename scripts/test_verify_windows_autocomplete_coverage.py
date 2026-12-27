@@ -107,7 +107,7 @@ class AdmissionTests(unittest.TestCase):
         cases = [
             ("cleanup", "github.com/javinizer/javinizer-go/cmd/javinizer", "cleanup_windows.go",
              ["TestCleanupStaleWindowsOldExe_RemovesStaleOld", "TestCleanupStaleWindowsOldExe_NoOpWhenAbsent"],
-             [16, 17, 20, 21]),
+             [22, 23, 26, 27, 29, 38, 39, 40]),
             ("catalog", "github.com/javinizer/javinizer-go/internal/catalogname", "catalogname.go",
              ["TestLoadReadOnlyDetachedSnapshot"], [66]),
         ]
