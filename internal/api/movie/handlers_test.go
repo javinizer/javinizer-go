@@ -431,6 +431,31 @@ func TestForcedRefreshAndOfflineEvidence(t *testing.T) {
 			})
 		}
 	})
+	t.Run("forced refresh replaces metadata when a source has no content ID of its own", func(t *testing.T) {
+		for _, tc := range []struct{ name, stored, scraped string }{
+			{"source repeats the display ID", "1refresh00101", "REFRESH-101"},
+			{"source repeats the display ID in lower case", "1refresh00101", "refresh-101"},
+			{"stored row repeats the display ID", "REFRESH-101", "1refresh00101"},
+		} {
+			t.Run(tc.name, func(t *testing.T) {
+				cfg := config.DefaultConfig(nil, nil)
+				cfg.Scrapers.Priority = []string{"r18dev"}
+				d, md := newMovieDeps(t, cfg)
+				_, err := d.Repos.MovieRepo.Upsert(t.Context(), &models.Movie{ID: "REFRESH-101", ContentID: tc.stored, Title: "Saved title", Maker: "Saved maker"})
+				require.NoError(t, err)
+				res := &models.ScraperResult{Source: "r18dev", ID: "REFRESH-101", ContentID: tc.scraped, Title: "Fresh title", Maker: "Fresh maker"}
+				d.CoreDeps.GetRegistry().RegisterInstance(&forcedAPISource{MockScraperWithResults: testkit.NewMockScraperWithResults("r18dev", true, res, nil), result: res})
+				w := doReq(singleRouter("POST", "/movies/:id/rescrape", rescrapeMovie(md)), "POST", "/movies/REFRESH-101/rescrape", `{"selected_scrapers":["r18dev"],"force":true}`)
+				require.Equal(t, 200, w.Code, w.Body.String())
+				after, err := d.Repos.MovieRepo.FindByID(t.Context(), "REFRESH-101")
+				require.NoError(t, err)
+				assert.Equal(t, []string{tc.stored, "Fresh title", "Fresh maker"}, []string{after.ContentID, after.Title, after.Maker})
+				all, err := d.Repos.MovieRepo.List(t.Context(), 10, 0)
+				require.NoError(t, err)
+				assert.Len(t, all, 1)
+			})
+		}
+	})
 	t.Run("offline evidence admission shutdown and timeout audit", func(t *testing.T) {
 		for _, rescrape := range []bool{false, true} {
 			released, called := false, false

@@ -344,6 +344,11 @@ func sameDMMContentIDIgnoringPadding(a, b string) bool {
 	return ma[1] == mb[1] && ma[2] == mb[2] && ma[3] == mb[3] && ma[4] == mb[4]
 }
 
+// Sources with no content ID of their own repeat the display ID instead, so a repeat identifies no particular release.
+func repeatsDisplayID(contentID, displayID string) bool {
+	return strings.EqualFold(strings.TrimSpace(contentID), strings.TrimSpace(displayID))
+}
+
 var legacyDMMAVKeyPattern = regexp.MustCompile(`^(?:\d+|[hn]_\d+)([a-z]+\d{5})$`)
 
 func legacyDMMAVKey(movie *models.Movie) string {
@@ -394,11 +399,13 @@ func (u *MovieUpserter) findExistingMovieTx(tx *gorm.DB, movie *models.Movie, re
 		existing.ID == movie.ID && matchesDMMAVSource(&existing, incomingContentID) {
 		movie.ContentID = existing.ContentID
 	} else if expectedContentID != "" {
-		samePaddedContentID := existingFound &&
+		compatibleContentID := existingFound &&
 			existing.ID != "" &&
 			movie.ID == existing.ID &&
-			sameDMMContentIDIgnoringPadding(incomingContentID, expectedContentID)
-		if !existingFound || (requireExactContentID && incomingContentID != expectedContentID && !samePaddedContentID) || (!requireExactContentID && movie.ID != existing.ID) {
+			(sameDMMContentIDIgnoringPadding(incomingContentID, expectedContentID) ||
+				repeatsDisplayID(incomingContentID, movie.ID) ||
+				repeatsDisplayID(expectedContentID, existing.ID))
+		if !existingFound || (requireExactContentID && incomingContentID != expectedContentID && !compatibleContentID) || (!requireExactContentID && movie.ID != existing.ID) {
 			return false, fmt.Errorf("%w: request %s expected %s, received %s/%s", ErrMovieContentIDConflict, refreshMovieID, expectedContentID, movie.ContentID, movie.ID)
 		}
 		movie.ContentID = expectedContentID
