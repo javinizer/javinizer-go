@@ -916,7 +916,7 @@ jobs:
         contracts = [
             ("autocomplete", "./internal/api/file", "TestAutocompleteDriveRelativePreservesEmptyFragment"),
             ("umask", "./cmd/javinizer", "TestInitConfig_UmaskValid"),
-            ("cleanup", "./cmd/javinizer", "(TestCleanupStaleWindowsOldExe_RemovesStaleOld|TestCleanupStaleWindowsOldExe_NoOpWhenAbsent)"),
+            ("cleanup", "./cmd/javinizer", "(TestCleanupStaleWindowsOldExe_RemovesStaleOld|TestCleanupStaleWindowsOldExe_NoOpWhenAbsent|TestRemoveOldExe_WaitsUntilFileIsReleased)"),
             ("catalog", "./internal/catalogname", "TestLoadReadOnlyDetachedSnapshot"),
             ("fsutil", "./internal/fsutil", None),
         ]

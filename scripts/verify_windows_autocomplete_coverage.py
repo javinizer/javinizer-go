@@ -9,7 +9,8 @@ PACKAGE = "github.com/javinizer/javinizer-go/internal/api/file"
 ROOT = "TestAutocompleteDriveRelativePreservesEmptyFragment"
 SOURCE = PACKAGE + "/autocomplete.go"
 CLI_PACKAGE = "github.com/javinizer/javinizer-go/cmd/javinizer"
-CLEANUP_ROOTS = {"TestCleanupStaleWindowsOldExe_RemovesStaleOld", "TestCleanupStaleWindowsOldExe_NoOpWhenAbsent"}
+CLEANUP_ROOTS = {"TestCleanupStaleWindowsOldExe_RemovesStaleOld", "TestCleanupStaleWindowsOldExe_NoOpWhenAbsent",
+                 "TestRemoveOldExe_WaitsUntilFileIsReleased"}
 FSUTIL_PACKAGE = "github.com/javinizer/javinizer-go/internal/fsutil"
 FSUTIL_ROOTS = {
     "TestIsCrossDeviceError_Windows", "TestReplaceFileWindows_AtomicReplace",
@@ -100,7 +101,7 @@ def verify(profile, log, metadata, expected_head, event_name, declared_head, dec
                 raise ValueError("duplicate terminal test event")
             terminal[test] = event["Action"]
     required = CLEANUP_ROOTS if contract == "cleanup" else {root}
-    target_lines = {22, 23, 26, 27, 29, 38, 39, 40} if contract == "cleanup" else {target_line}
+    target_lines = {22, 23, 26, 27, 29, 38, 39, 40, 42} if contract == "cleanup" else {target_line}
     if contract == "autocomplete":
         children = set(terminal) - {root}
         volumes = {name[len(root) + 1:] for name in children
