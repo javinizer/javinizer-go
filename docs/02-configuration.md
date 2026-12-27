@@ -607,7 +607,7 @@ flag never blocks scraping.
 DB). Point this at a shared location to reuse one dump across multiple
 Javinizer installs.
 
-Besides `javinizer dump download`, the WebUI settings page can upload a dump manually (`r18.dev Dump` section): either the raw `r18dotdev_dump_YYYY-MM-DD.sql.gz` (downloaded anywhere — browser, another machine) or an already-built `r18dev_dump.db` sidecar copied from another install. Both are validated and hot-swapped; provenance for raw uploads comes from the filename, and embedded provenance of copied sidecars is preserved.
+Besides `javinizer dump download`, the WebUI settings page can upload a dump manually (`r18.dev Dump` section): either the raw `r18dotdev_dump_YYYY-MM-DD.sql.gz` (downloaded anywhere — browser, another machine) or an already-built `r18dev_dump.db` sidecar copied from another install. Uploads can be up to 8 GiB, and need free disk space for two temporary copies. Both are validated and hot-swapped; provenance for raw uploads comes from the filename, and embedded provenance of copied sidecars is preserved.
 
 Raw `.sql.gz` uploads reject duplicate logical keys and NULL required keys before replacing the working dump; download/CLI imports retain their existing first-duplicate-wins behavior. Nullable fields and ignored tables remain allowed, with the existing optional-table rules unchanged.
 

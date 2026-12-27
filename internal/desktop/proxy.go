@@ -1,11 +1,13 @@
 package desktop
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
+	"mime/multipart"
 	"net/http"
 	"net/http/httputil"
 	"net/url"
@@ -15,7 +17,7 @@ import (
 )
 
 //nolint:unused // referenced only by app.go, which is //go:build desktop
-func newReverseProxyHandler(target string, choosePath ChooseSavePathFunc) http.Handler {
+func newReverseProxyHandler(target string, choosePath ChooseSavePathFunc, chooseDump ChooseDumpPathFunc) http.Handler {
 	parsed, err := url.Parse(target)
 	if err != nil {
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -42,6 +44,10 @@ func newReverseProxyHandler(target string, choosePath ChooseSavePathFunc) http.H
 		}
 		if r.Method == http.MethodPost && r.URL.Path == "/desktop/save-file" {
 			handleSaveFile(w, r, choosePath)
+			return
+		}
+		if r.Method == http.MethodPost && r.URL.Path == "/desktop/upload-dump" {
+			handleUploadDump(w, r, chooseDump, proxy)
 			return
 		}
 		proxy.ServeHTTP(w, r)
@@ -193,6 +199,57 @@ func handleSaveFileFS(w http.ResponseWriter, r *http.Request, choosePath ChooseS
 
 	w.Header().Set("Content-Type", "application/json")
 	_ = json.NewEncoder(w).Encode(saveFileResponse{Saved: true, Path: path})
+}
+
+// ChooseDumpPathFunc shows a native "open file" dialog for an r18.dev dump and returns the chosen path, or ("", nil) when the user cancels.
+type ChooseDumpPathFunc func(ctx context.Context) (string, error)
+
+// handleUploadDump streams a natively chosen dump from disk into the API's upload endpoint. Webviews can't carry the file: WebKit drops file bodies on the wails scheme on macOS, and reading one crashes the app on Linux.
+//
+//nolint:unused // reached only via newReverseProxyHandler, which is //go:build desktop
+func handleUploadDump(w http.ResponseWriter, r *http.Request, chooseDump ChooseDumpPathFunc, api http.Handler) {
+	writeErr := func(status int, msg string) {
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(status)
+		_ = json.NewEncoder(w).Encode(map[string]string{"error": msg})
+	}
+	if chooseDump == nil {
+		writeErr(http.StatusNotFound, "desktop: upload-dump is not available")
+		return
+	}
+	path, err := chooseDump(r.Context())
+	if err != nil {
+		writeErr(http.StatusInternalServerError, err.Error())
+		return
+	}
+	if path == "" {
+		w.WriteHeader(http.StatusNoContent)
+		return
+	}
+	var file *os.File
+	info, err := os.Stat(path)
+	if err == nil {
+		file, err = os.Open(path)
+	}
+	if err != nil {
+		writeErr(http.StatusInternalServerError, fmt.Sprintf("desktop: failed to open dump: %v", err))
+		return
+	}
+	defer func() { _ = file.Close() }()
+
+	var envelope bytes.Buffer
+	form := multipart.NewWriter(&envelope)
+	_, _ = form.CreateFormFile("file", filepath.Base(path)) // bytes.Buffer writes never fail
+	head := envelope.Len()
+	_ = form.Close()
+	prefix, suffix := envelope.Bytes()[:head], envelope.Bytes()[head:]
+
+	upload := r.Clone(r.Context())
+	upload.URL.Path, upload.URL.RawQuery = "/api/v1/r18dev/dump/upload", ""
+	upload.Header.Set("Content-Type", form.FormDataContentType())
+	upload.Body = io.NopCloser(io.MultiReader(bytes.NewReader(prefix), file, bytes.NewReader(suffix)))
+	upload.ContentLength = int64(envelope.Len()) + info.Size()
+	api.ServeHTTP(w, upload)
 }
 
 //nolint:unused // reached only via newReverseProxyHandler, which is //go:build desktop

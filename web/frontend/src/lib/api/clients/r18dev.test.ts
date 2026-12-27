@@ -33,4 +33,18 @@ describe('R18DevClient.uploadDump', () => {
 		expect((part as File).name).toBe('r18dotdev_dump_2026-09-20.sql.gz');
 		expect((init.headers as Record<string, string>)['Content-Type']).toBeUndefined();
 	});
+
+	it.each([
+		{ outcome: 'accepted', body: '{"message":"upload staged"}', uploaded: true },
+		{ outcome: 'cancelled', body: '', uploaded: false },
+	])('reports a desktop upload that was $outcome', async ({ body, uploaded }) => {
+		fetchMock.mockResolvedValue({ ok: true, text: async () => body } as Response);
+		expect(await client.uploadDumpFromDesktop()).toBe(uploaded);
+		const [url, init] = fetchMock.mock.calls[0] as [string, RequestInit];
+		expect([url, init.method, init.body]).toEqual([
+			'http://api.test/desktop/upload-dump',
+			'POST',
+			undefined,
+		]);
+	});
 });

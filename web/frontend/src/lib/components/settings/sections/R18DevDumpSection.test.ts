@@ -12,6 +12,7 @@ const api = vi.hoisted(() => ({
 		getDumpStatus: vi.fn(),
 		searchDump: vi.fn(),
 		uploadDump: vi.fn(),
+		uploadDumpFromDesktop: vi.fn(),
 		downloadDump: vi.fn(),
 		clearDump: vi.fn(),
 	},
@@ -19,9 +20,11 @@ const api = vi.hoisted(() => ({
 	updateConfig: vi.fn(),
 	request: vi.fn(),
 }));
+const desktop = vi.hoisted(() => ({ isDesktopApp: vi.fn() }));
 const ws = getWebsocketMock<Frame>('r18dev-dump-section');
 
 vi.mock('$lib/api/client', () => ({ apiClient: api }));
+vi.mock('$lib/utils/desktop', () => desktop);
 vi.mock('$lib/stores/websocket', async () => {
 	const { getWebsocketMock: getMock } = await import('../../../../../test/harness/mocks');
 	return { websocketStore: getMock<Frame>('r18dev-dump-section').store };
@@ -101,6 +104,36 @@ describe('R18DevDumpSection upload and search', () => {
 			'r18dotdev_dump_2026-09-20.sql.gz',
 		);
 		expect(dump).toEqual({ enabled: true, path: '/tmp/x.db' });
+	});
+
+	it.each([
+		{ app: 'browser', isDesktop: false, opened: 1, native: 0 },
+		{ app: 'desktop', isDesktop: true, opened: 0, native: 1 },
+	])('Upload Dump uses the $app file picker', async ({ isDesktop, opened, native }) => {
+		desktop.isDesktopApp.mockReturnValue(isDesktop);
+		api.r18dev.uploadDumpFromDesktop.mockResolvedValue(false);
+		await mountSection();
+		const picker = vi.spyOn(document.querySelector('input[type="file"]') as HTMLElement, 'click');
+		await fireEvent.click(screen.getByRole('button', { name: /Upload Dump/ }));
+		await settle();
+		expect(picker).toHaveBeenCalledTimes(opened);
+		expect(api.r18dev.uploadDumpFromDesktop).toHaveBeenCalledTimes(native);
+	});
+
+	it.each([
+		{ name: 'cancelling returns to the buttons', result: false, statusCalls: 0 },
+		{ name: 'an accepted upload is followed to completion', result: true, statusCalls: 1 },
+	])('desktop: $name', async ({ result, statusCalls }) => {
+		vi.useFakeTimers();
+		desktop.isDesktopApp.mockReturnValue(true);
+		api.r18dev.uploadDumpFromDesktop.mockResolvedValue(result);
+		await mountSection();
+		const before = api.r18dev.getDumpStatus.mock.calls.length;
+		await fireEvent.click(screen.getByRole('button', { name: /Upload Dump/ }));
+		await settle();
+		await advancePoll();
+		expect(api.r18dev.getDumpStatus.mock.calls.length - before).toBe(statusCalls);
+		expect(screen.getByRole('button', { name: /Upload Dump/ })).toBeTruthy();
 	});
 
 	it('shows the server-provided sync error verbatim', async () => {

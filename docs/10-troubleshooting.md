@@ -144,8 +144,8 @@ Javinizer logs anything, or the reverse proxy returns 413/502.
 If Javinizer sits behind nginx, Traefik, or Cloudflare, upload size and idle
 limits apply before the app ever sees the request:
 
-- nginx: raise `client_max_body_size` (the raw dump is ~250 MB; the built
-  sidecar can be larger) and `proxy_read_timeout` (multi-minute imports are
+- nginx: raise `client_max_body_size` (the raw dump is ~280 MB; the built
+  sidecar is over 2 GB) and `proxy_read_timeout` (multi-minute imports are
   normal; the app streams progress over WebSocket while it works).
 - If the proxy cannot accept the file, use a trusted direct connection or run `javinizer dump download` on the target host with the same configuration and working directory. Stop the server before switching writers. Verify the effective path with `javinizer dump status` and restart the server. `JAVINIZER_R18DEV_DUMP_PATH` overrides `metadata.r18dev_dump.path`. The default path is `data/r18dev/r18dev_dump.db`.
 
