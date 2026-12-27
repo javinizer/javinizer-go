@@ -36,9 +36,7 @@ func main() {
 	rs := &winres.ResourceSet{}
 	exitOnError("set icon", rs.SetIcon(winres.RT_ICON, icon))
 
-	info, err := versionInfo(*ver)
-	exitOnError("version details", err)
-	rs.SetVersionInfo(info)
+	rs.SetVersionInfo(versionInfo(*ver))
 
 	archs := map[string]winres.Arch{
 		"386":   winres.ArchI386,
@@ -58,7 +56,7 @@ func main() {
 	exitOnError("write syso", rs.WriteObject(out, targetArch))
 }
 
-func versionInfo(ver string) (version.Info, error) {
+func versionInfo(ver string) version.Info {
 	var info version.Info
 	for _, field := range [][2]string{
 		{version.ProductName, "Javinizer"},
@@ -66,14 +64,12 @@ func versionInfo(ver string) (version.Info, error) {
 		{version.CompanyName, "Javinizer contributors"},
 		{version.LegalCopyright, "Copyright (c) Javinizer contributors. MIT License."},
 	} {
-		if err := info.Set(version.LangDefault, field[0], field[1]); err != nil {
-			return info, err
-		}
+		exitOnError("set version details", info.Set(version.LangDefault, field[0], field[1]))
 	}
 	ver = strings.TrimPrefix(ver, "v")
 	info.SetProductVersion(ver)
 	info.SetFileVersion(ver)
-	return info, nil
+	return info
 }
 
 func exitOnError(operation string, err error) {
