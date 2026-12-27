@@ -325,3 +325,12 @@ func TestRejectedHTMLPublicRoutes(t *testing.T) {
 	}
 	require.Empty(t, newJBScraper("https://www.javbus.com", nil, 0).findDetailURL(rejected, "https://www.javbus.com", "ABC-123"))
 }
+
+func TestDetailPageMetadata(t *testing.T) {
+	res, err := newJBScraper("https://www.javbus.com", nil, 0).ParseHTML(mustDoc(t, `<head><title>IPX-535 Title - JavBus</title><meta name="description" content="【発売日】2020-09-12，【収録時間】120分，(IPX-535)Title"></head>
+<p class="star-show"><span class="header">出演者</span>:</p><ul><div id="star_r62" class="star-box"><li><a href="https://www.javbus.com/ja/star/r62"><img src="/pics/actress/r62_a.jpg" title="桜空もも"></a><div class="star-name"><a href="https://www.javbus.com/ja/star/r62" title="桜空もも">桜空もも</a></div></li></div>
+<div id="star_x1" class="star-box"><li><a href="https://www.javbus.com/ja/star/x1"><img src="/pics/actress/nowprinting.gif" title="新人"></a></li></div></ul>`), "https://www.javbus.com/ja/IPX-535")
+	require.NoError(t, err)
+	assert.Empty(t, res.Description)
+	assert.Equal(t, []models.ActressInfo{{JapaneseName: "桜空もも", ThumbURL: "https://www.javbus.com/pics/actress/r62_a.jpg"}, {JapaneseName: "新人"}}, res.Actresses)
+}

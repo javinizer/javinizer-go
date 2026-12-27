@@ -5,6 +5,7 @@ import (
 	"net/url"
 	"path"
 	"path/filepath"
+	"strings"
 
 	"github.com/javinizer/javinizer-go/internal/models"
 	"github.com/javinizer/javinizer-go/internal/organizer"
@@ -88,10 +89,16 @@ func (r *MediaPathResolver) ResolveTrailerPath(movie *models.Movie, downloadEnab
 	}
 	ext := extractTrailerExt(movie.TrailerURL)
 	fileName := r.resolveMediaPath(r.cfg.TrailerFormat, ctx.Clone(), movie.ID, "trailer", ext, ext)
+	if isHLSPlaylist(movie.TrailerURL) && filepath.Ext(fileName) != ext {
+		fileName = strings.TrimSuffix(fileName, ".mp4") + ext
+	}
 	return joinPath(folderPath, fileName)
 }
 
 func extractTrailerExt(rawURL string) string {
+	if isHLSPlaylist(rawURL) {
+		return ".ts"
+	}
 	if parsed, err := url.Parse(rawURL); err == nil {
 		if ext := path.Ext(parsed.Path); isSafeASCIIExt(ext) {
 			return ext

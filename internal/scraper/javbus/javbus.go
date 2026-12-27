@@ -234,7 +234,6 @@ func (s *scraper) parseDetailPage(doc *goquery.Document, sourceURL, fallbackID s
 	result.Maker = extractInfoLinkValue(doc, []string{"メーカー", "製作商", "制作商", "maker", "studio"})
 	result.Label = extractInfoLinkValue(doc, []string{"レーベル", "發行商", "发行商", "label"})
 	result.Series = extractInfoLinkValue(doc, []string{"シリーズ", "系列", "series"})
-	result.Description = extractDescription(doc)
 	result.Actresses = extractActresses(doc, sourceURL)
 	result.Genres = extractGenres(doc)
 
@@ -341,13 +340,13 @@ func extractActresses(doc *goquery.Document, base string) []models.ActressInfo {
 		}
 		seen[name] = true
 		info := scraperutil.ActressFromName(name)
-		if thumb = scraperutil.CleanString(thumb); thumb != "" {
+		if thumb = scraperutil.CleanString(thumb); thumb != "" && !strings.Contains(thumb, "nowprinting") {
 			info.ThumbURL = scraperutil.ResolveURL(base, thumb)
 		}
 		actresses = append(actresses, info)
 	}
 
-	doc.Find("#star-div a[href*='/star/'], #avatar-waterfall a[href*='/star/'], .star-show a[href*='/star/'], .star-name a[href*='/star/']").Each(func(_ int, a *goquery.Selection) {
+	doc.Find("#star-div a[href*='/star/'], #avatar-waterfall a[href*='/star/'], .star-box a[href*='/star/'], .star-show a[href*='/star/'], .star-name a[href*='/star/']").Each(func(_ int, a *goquery.Selection) {
 		name := a.Find("img").AttrOr("title", "")
 		if name == "" {
 			name = a.AttrOr("title", "")
@@ -432,13 +431,6 @@ func extractScreenshotURLs(doc *goquery.Document, base string) []string {
 
 func extractTrailerURL(doc *goquery.Document) string {
 	return scraperutil.CleanString(doc.Find("video source[src]").First().AttrOr("src", ""))
-}
-
-func extractDescription(doc *goquery.Document) string {
-	return scraperutil.FirstValue(doc,
-		scraperutil.AttrSelector{Selector: "meta[name='description']", Attr: "content"},
-		scraperutil.AttrSelector{Selector: "meta[property='og:description']", Attr: "content"},
-	)
 }
 
 func normalizeLanguage(lang string) string {

@@ -414,3 +414,32 @@ func TestScrapeURLAndHTMLAdapterAndNesting(t *testing.T) {
 		require.Equal(t, 1, calls)
 	}
 }
+
+func TestDownloadItemPrefix(t *testing.T) {
+	page := func(item string) string {
+		return `<div class="product-info-block-rev"><div class="single-info"><span class="title">Item#</span> <span class="tag-title">` + item + ` </span></div><div class="single-info"><span class="title">Series</span> <span class="value"><a href="/ppv/series?series=1849">Debut</a></span></div></div>`
+	}
+	for item, want := range map[string]string{
+		"DLSMBD-115": "SMBD-115", "DL1pon_020326_001": "1PON-020326-001", "DLcarib_122526-001": "CARIB-122526-001",
+		"DL3D-CW3D2BD-04": "3D-CW3D2BD-04", "DL_CWPBD-163": "CWPBD-163", "DL-123": "DL-123", "IPX-123": "IPX-123",
+	} {
+		t.Run(item, func(t *testing.T) {
+			html := page(item)
+			assert.Equal(t, want, extractCandidateID(html))
+			res := parseDetailPage(mustDoc(t, html), html, "https://www.aventertainments.com/ppv/detail?pro=8823", "", "en", false)
+			assert.Equal(t, want, res.ID)
+			assert.Equal(t, "Debut", res.Series)
+		})
+	}
+}
+
+func TestPlaceholderDescription(t *testing.T) {
+	assert.Empty(t, extractDescription(mustDoc(t, `<meta name="description" content="Site blurb"><div class="product-description"> -- </div>`)))
+}
+
+func TestTrailerURL(t *testing.T) {
+	const page = `<html><body><div id="player"><video><source src="https://ppvclips02.aventertainments.com/01m3u8/DT-68/DT-68.m3u8" type="application/x-mpegurl" /></video></div></body></html>`
+	for html, want := range map[string]string{page: "https://ppvclips02.aventertainments.com/01m3u8/DT-68/DT-68.m3u8", "<html></html>": ""} {
+		assert.Equal(t, want, ParseHTML(mustDoc(t, html), html, "https://www.aventertainments.com/ppv/detail?pro=31703", "en", false).TrailerURL)
+	}
+}

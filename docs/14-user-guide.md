@@ -64,7 +64,7 @@ The following examples use the default naming templates. Actual files depend on 
 - **Poster image** — `<ID>-poster.jpg` (vertical poster)
 - **Cover/fanart** — `<ID>-fanart.jpg` (horizontal cover/background)
 - **Extrafanart** — screenshot images in the `extrafanart/` subfolder, named `fanart<INDEX>.jpg` (`fanart1.jpg`, `fanart2.jpg`, …)
-- **Trailer** — `<ID>-trailer.mp4`
+- **Trailer** — `<ID>-trailer.mp4`, or `<ID>-trailer.ts` when the source only offers a stream (AV Entertainment)
 - **Actress images** — thumbnails in the `.actors/` subfolder, named `<ACTORNAME>.jpg`
 
 For multipart movies, the default poster and fanart templates include `-pt<N>`, as in `IPX-535-pt1-poster.jpg`. The default trailer template uses `<ID>-trailer.mp4` without a part suffix.

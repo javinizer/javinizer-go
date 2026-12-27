@@ -196,6 +196,7 @@ func parseDetailPage(doc *goquery.Document, html, sourceURL, fallbackID, languag
 
 	result.Actresses = extractActresses(doc)
 	result.Genres = extractGenres(doc)
+	result.Rating = extractRating(doc)
 
 	coverURL := extractCoverURL(doc, html, sourceURL, result.ID)
 	result.CoverURL = coverURL
@@ -268,6 +269,15 @@ func selectMovieInfoRoot(doc *goquery.Document) *goquery.Selection {
 		}
 	}
 	return doc.Selection
+}
+
+// extractRating converts the page's one to five stars to the shared ten-point scale.
+func extractRating(doc *goquery.Document) *models.Rating {
+	stars := strings.Count(selectMovieInfoRoot(doc).Find(".meta-rating").First().Text(), "★")
+	if stars == 0 {
+		return nil
+	}
+	return &models.Rating{Score: float64(stars * 2)}
 }
 
 func extractGenres(doc *goquery.Document) []string {

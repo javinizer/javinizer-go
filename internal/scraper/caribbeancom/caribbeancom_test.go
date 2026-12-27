@@ -271,3 +271,9 @@ func TestOfflineHTMLNestingLimit(t *testing.T) {
 		require.Equal(t, 1, calls)
 	}
 }
+
+func TestExtractRating(t *testing.T) {
+	page := `<div class="movie-info section"><ul><li class="movie-spec"><span class="spec-title">ユーザー評価</span> <span class="spec-content rating meta-rating">%s</span></li></ul></div><div class="meta-rating">★★</div>`
+	assert.Equal(t, &models.Rating{Score: 8}, extractRating(mustDoc(t, fmt.Sprintf(page, "★★★★"))))
+	assert.Nil(t, extractRating(mustDoc(t, fmt.Sprintf(page, ""))))
+}
