@@ -79,8 +79,8 @@ func disableMousetrapForDesktopBuild() {
 	cobra.MousetrapHelpText = ""
 }
 
-// cleanupStaleWindowsOldExe removes a leftover <exe>.old from a prior
-// interrupted desktop self-upgrade (Windows can't overwrite a running exe).
+// cleanupStaleWindowsOldExe removes the <exe>.old left by a desktop
+// self-upgrade (Windows can't overwrite or delete a running exe).
 // The Windows implementation lives in cleanup_windows.go; on other platforms
 // it is a no-op (cleanup_unix.go).
 

@@ -32,11 +32,12 @@ func Run(opts Options) error {
 	defer func() { _ = srv.Shutdown() }()
 
 	relauncher := &wailsRelauncher{}
-	srv.Deps().CoreDeps.SetBundleUpdater(updater.NewEngine(
+	bundleUpdater := updater.NewEngine(
 		newBundleSwapper(),
 		version.Short(),
 		updater.WithRelauncher(relauncher),
-	))
+	)
+	srv.Deps().CoreDeps.SetBundleUpdater(bundleUpdater)
 
 	state, _ := LoadWindowState()
 	width, height := 1280, 800
@@ -50,7 +51,7 @@ func Run(opts Options) error {
 
 	saveDialog := &wailsSaveFileDialog{}
 
-	return wails.Run(&options.App{
+	runErr := wails.Run(&options.App{
 		Title:                    "Javinizer",
 		Width:                    width,
 		Height:                   height,
@@ -94,4 +95,11 @@ func Run(opts Options) error {
 			ProgramName: "Javinizer",
 		},
 	})
+
+	// Release the port and database before the new version starts and needs them.
+	_ = srv.Shutdown()
+	if err := bundleUpdater.StartInstalledUpdate(); err != nil {
+		logging.Errorf("desktop: update installed but the new version did not start: %v", err)
+	}
+	return runErr
 }

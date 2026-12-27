@@ -52,18 +52,21 @@ running the CLI server instead of the desktop app you won't see it.
    current one.
 2. **Verify** — the bundle's SHA256 is checked against the published
    `checksums.txt` before anything is swapped.
-3. **Swap** — a detached helper waits for the app to exit, then renames the
-   running bundle aside and moves the new one into place.
-4. **Relaunch** — the helper starts the new app, which reopens its window and
-   reconnects to its local server automatically.
+3. **Swap** — the current bundle is renamed aside and the new one takes its
+   place. On Windows the app does this itself while it is still running, so a
+   failed swap shows an error and leaves the current version in use. On macOS
+   and Linux a detached helper does it once the app has exited.
+4. **Relaunch** — the new app starts, reopens its window, and reconnects to its
+   local server automatically. On Windows the old app starts it as its last
+   step; on macOS and Linux the helper does.
 
-The app quits during the swap and the new window opens on its own when the
+The app quits to finish the update, and the new window opens on its own when the
 relaunch finishes — you don't need to relaunch anything by hand. The swapped
 bundle is still unsigned (see [The app is unsigned](#the-app-is-unsigned)), but
 the swap avoids re-triggering first-launch friction: on **macOS** the new
 `.app` has its `com.apple.quarantine` attribute stripped, so Gatekeeper does
 not re-prompt the relaunched copy; on **Windows** the old `.exe` is renamed to
-`.old`. The helper tries to remove it, and the next launch retries cleanup; on **Linux** the AppImage is renamed
+`.old`, and the new version deletes it when it starts; on **Linux** the AppImage is renamed
 in place (located via the AppImage runtime's `APPIMAGE` path).
 
 ### Alternative: package managers

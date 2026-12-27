@@ -12,8 +12,10 @@ import (
 	"runtime"
 	"testing"
 	"time"
+	"unicode/utf16"
 
 	"github.com/stretchr/testify/require"
+	"github.com/tc-hib/winres/version"
 )
 
 func TestGeniconProcessContract(t *testing.T) {
@@ -37,7 +39,7 @@ func TestGeniconProcessContract(t *testing.T) {
 		machine            uint16
 	}
 	cases := []processCase{
-		{"usage", "usage: genicon -ico FILE.ico -o FILE.syso [-arch amd64]\n", "", nil, 2, 0},
+		{"usage", "usage: genicon -ico FILE.ico -o FILE.syso [-arch amd64] [-version 1.2.3]\n", "", nil, 2, 0},
 		{"missing output", "usage: genicon", "", []string{"-ico", "../javinizer.ico"}, 2, 0},
 		{"flag error", "flag provided but not defined: -unknown\nUsage of genicon:", "", []string{"-unknown"}, 2, 0},
 		{"missing flag value", "flag needs an argument: -ico", "", []string{"-ico"}, 2, 0},
@@ -63,6 +65,8 @@ func TestGeniconProcessContract(t *testing.T) {
 			cases = append(cases, processCase{"actual write failure", "genicon: write syso:", "", []string{"-ico", "../javinizer.ico", "-o", "/dev/full"}, 1, 0})
 		}
 	}
+	versioned := filepath.Join(t.TempDir(), "versioned.syso")
+	cases = append(cases, processCase{"version details", "", versioned, []string{"-ico", "../javinizer.ico", "-o", versioned, "-version", "v1.8.7-rc.2"}, 0, pe.IMAGE_FILE_MACHINE_AMD64})
 	origFlags := flag.CommandLine
 	exe, err := os.Executable()
 	require.NoError(t, err)
@@ -95,9 +99,43 @@ func TestGeniconProcessContract(t *testing.T) {
 			require.Nil(t, flag.CommandLine.Lookup("ico"))
 			if tc.output != "" {
 				assertIconObject(t, tc.output, tc.machine)
+				if tc.name == "version details" {
+					assertVersionDetails(t, tc.output, "1.8.7-rc.2", []uint16{1, 8, 7, 0})
+				} else {
+					assertVersionDetails(t, tc.output, "0.0.0", []uint16{0, 0, 0, 0})
+				}
 			}
 		})
 	}
+}
+
+func assertVersionDetails(t *testing.T, path, text string, numbers []uint16) {
+	t.Helper()
+	data, err := os.ReadFile(path)
+	require.NoError(t, err)
+	utf16le := func(s string) []byte {
+		var b []byte
+		for _, u := range utf16.Encode([]rune(s)) {
+			b = binary.LittleEndian.AppendUint16(b, u)
+		}
+		return b
+	}
+	at := bytes.Index(data, utf16le("VS_VERSION_INFO"))
+	require.GreaterOrEqual(t, at, 6)
+	block := data[at-6:]
+	block = block[:binary.LittleEndian.Uint16(block)]
+	info, err := version.FromBytes(block)
+	require.NoError(t, err)
+	require.Equal(t, numbers, info.FileVersion[:])
+	require.Equal(t, numbers, info.ProductVersion[:])
+	require.Equal(t, version.StringTable{
+		version.ProductName:     "Javinizer",
+		version.FileDescription: "Javinizer",
+		version.CompanyName:     "Javinizer contributors",
+		version.LegalCopyright:  "Copyright (c) Javinizer contributors. MIT License.",
+		version.ProductVersion:  text,
+		version.FileVersion:     text,
+	}, *info.Table()[version.LangDefault])
 }
 
 func assertIconObject(t *testing.T, path string, machine uint16) {
