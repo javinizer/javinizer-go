@@ -2,6 +2,7 @@
 	import * as m from '$lib/paraglide/messages';
 	import { formatNumber, formatDateTime } from '$lib/i18n/format';
 	import { formatBytes, getErrorMessage } from '$lib/utils';
+	import { isDesktopApp } from '$lib/utils/desktop';
 	import SettingsSection from '$lib/components/settings/SettingsSection.svelte';
 	import Modal from '$lib/components/ui/Modal.svelte';
 	import { apiClient as api } from '$lib/api/client';
@@ -86,7 +87,10 @@
 		downloadError = '';
 		websocketStore.clearMessages('r18dev-dump-download');
 		try {
-			await action();
+			if ((await action()) === false) {
+				downloading = false;
+				return;
+			}
 			await pollDownloadProgress();
 		} catch (e) {
 			downloadError = getErrorMessage(e, fallbackErr());
@@ -96,6 +100,11 @@
 
 	const download = (updateOnly = false) =>
 		startDumpOp(() => api.r18dev.downloadDump(updateOnly), m.settings_r18dev_download_failed_generic);
+
+	function upload() {
+		if (isDesktopApp()) void startDumpOp(() => api.r18dev.uploadDumpFromDesktop(), m.settings_r18dev_upload_failed);
+		else fileInput?.click();
+	}
 
 	function chooseFile(event: Event) {
 		const input = event.currentTarget as HTMLInputElement;
@@ -328,7 +337,7 @@
 					<button type="button" class="{btnPrimary} px-3 py-2" onclick={() => download(true)} disabled={downloading}>
 						<RefreshCw class="h-4 w-4"></RefreshCw>{m.common_check_updates()}
 					</button>
-					<button type="button" class="{btnOutline} px-3 py-2" onclick={() => fileInput?.click()} disabled={downloading || clearing}>
+					<button type="button" class="{btnOutline} px-3 py-2" onclick={upload} disabled={downloading || clearing}>
 						<Upload class="h-4 w-4"></Upload>{m.settings_r18dev_upload_dump()}
 					</button>
 					<button type="button" class="{btnOutline} px-3 py-2" onclick={() => fetchStatus(true)}>
@@ -344,7 +353,7 @@
 					<button type="button" class="{btnPrimary} px-4 py-2" onclick={() => download(false)} disabled={downloading}>
 						<Download class="h-4 w-4"></Download>{m.settings_r18dev_download_dump()}
 					</button>
-					<button type="button" class="{btnOutline} px-4 py-2" onclick={() => fileInput?.click()} disabled={downloading}>
+					<button type="button" class="{btnOutline} px-4 py-2" onclick={upload} disabled={downloading}>
 						<Upload class="h-4 w-4"></Upload>{m.settings_r18dev_upload_dump()}
 					</button>
 				</div>

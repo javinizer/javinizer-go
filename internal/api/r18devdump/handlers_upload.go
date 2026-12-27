@@ -25,7 +25,8 @@ import (
 )
 
 const (
-	defaultUploadMaxBytes  int64 = 2 << 30
+	// The sidecar built from the December 2026 dump is just over 2 GiB; leave room for growth.
+	defaultUploadMaxBytes  int64 = 8 << 30
 	defaultUploadMaxMemory int64 = 32 << 20
 	sniffSize                    = 16
 	kindValidation               = "validation"

@@ -96,7 +96,7 @@ normally.
 
 The desktop app binds the API server to `127.0.0.1`. It tries `server.port` first. If the port is busy or set to zero, the operating system chooses a free port. The app tries to save the chosen port in the active config for the next launch.
 
-The [Wails v2](https://wails.io) webview stays on its internal origin. The [desktop proxy](../internal/desktop/proxy.go) forwards web UI and REST requests to the loopback server. It handles `POST /desktop/save-file` with a native save dialog. The frontend reads `ws_url` from `GET /desktop/runtime` and connects directly to `/ws/progress` because the Wails asset server cannot upgrade WebSocket connections. The app saves window size and maximized state on close.
+The [Wails v2](https://wails.io) webview stays on its internal origin. The [desktop proxy](../internal/desktop/proxy.go) forwards web UI and REST requests to the loopback server. It handles `POST /desktop/save-file` with a native save dialog, and `POST /desktop/upload-dump` with a native open dialog that streams the chosen r18.dev dump from disk to the API. The dump never passes through the webview, because WebKit drops uploaded files on macOS and crashes the app on Linux. The frontend reads `ws_url` from `GET /desktop/runtime` and connects directly to `/ws/progress` because the Wails asset server cannot upgrade WebSocket connections. The app saves window size and maximized state on close.
 
 - **macOS** — WKWebView (WebKit)
 - **Windows** — WebView2

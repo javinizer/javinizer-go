@@ -19,11 +19,11 @@ import (
 
 func TestReverseProxy_ForwardingRuntimeAndCookies(t *testing.T) {
 	w := httptest.NewRecorder()
-	newReverseProxyHandler("://not-a-url", nil).ServeHTTP(w, httptest.NewRequest(http.MethodGet, "/", nil))
+	newReverseProxyHandler("://not-a-url", nil, nil).ServeHTTP(w, httptest.NewRequest(http.MethodGet, "/", nil))
 	assert.Equal(t, http.StatusBadGateway, w.Code)
 
 	rw := httptest.NewRecorder()
-	newReverseProxyHandler("http://127.0.0.1:62041", nil).ServeHTTP(rw, httptest.NewRequest(http.MethodGet, "/desktop/runtime", nil))
+	newReverseProxyHandler("http://127.0.0.1:62041", nil, nil).ServeHTTP(rw, httptest.NewRequest(http.MethodGet, "/desktop/runtime", nil))
 	require.Equal(t, http.StatusOK, rw.Code)
 	assert.Equal(t, "application/json", rw.Header().Get("Content-Type"))
 	var rtResp struct {
@@ -58,7 +58,7 @@ func TestReverseProxy_ForwardingRuntimeAndCookies(t *testing.T) {
 		}
 	}))
 	defer backend.Close()
-	h := newReverseProxyHandler(backend.URL, nil)
+	h := newReverseProxyHandler(backend.URL, nil, nil)
 
 	h.ServeHTTP(httptest.NewRecorder(), httptest.NewRequest(http.MethodGet, "/desktop/runtime", nil))
 	assert.False(t, runtimeForwarded)
@@ -129,7 +129,7 @@ func TestReverseProxy_OriginRewrite(t *testing.T) {
 		w.WriteHeader(http.StatusOK)
 	}))
 	defer upstream.Close()
-	h := newReverseProxyHandler(upstream.URL, nil)
+	h := newReverseProxyHandler(upstream.URL, nil, nil)
 
 	cases := []struct {
 		origins     []string
@@ -204,7 +204,7 @@ func TestSaveFile_DiskAndValidation(t *testing.T) {
 		h := newReverseProxyHandler("http://127.0.0.1:1", func(_ context.Context, filename string) (string, error) {
 			gotFilename = filename
 			return dst, nil
-		})
+		}, nil)
 
 		fw, _ := doSaveFileRequest(t, h, "actresses.json", errReader{})
 		assert.Equal(t, http.StatusInternalServerError, fw.Code)
@@ -223,20 +223,20 @@ func TestSaveFile_DiskAndValidation(t *testing.T) {
 
 	t.Run("cancelled error nil choose and missing dir", func(t *testing.T) {
 		dir := t.TempDir()
-		w, resp := doSaveFileRequest(t, newReverseProxyHandler("http://127.0.0.1:1", func(context.Context, string) (string, error) { return "", nil }), "a.json", strings.NewReader("[]"))
+		w, resp := doSaveFileRequest(t, newReverseProxyHandler("http://127.0.0.1:1", func(context.Context, string) (string, error) { return "", nil }, nil), "a.json", strings.NewReader("[]"))
 		assert.Equal(t, http.StatusOK, w.Code)
 		assert.False(t, resp.Saved)
 		assert.Empty(t, resp.Path)
 
-		w, resp = doSaveFileRequest(t, newReverseProxyHandler("http://127.0.0.1:1", func(context.Context, string) (string, error) { return "", errors.New("disk full") }), "a.json", strings.NewReader("[]"))
+		w, resp = doSaveFileRequest(t, newReverseProxyHandler("http://127.0.0.1:1", func(context.Context, string) (string, error) { return "", errors.New("disk full") }, nil), "a.json", strings.NewReader("[]"))
 		assert.Equal(t, http.StatusInternalServerError, w.Code)
 		assert.Contains(t, resp.Error, "disk full")
 
-		w, resp = doSaveFileRequest(t, newReverseProxyHandler("http://127.0.0.1:1", nil), "a.json", strings.NewReader("[]"))
+		w, resp = doSaveFileRequest(t, newReverseProxyHandler("http://127.0.0.1:1", nil, nil), "a.json", strings.NewReader("[]"))
 		assert.Equal(t, http.StatusNotFound, w.Code)
 		assert.NotEmpty(t, resp.Error)
 
-		w, resp = doSaveFileRequest(t, newReverseProxyHandler("http://127.0.0.1:1", func(context.Context, string) (string, error) { return filepath.Join(dir, "missing", "a.json"), nil }), "a.json", strings.NewReader("[]"))
+		w, resp = doSaveFileRequest(t, newReverseProxyHandler("http://127.0.0.1:1", func(context.Context, string) (string, error) { return filepath.Join(dir, "missing", "a.json"), nil }, nil), "a.json", strings.NewReader("[]"))
 		assert.Equal(t, http.StatusInternalServerError, w.Code)
 		assert.Contains(t, resp.Error, "failed to create temp file")
 	})
@@ -244,7 +244,7 @@ func TestSaveFile_DiskAndValidation(t *testing.T) {
 	t.Run("bad filenames and size limit", func(t *testing.T) {
 		for _, name := range []string{"", ".", "..", "../evil.json", "dir/file.json", "/etc/passwd", `dir\file.json`, `C:\\evil\\file.json`, "a\x00b.json", "a\nb.json"} {
 			called := false
-			h := newReverseProxyHandler("http://127.0.0.1:1", func(context.Context, string) (string, error) { called = true; return "", nil })
+			h := newReverseProxyHandler("http://127.0.0.1:1", func(context.Context, string) (string, error) { called = true; return "", nil }, nil)
 			w, resp := doSaveFileRequest(t, h, name, strings.NewReader("[]"))
 			assert.Equal(t, http.StatusBadRequest, w.Code, "filename=%q", name)
 			assert.NotEmpty(t, resp.Error)
@@ -304,6 +304,67 @@ func TestSaveFileFS_FailureMatrix(t *testing.T) {
 				assert.Contains(t, resp.Error, sub)
 			}
 			assert.Len(t, removed, tc.wantRemoved)
+		})
+	}
+}
+
+func TestUploadDump_StreamsChosenFileToAPI(t *testing.T) {
+	const name = "r18dotdev_dump_2026-12-22.sql.gz"
+	path := filepath.Join(t.TempDir(), name)
+	want := strings.Repeat("dump bytes ", 200_000)
+	require.NoError(t, os.WriteFile(path, []byte(want), 0o600))
+
+	type upload struct{ Target, Session, Name, Body string }
+	var got []upload
+	backend := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		file, header, err := r.FormFile("file")
+		if err != nil {
+			http.Error(w, err.Error(), http.StatusBadRequest)
+			return
+		}
+		body, err := io.ReadAll(file)
+		if err != nil || r.ContentLength <= int64(len(body)) {
+			http.Error(w, "body or length not forwarded", http.StatusBadRequest)
+			return
+		}
+		got = append(got, upload{r.Method + " " + r.URL.RequestURI(), r.Header.Get("X-Session-ID"), header.Filename, string(body)})
+		w.WriteHeader(http.StatusAccepted)
+		_, _ = io.WriteString(w, `{"message":"upload staged"}`)
+	}))
+	defer backend.Close()
+
+	post := func(choose ChooseDumpPathFunc) *httptest.ResponseRecorder {
+		req := httptest.NewRequest(http.MethodPost, "/desktop/upload-dump?x=1", nil)
+		req.Header.Set("X-Session-ID", "sid")
+		w := httptest.NewRecorder()
+		newReverseProxyHandler(backend.URL, nil, choose).ServeHTTP(w, req)
+		return w
+	}
+	choosing := func(path string, err error) ChooseDumpPathFunc {
+		return func(context.Context) (string, error) { return path, err }
+	}
+
+	w := post(choosing(path, nil))
+	require.Equal(t, http.StatusAccepted, w.Code, w.Body.String())
+	assert.JSONEq(t, `{"message":"upload staged"}`, w.Body.String())
+	require.Equal(t, []upload{{"POST /api/v1/r18dev/dump/upload", "sid", name, want}}, got)
+
+	for _, tc := range []struct {
+		name   string
+		choose ChooseDumpPathFunc
+		status int
+		body   string
+	}{
+		{"cancelled", choosing("", nil), http.StatusNoContent, ""},
+		{"dialog failed", choosing("", errors.New("dialog broke")), http.StatusInternalServerError, "dialog broke"},
+		{"file missing", choosing(path+".gone", nil), http.StatusInternalServerError, "failed to open dump"},
+		{"no dialog", nil, http.StatusNotFound, "not available"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			w := post(tc.choose)
+			assert.Equal(t, tc.status, w.Code)
+			assert.Contains(t, w.Body.String(), tc.body)
+			assert.Len(t, got, 1, "nothing reaches the API")
 		})
 	}
 }

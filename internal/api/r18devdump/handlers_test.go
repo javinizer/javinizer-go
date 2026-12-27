@@ -1667,6 +1667,28 @@ func TestUploadCoreAndValidationFlows(t *testing.T) {
 		newUploadSrv(t, h2, false).uploadAndWait(t, h2, gzipped(oneRowDump), "r18dotdev_dump_2026-09-20.sql.gz")
 		assert.FileExists(t, nested)
 	})
+	t.Run("default size limit", func(t *testing.T) {
+		for _, tc := range []struct {
+			name     string
+			declared int64
+			want     int
+		}{
+			{"sidecar over 2 GiB", 2_147_520_512, http.StatusAccepted},
+			{"over the limit", 8<<30 + 1, http.StatusRequestEntityTooLarge},
+		} {
+			t.Run(tc.name, func(t *testing.T) {
+				h, _ := newTestHandler(t)
+				t.Cleanup(h.rt.Shutdown)
+				h.reloadFn = noopReload
+				pl := buildUploadBody(t, validSidecarFixture(t, "s"), "r18dev_dump.db")
+				pl.contentLength = tc.declared
+				require.Equal(t, tc.want, stageRequest(t, h, pl).Code)
+				if tc.want == http.StatusAccepted {
+					awaitFixtureDone(t, h)
+				}
+			})
+		}
+	})
 	t.Run("payload validation matrix", func(t *testing.T) {
 		gz := gzipped(oneRowDump)
 		for _, tc := range []struct {

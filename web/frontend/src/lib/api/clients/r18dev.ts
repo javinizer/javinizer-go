@@ -19,4 +19,8 @@ export class R18DevClient extends BaseClient {
 		form.append('file', file, file.name);
 		return this.post('/api/v1/r18dev/dump/upload', form);
 	}
+	/** Desktop webviews can't carry the file, so the app picks and sends it natively. Resolves to false when the user cancels. */
+	async uploadDumpFromDesktop(): Promise<boolean> {
+		return (await this.post<{ message: string } | undefined>('/desktop/upload-dump')) !== undefined;
+	}
 }
