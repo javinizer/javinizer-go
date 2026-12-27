@@ -18,6 +18,8 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
+	"github.com/javinizer/javinizer-go/internal/config"
 )
 
 func withDumpURL(t *testing.T, u string) {
@@ -500,4 +502,15 @@ func TestEOFProbe_Lifecycle(t *testing.T) {
 			require.ErrorIs(t, body.ctx.Err(), context.Canceled)
 		})
 	})
+}
+
+func TestDownloadIdentifiesAsJavinizer(t *testing.T) {
+	var agents []string
+	withDumpServer(t, func(w http.ResponseWriter, r *http.Request) {
+		agents = append(agents, r.UserAgent())
+		_, _ = w.Write(gzipped(t, "x"))
+	})
+	_, err := Download(t.Context(), http.DefaultClient, "", "", nil, discardImport)
+	require.NoError(t, err)
+	require.Equal(t, []string{config.DefaultUserAgent}, agents, "r18.dev challenges browser-like user agents")
 }

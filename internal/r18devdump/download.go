@@ -10,12 +10,12 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"github.com/javinizer/javinizer-go/internal/config"
 )
 
 // LatestDumpURL is the r18.dev redirect endpoint that resolves to the most recent dated dump on S3-compatible storage.
 var LatestDumpURL = "https://r18.dev/dumps/latest"
-
-const downloadUserAgent = "Mozilla/5.0 (compatible; Javinizer/1.0; +https://github.com/javinizer/javinizer-go)"
 
 const maxResumeAttempts = 8
 
@@ -57,7 +57,8 @@ func Download(ctx context.Context, client *http.Client, currentSourceURL, curren
 }
 
 func setDumpHeaders(req *http.Request) {
-	req.Header.Set("User-Agent", downloadUserAgent)
+	// r18.dev answers browser-like user agents with a Cloudflare challenge.
+	req.Header.Set("User-Agent", config.DefaultUserAgent)
 	req.Header.Set("Accept", "*/*")
 }
 
