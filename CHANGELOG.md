@@ -5,6 +5,28 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [v1.8.7] - 2026-12-28
+
+### Added
+
+- Download AV Entertainment's stream-only (HLS) trailers as `<ID>-trailer.ts`, without needing ffmpeg (#963).
+
+### Fixed
+
+- Upload r18.dev dumps from the desktop app with a native file picker that streams the file from disk. Uploads previously crashed the app on Linux and arrived empty on macOS (#969).
+- Raise the r18.dev dump upload limit from 2 GiB to 8 GiB, so that current `.db` files are accepted (#969).
+- Fix forced refreshes that failed with `persist failed: scraped content ID conflicts with existing movie` when a source such as JavBus or Jav321 has no content ID (#968).
+- Fix r18.dev dump downloads that failed with a 403 error (#968).
+- Update the Windows desktop app without a hidden script, which antivirus tools can flag, and show failed updates in the app. Updating from v1.8.6 or earlier still uses the old script (#967).
+- Fill missing or incorrect metadata from r18.dev, AV Entertainment, FC2, MGStage, Jav321, JavBus, JavLibrary, Tokyo-Hot, Caribbeancom, and DLgetchu, and restore XCITY searches (#963).
+- Return trailers from Jav321 and MGStage (#962).
+- Refresh the Output Preview on the Review page after actress edits (#959).
+
+### Changed
+
+- Add product name, version, publisher, and license details to the Windows executables, and the app icon to the CLI (#967).
+- Fix an intermittent failure in the r18.dev dump shutdown test (#966).
+
 ## [v1.8.6] - 2026-12-24
 
 ### Added
