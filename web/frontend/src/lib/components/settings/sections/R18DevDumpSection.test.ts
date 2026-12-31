@@ -5,6 +5,11 @@ import type { DumpSearchResult, DumpStatus } from '$lib/api/types';
 import { deferred, settle } from '$lib/test-fixtures';
 import { makeDumpStatus as status } from '../../../../../test/harness/fixtures';
 import { getWebsocketMock } from '../../../../../test/harness/mocks';
+import en from '../../../../../messages/en.json';
+import enXA from '../../../../../messages/en-XA.json';
+import ja from '../../../../../messages/ja.json';
+import zhHans from '../../../../../messages/zh-Hans.json';
+import zhHant from '../../../../../messages/zh-Hant.json';
 
 type Frame = { job_id: string; message: string; status: string; progress: number; error?: string };
 const api = vi.hoisted(() => ({
@@ -220,6 +225,29 @@ describe('R18DevDumpSection upload and search', () => {
 		await waitFor(() => expect(screen.getByText(expectTexts[0])).toBeTruthy());
 		for (const expected of expectTexts) expect(screen.getByText(expected)).toBeTruthy();
 		for (const absent of absentTexts) expect(screen.queryByText(absent)).toBeNull();
+	});
+});
+
+describe('R18DevDumpSection download size label', () => {
+	const catalogs = { en, 'en-XA': enXA, ja, 'zh-Hans': zhHans, 'zh-Hant': zhHant };
+	beforeEach(() => resetMocks(false));
+	afterEach(() => cleanup());
+
+	it('shows the current dump size instead of the outdated 250MB on the download button', async () => {
+		await mountSection();
+		const downloadButton = screen.getByRole('button', { name: /Download Dump/ });
+		expect(downloadButton.textContent).toContain('~2GB');
+		expect(downloadButton.textContent).not.toMatch(/250\s*MB/i);
+		expect(screen.queryByText(/250\s*MB/i)).toBeNull();
+	});
+
+	it('keeps the download label size in sync across every locale catalog', () => {
+		for (const [locale, catalog] of Object.entries(catalogs)) {
+			const label = catalog.settings_r18dev_download_dump;
+			expect(label, locale).toBeTruthy();
+			expect(label, locale).toContain('2GB');
+			expect(label, locale).not.toMatch(/250\s*MB/i);
+		}
 	});
 });
 

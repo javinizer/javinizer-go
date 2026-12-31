@@ -1378,7 +1378,7 @@
   "settings_r18dev_clear_failed": "[ Fåílëd tö çlëår dümp ]",
   "settings_r18dev_desc": "[ Måñågë thë löçål r18.dëv dåtåbåsë dümp för öfflíñë çöñtëñt_íd rësölütíöñ ]",
   "settings_r18dev_disabled_warn": "[ Dümp ís döwñlöådëd büt dísåblëd — thë sçråpër wöñ't üsë ít. ]",
-  "settings_r18dev_download_dump": "[ Döwñlöåd Dümp (~250MB) ]",
+  "settings_r18dev_download_dump": "[ Döwñlöåd Dümp (~2GB) ]",
   "settings_r18dev_download_failed_generic": "[ Döwñlöåd fåílëd ]",
   "settings_r18dev_download_failed_msg": "[ Döwñlöåd fåílëd. Çhëçk lögs för dëtåíls. ]",
   "settings_r18dev_fetch_status_failed": "[ Fåílëd tö fëtçh dümp ståtüs ]",

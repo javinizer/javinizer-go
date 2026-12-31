@@ -2114,7 +2114,7 @@
   "settings_r18dev_clear_failed": "清除数据库失败",
   "settings_r18dev_desc": "管理本地 r18.dev 数据库转储，用于离线 content_id 解析",
   "settings_r18dev_disabled_warn": "已下载数据库但已禁用 — 刮削器将不会使用它。",
-  "settings_r18dev_download_dump": "下载数据库（约 250MB）",
+  "settings_r18dev_download_dump": "下载数据库（约 2GB）",
   "settings_r18dev_download_failed_generic": "下载失败",
   "settings_r18dev_download_failed_msg": "下载失败。请查看日志了解详情。",
   "settings_r18dev_fetch_status_failed": "获取数据库状态失败",

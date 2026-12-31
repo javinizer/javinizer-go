@@ -2114,7 +2114,7 @@
   "settings_r18dev_clear_failed": "清除傾印失敗",
   "settings_r18dev_desc": "管理本機 r18.dev 資料庫傾印以供離線 content_id 解析",
   "settings_r18dev_disabled_warn": "傾印已下載但已停用 — 刮削器不會使用它。",
-  "settings_r18dev_download_dump": "下載傾印（約 250MB）",
+  "settings_r18dev_download_dump": "下載傾印（約 2GB）",
   "settings_r18dev_download_failed_generic": "下載失敗",
   "settings_r18dev_download_failed_msg": "下載失敗。請查看日誌以了解詳情。",
   "settings_r18dev_fetch_status_failed": "擷取傾印狀態失敗",

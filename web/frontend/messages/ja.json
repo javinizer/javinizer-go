@@ -2114,7 +2114,7 @@
   "settings_r18dev_clear_failed": "ダンプのクリアに失敗しました",
   "settings_r18dev_desc": "オフライン content_id 解決用にローカル r18.dev データベースダンプを管理",
   "settings_r18dev_disabled_warn": "ダンプはダウンロード済みですが無効です — スクレーパーは使用しません。",
-  "settings_r18dev_download_dump": "ダンプをダウンロード (~250MB)",
+  "settings_r18dev_download_dump": "ダンプをダウンロード (~2GB)",
   "settings_r18dev_download_failed_generic": "ダウンロードに失敗しました",
   "settings_r18dev_download_failed_msg": "ダウンロードに失敗しました。詳細はログを確認してください。",
   "settings_r18dev_fetch_status_failed": "ダンプ状態の取得に失敗しました",
