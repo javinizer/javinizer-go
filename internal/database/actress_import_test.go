@@ -244,6 +244,17 @@ func TestActressImport_EnrichmentAliasesQuarantineAndConcurrency(t *testing.T) {
 			}
 		}
 	})
+	t.Run("canonical name lookup failure", func(t *testing.T) {
+		db := openTestDB(t)
+		registerTableCallbackAt(t, db, "query", "actresses", true, func(tx *gorm.DB) {
+			if strings.Contains(tx.Statement.SQL.String(), "FROM actress_canonical_keys") {
+				_ = tx.AddError(errors.New("canonical lookup unavailable"))
+			}
+		})
+		err := NewActressRepository(db).ImportUpsert(t.Context(), &models.Actress{JapaneseName: "Imp"})
+		require.ErrorContains(t, err, "canonical lookup unavailable")
+		require.Zero(t, mustCount(t, db, &models.Actress{}))
+	})
 	t.Run("quarantine failure, concurrency, cancel, and identity disappearance", func(t *testing.T) {
 		db := openTestDB(t)
 		repo := NewActressRepository(db)
