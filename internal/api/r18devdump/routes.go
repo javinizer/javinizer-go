@@ -9,6 +9,7 @@ import (
 func RegisterRoutes(protected *gin.RouterGroup, writeProtected *gin.RouterGroup, rt *core.APIRuntime) {
 	dump := newDumpHandler(rt)
 	protected.GET("/r18dev/dump/status", dump.getStatus)
+	protected.GET("/r18dev/dump/latest", dump.getLatest)
 	protected.GET("/r18dev/dump/search", dump.search)
 	writeProtected.POST("/r18dev/dump/download", dump.startDownload)
 	writeProtected.POST("/r18dev/dump/update", dump.startUpdate)

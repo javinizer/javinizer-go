@@ -46,6 +46,7 @@ type dumpHandler struct {
 	removeFn              func(string) error
 	broadcastProgressFn   func(phase string, bytes, total int64, errText string)
 	done                  chan struct{}
+	latestSize            latestSizeCache
 }
 
 func newDumpHandler(rt *core.APIRuntime) *dumpHandler {

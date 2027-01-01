@@ -62,6 +62,7 @@ func namedEntitySchema(sqliteName string) dumpTableSchema {
 	}
 }
 
+// The link tables and trailers hold most of the rows and are only read by content_id, so they are stored as their primary key (WITHOUT ROWID) instead of a table plus indexes.
 var tableSchema = map[string]dumpTableSchema{
 	derivedVideoTable: {
 		sqliteName: videosTable,
@@ -113,22 +114,22 @@ var tableSchema = map[string]dumpTableSchema{
 	"derived_category": namedEntitySchema("categories"),
 	derivedVideoActressTable: {
 		sqliteName: videoActressesTable,
-		create:     `CREATE TABLE video_actresses (content_id TEXT NOT NULL, actress_id TEXT NOT NULL, ordinality INTEGER, release_date TEXT, PRIMARY KEY (content_id, actress_id))`,
+		create:     `CREATE TABLE video_actresses (content_id TEXT NOT NULL, actress_id TEXT NOT NULL, ordinality INTEGER, release_date TEXT, PRIMARY KEY (content_id, actress_id)) WITHOUT ROWID`,
 		columns:    []string{contentIDColumn, "actress_id", "ordinality", "release_date"},
 	},
 	derivedVideoCategoryTable: {
 		sqliteName: videoCategoriesTable,
-		create:     `CREATE TABLE video_categories (content_id TEXT NOT NULL, category_id TEXT NOT NULL, release_date TEXT, PRIMARY KEY (content_id, category_id))`,
+		create:     `CREATE TABLE video_categories (content_id TEXT NOT NULL, category_id TEXT NOT NULL, release_date TEXT, PRIMARY KEY (content_id, category_id)) WITHOUT ROWID`,
 		columns:    []string{contentIDColumn, "category_id", "release_date"},
 	},
 	derivedVideoDirectorTable: {
 		sqliteName: videoDirectorsTable,
-		create:     `CREATE TABLE video_directors (content_id TEXT NOT NULL, director_id TEXT NOT NULL, PRIMARY KEY (content_id, director_id))`,
+		create:     `CREATE TABLE video_directors (content_id TEXT NOT NULL, director_id TEXT NOT NULL, PRIMARY KEY (content_id, director_id)) WITHOUT ROWID`,
 		columns:    []string{contentIDColumn, "director_id"},
 	},
 	"source_dmm_trailer": {
 		sqliteName: "trailers",
-		create:     `CREATE TABLE trailers (content_id TEXT NOT NULL PRIMARY KEY, url TEXT)`,
+		create:     `CREATE TABLE trailers (content_id TEXT NOT NULL PRIMARY KEY, url TEXT) WITHOUT ROWID`,
 		columns:    []string{contentIDColumn, "url"},
 	},
 }
@@ -195,10 +196,7 @@ func importWithOpenDB(ctx context.Context, r io.Reader, path string, opts Import
 	}
 	schema += `CREATE INDEX idx_videos_dvd_id_norm ON videos(dvd_id_norm);
 		CREATE UNIQUE INDEX idx_videos_missing_service ON videos(content_id) WHERE service_code IS NULL;
-		CREATE INDEX idx_videos_content_id_fold ON videos(content_id COLLATE NOCASE);
-		CREATE INDEX idx_video_actresses_cid ON video_actresses(content_id);
-		CREATE INDEX idx_video_categories_cid ON video_categories(content_id);
-		CREATE INDEX idx_video_directors_cid ON video_directors(content_id);`
+		CREATE INDEX idx_videos_content_id_fold ON videos(content_id COLLATE NOCASE);`
 	if _, err := db.ExecContext(ctx, schema); err != nil {
 		return ImportResult{}, fmt.Errorf("create schema: %w", err)
 	}

@@ -7,7 +7,7 @@
 	import Modal from '$lib/components/ui/Modal.svelte';
 	import { apiClient as api } from '$lib/api/client';
 	import { websocketStore } from '$lib/stores/websocket';
-	import type { DumpSearchResult, DumpStatus, R18DevDumpConfig } from '$lib/api/types';
+	import type { DumpSearchResult, DumpStatus, LatestDump, R18DevDumpConfig } from '$lib/api/types';
 	import { Download, RefreshCw, Search, CheckCircle, AlertCircle, Database, Trash2, Upload } from 'lucide-svelte';
 
 	interface Props {
@@ -18,6 +18,7 @@
 	let { dump, inputClass, selectClass }: Props = $props();
 
 	let status: DumpStatus | null = $state(null);
+	let latest: LatestDump | null = $state(null);
 	let loading = $state(false);
 	let downloading = $state(false);
 	let downloadError = $state('');
@@ -79,6 +80,12 @@
 		} finally {
 			if (requestVersion === statusRequestVersion) loading = false;
 		}
+	}
+
+	// Runs when the download button appears, so r18.dev is only contacted when the size is shown. Without a size the button has no number.
+	function loadLatest(_node: HTMLElement) {
+		if (latest) return;
+		api.r18dev.getLatestDump().then((v) => { latest = v; }, () => {});
 	}
 
 	async function startDumpOp(action: () => Promise<unknown>, fallbackErr: () => string) {
@@ -349,14 +356,17 @@
 					</button>
 				</div>
 			{:else}
-				<div class="flex gap-2">
+				<div class="flex gap-2" use:loadLatest>
 					<button type="button" class="{btnPrimary} px-4 py-2" onclick={() => download(false)} disabled={downloading}>
-						<Download class="h-4 w-4"></Download>{m.settings_r18dev_download_dump()}
+						<Download class="h-4 w-4"></Download>{latest ? m.settings_r18dev_download_dump_size({ size: formatBytes(latest.download_bytes, 0) }) : m.settings_r18dev_download_dump()}
 					</button>
 					<button type="button" class="{btnOutline} px-4 py-2" onclick={upload} disabled={downloading}>
 						<Upload class="h-4 w-4"></Upload>{m.settings_r18dev_upload_dump()}
 					</button>
 				</div>
+				{#if latest}
+					<p class="text-xs text-muted-foreground">{m.settings_r18dev_installed_size({ size: formatBytes(latest.estimated_installed_bytes, 1) })}</p>
+				{/if}
 			{/if}
 		</div>
 
