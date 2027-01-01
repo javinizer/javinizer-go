@@ -1509,6 +1509,11 @@ export interface DumpStatus {
 	enabled: boolean;
 }
 
+export interface LatestDump {
+	download_bytes: number;
+	estimated_installed_bytes: number;
+}
+
 export interface DumpSearchMatch {
 	content_id: string;
 	dvd_id?: string;

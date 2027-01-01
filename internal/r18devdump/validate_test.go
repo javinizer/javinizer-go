@@ -83,6 +83,24 @@ func TestValidateSidecar_Rejections(t *testing.T) {
 	})
 }
 
+func TestValidateSidecar_AcceptsIndexedLinkTablesFromOlderVersions(t *testing.T) {
+	path := importFixture(t)
+	alterFixture(t, path,
+		"DROP TABLE video_categories",
+		"CREATE TABLE video_categories (content_id TEXT NOT NULL, category_id TEXT NOT NULL, release_date TEXT, PRIMARY KEY (content_id, category_id))",
+		"CREATE INDEX idx_video_categories_cid ON video_categories(content_id)",
+		"INSERT INTO video_categories VALUES ('118ipx00535', '102', NULL)",
+		"INSERT INTO categories VALUES ('102', 'Drama', NULL)",
+	)
+	store, err := ValidateSidecar(t.Context(), path)
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = store.Close() })
+	movie, err := store.LookupMovie(t.Context(), "IPX-535")
+	require.NoError(t, err)
+	require.Len(t, movie.Categories, 1)
+	assert.Equal(t, "Drama", movie.Categories[0].NameEn)
+}
+
 func TestValidateHelpersAndDDL(t *testing.T) {
 	assert.Equal(t, []string{contentIDColumn, dvdIDNormColumn, "service_code"}, collationScopeColumns(videosTable))
 	assert.Equal(t, []string{"id"}, collationScopeColumns("actresses"))

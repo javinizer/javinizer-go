@@ -10,6 +10,7 @@ type Frame = { job_id: string; message: string; status: string; progress: number
 const api = vi.hoisted(() => ({
 	r18dev: {
 		getDumpStatus: vi.fn(),
+		getLatestDump: vi.fn(),
 		searchDump: vi.fn(),
 		uploadDump: vi.fn(),
 		uploadDumpFromDesktop: vi.fn(),
@@ -76,6 +77,7 @@ function resetMocks(present = false) {
 	vi.resetAllMocks();
 	ws.clear();
 	api.r18dev.getDumpStatus.mockResolvedValue(status({ present }));
+	api.r18dev.getLatestDump.mockRejectedValue(new Error('r18.dev unreachable'));
 	api.r18dev.uploadDump.mockResolvedValue({ message: 'upload staged' });
 	api.r18dev.downloadDump.mockResolvedValue(undefined);
 	api.r18dev.clearDump.mockResolvedValue(undefined);
@@ -104,6 +106,33 @@ describe('R18DevDumpSection upload and search', () => {
 			'r18dotdev_dump_2026-09-20.sql.gz',
 		);
 		expect(dump).toEqual({ enabled: true, path: '/tmp/x.db' });
+	});
+
+	it('shows the live download size and the disk space it needs', async () => {
+		api.r18dev.getLatestDump.mockResolvedValue({
+			download_bytes: 281_450_544,
+			estimated_installed_bytes: 1_477_615_356,
+		});
+		render(R18DevDumpSection);
+		await settle();
+		expect(api.r18dev.getLatestDump).not.toHaveBeenCalled();
+		await expandSection();
+		await settle();
+		expect(screen.getByRole('button', { name: 'Download Dump (268 MB)' })).toBeTruthy();
+		expect(screen.getByText('Uses about 1.4 GB of disk space once installed')).toBeTruthy();
+	});
+
+	it('leaves the size out when r18.dev cannot be reached', async () => {
+		await mountSection();
+		expect(api.r18dev.getLatestDump).toHaveBeenCalledTimes(1);
+		expect(screen.getByRole('button', { name: 'Download Dump' })).toBeTruthy();
+		expect(screen.queryByText(/disk space/)).toBeNull();
+	});
+
+	it('does not ask for the latest size when a dump is installed', async () => {
+		api.r18dev.getDumpStatus.mockResolvedValue(status({ present: true }));
+		await mountSection();
+		expect(api.r18dev.getLatestDump).not.toHaveBeenCalled();
 	});
 
 	it.each([

@@ -708,7 +708,7 @@ func TestDumpBasicsRoutesAndHelpers(t *testing.T) {
 		for _, route := range r.Routes() {
 			paths[route.Method+" "+route.Path] = true
 		}
-		for _, want := range []string{"GET /api/v1/r18dev/dump/status", "POST /api/v1/r18dev/dump/download", "POST /api/v1/r18dev/dump/update", "GET /api/v1/r18dev/dump/search"} {
+		for _, want := range []string{"GET /api/v1/r18dev/dump/status", "POST /api/v1/r18dev/dump/download", "POST /api/v1/r18dev/dump/update", "GET /api/v1/r18dev/dump/search", "GET /api/v1/r18dev/dump/latest"} {
 			assert.True(t, paths[want])
 		}
 	})

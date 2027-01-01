@@ -375,6 +375,7 @@ curl -b cookies.txt -X POST http://localhost:8765/api/v1/proxy/test \
 | Method | Endpoint | Description |
 |--------|----------|-------------|
 | `GET` | `/api/v1/r18dev/dump/status` | Check local dump status |
+| `GET` | `/api/v1/r18dev/dump/latest` | Get the download size and estimated installed size of the latest dump |
 | `GET` | `/api/v1/r18dev/dump/search` | Search the local dump |
 | `POST` | `/api/v1/r18dev/dump/download` | Start a download |
 | `POST` | `/api/v1/r18dev/dump/update` | Start an update |

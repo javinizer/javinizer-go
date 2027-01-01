@@ -16,10 +16,7 @@ var ErrDumpInvalid = errors.New("invalid dump sidecar")
 type indexDef struct{ table, columns string }
 
 var requiredIndexDefs = map[string]indexDef{
-	"idx_video_actresses_cid":  {videoActressesTable, contentIDColumn},
-	"idx_video_categories_cid": {videoCategoriesTable, contentIDColumn},
-	"idx_video_directors_cid":  {videoDirectorsTable, contentIDColumn},
-	"idx_videos_dvd_id_norm":   {videosTable, dvdIDNormColumn},
+	"idx_videos_dvd_id_norm": {videosTable, dvdIDNormColumn},
 }
 
 // ValidateSidecar opens the staged sidecar at path and verifies it is a complete, uncorrupted, current-schema dump database.

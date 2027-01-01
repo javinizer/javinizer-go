@@ -1,9 +1,12 @@
-import type { DumpStatus, DumpSearchResult } from '../types';
+import type { DumpStatus, DumpSearchResult, LatestDump } from '../types';
 import { BaseClient } from './common';
 
 export class R18DevClient extends BaseClient {
 	getDumpStatus(): Promise<DumpStatus> {
 		return this.request('/api/v1/r18dev/dump/status');
+	}
+	getLatestDump(): Promise<LatestDump> {
+		return this.request('/api/v1/r18dev/dump/latest');
 	}
 	async downloadDump(updateOnly = false): Promise<void> {
 		await this.post(`/api/v1/r18dev/dump/${updateOnly ? 'update' : 'download'}`);
