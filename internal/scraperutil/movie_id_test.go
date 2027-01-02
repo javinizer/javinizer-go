@@ -34,6 +34,10 @@ var movieIDSpec = []struct {
 	{"START-276", "START-276-V", MovieIDSuffixDiffers}, {"RD-245", "149rd245r", MovieIDSuffixDiffers},
 	{"MIAD-226", "miad226a", MovieIDSuffixDiffers}, {"RD-246", "149rd245r", MovieIDConflict},
 	{"259LUXU-1500", "300LUXU-1500Z", MovieIDConflict}, {"060317-439", "060317_439", MovieIDUnknown},
+	{"FC2-PPV-1234567", "FC2-1234567", MovieIDExact}, {"PPV-1234567", "FC2-1234567", MovieIDExact},
+	{"FC2PPV_1234567", "FC2-PPV-1234567", MovieIDExact}, {"FC2-PPV-0012345", "FC2-12345", MovieIDExact},
+	{"FC2-PPV-1234567", "FC2-1234568", MovieIDConflict}, {"FC2-PPV-1234567", "FC2-PPV-1234568", MovieIDConflict},
+	{"PPV-123", "FC2-123", MovieIDConflict}, {"PPV-12345", "ABC-12345", MovieIDConflict},
 	{"FC2-PPV-123", "FC2-PPV-124", MovieIDUnknown}, {"", "ABC-123", MovieIDUnknown}, {"", "", MovieIDUnknown},
 }
 
@@ -122,6 +126,7 @@ func TestMovieIDPicker(t *testing.T) {
 		{"LUXU-1500", []offer{{"a", "259LUXU-1500"}, {"b", "300LUXU-1500"}, {"c", "LUXU-1500"}}, "c"},
 		{"BF-342", []offer{{"a", "ABF-342"}, {"b", "BF-3420"}}, ""},
 		{"060317-439", []offer{{"a", "060317_439"}}, ""},
+		{"FC2-PPV-1234567", []offer{{"a", "FC2-1234568"}, {"b", "FC2-1234567"}}, "b"},
 		{"IPX-535", []offer{{"a", "IPX-535Z"}, {"b", "149ipx535r"}}, ""},
 	} {
 		p := NewMovieIDPicker(tt.want)

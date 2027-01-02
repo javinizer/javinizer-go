@@ -225,16 +225,30 @@ func extractScreenshots(html, base string) []string {
 	})
 }
 
+// pickSearchResult returns the item that best names id. Every item is a separate work, so a tie is not a match.
 func pickSearchResult(doc *goquery.Document, id string) (string, bool) {
-	picker := scraperutil.NewMovieIDPicker(id)
+	grades := make(map[string]scraperutil.MovieIDMatch)
 	doc.Find("td.waku_title_pro").FilterFunction(func(_ int, title *goquery.Selection) bool {
 		return strings.Contains(title.Text(), "検索結果")
 	}).Closest("table").Find("td.waku_main a[href*='/i/item']").Each(func(_ int, a *goquery.Selection) {
-		if itemID := extractNumericID(a.AttrOr("href", "")); itemID != "" {
-			picker.Offer(itemID, append(titleTokenRegex.FindAllString(a.Text(), -1), itemID)...)
+		itemID := extractNumericID(a.AttrOr("href", ""))
+		if itemID == "" {
+			return
+		}
+		for _, name := range append(titleTokenRegex.FindAllString(a.Text(), -1), itemID) {
+			grades[itemID] = max(grades[itemID], scraperutil.MatchMovieID(name, id))
 		}
 	})
-	return picker.Pick()
+	best, picked := scraperutil.MovieIDPrefixMissing-1, ""
+	for itemID, grade := range grades {
+		switch {
+		case grade > best:
+			best, picked = grade, itemID
+		case grade == best:
+			picked = ""
+		}
+	}
+	return picked, picked != ""
 }
 
 func extractNumericID(v string) string {

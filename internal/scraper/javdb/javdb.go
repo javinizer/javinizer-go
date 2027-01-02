@@ -291,6 +291,9 @@ func (s *scraper) findDetailSelectionCtx(ctx context.Context, id string) (string
 				}
 			} else {
 				match = idMatchRank(c, targetID)
+				if match == idMatchNone && scraperutil.MatchMovieID(c, id) == scraperutil.MovieIDExact {
+					match = idMatchNormalized
+				}
 			}
 			if match > bestMatch {
 				bestMatch = match

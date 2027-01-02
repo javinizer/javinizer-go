@@ -766,6 +766,21 @@ func TestDetailIdentityMatchesQuery(t *testing.T) {
 	}
 }
 
+func TestSearchMatchesFC2Spellings(t *testing.T) {
+	for _, query := range []string{"FC2-PPV-1234567", "FC2-1234567"} {
+		for _, cards := range [][]string{{"FC2-1234567"}, {"FC2-7654321", "FC2-1234567"}, {"FC2-PPV-1234567"}} {
+			want := cards[len(cards)-1]
+			res, err := digitSeriesJDB(query, cards, want).Search(context.Background(), query)
+			require.NoError(t, err, "%s %v", query, cards)
+			assert.Equal(t, want, res.ID)
+			assert.Equal(t, "https://javdb.test/v/"+slugOf(want), res.SourceURL)
+		}
+		res, err := digitSeriesJDB(query, []string{"FC2-1234568"}, "FC2-1234568").Search(context.Background(), query)
+		require.Error(t, err)
+		assert.Nil(t, res)
+	}
+}
+
 func TestSearchCompactDigitSeriesAndRemasterGuards(t *testing.T) {
 	for _, tc := range []struct{ query, display string }{
 		{"300mium00700h", "MIUM-700-HD"}, {"300mium00700ai", "MIUM-818AI"}, {"h_300mium700h", "MIUM-700H"},
