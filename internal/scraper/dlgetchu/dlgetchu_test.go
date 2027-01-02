@@ -189,7 +189,7 @@ func TestExtractIDAndParseHTML(t *testing.T) {
 }
 
 func TestSearchIDMatchingAndScrapeURL(t *testing.T) {
-	for _, results := range []string{`該当データがありません`, dlgetchuResult("4011111", "ABP-1234 another title") + dlgetchuResult("4022222", "Unrelated cosplay"), `<a href="/i/itemlegacy">ABP-123</a>`} {
+	for _, results := range []string{`該当データがありません`, dlgetchuResult("4011111", "ABP-1234 another title") + dlgetchuResult("4022222", "Unrelated cosplay"), `<a href="/i/itemlegacy">ABP-123</a>`, dlgetchuResult("4011111", "ABP-123 vol.1") + dlgetchuResult("4022222", "ABP-123 vol.2")} {
 		ts := idGuardServer(t, results)
 		res, err := newScraper(testSettings(ts.URL), nil, models.FlareSolverrConfig{}).Search(context.Background(), "ABP-123")
 		require.Nil(t, res)

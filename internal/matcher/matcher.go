@@ -42,6 +42,9 @@ var (
 	leadingDomainAtPrefixRegex   = regexp.MustCompile(`(?i)^(?:[^a-z0-9]*(?:[a-z0-9-]+\.)+` + releaseSiteTLDPattern + `@)+`)
 	leadingAtPrefixRegex         = regexp.MustCompile(`^(?:[^a-zA-Z0-9]*[^\s/\\@]+@)+`)
 	releaseSiteDomainPrefixRegex = regexp.MustCompile(`(?i)^(?:[^a-z0-9]*(?:[a-z]+\.)*[a-z0-9]+\.` + releaseSiteTLDPattern + `[^a-z0-9]+)+`)
+	studioDomainDatedRegex       = regexp.MustCompile(`(?i)(^|[^a-z0-9])(` + uncensoredStudioPattern + `)\.(?:com|tv)[^a-z0-9]+(\d{6}[-_. ]\d{2,3})($|[^a-z0-9])`)
+	bareDatedIDRegex             = regexp.MustCompile(`^\d{6}[-_ ]\d{2,3}$`)
+	hyphenLabelIDRegex           = regexp.MustCompile(`^\d{0,3}([A-Z]{2,})-\d{3,}`)
 	trailingAtSiteTailRegex      = regexp.MustCompile(`^(?:(?i:(?:[a-z0-9-]+\.)+` + releaseSiteTLDPattern + `)(?:$|([-_\s].*))|(?:[a-z0-9-]+\.[a-z]{2,10}|[A-Z0-9-]+\.[A-Z]{2,10})$)`)
 )
 
@@ -195,6 +198,8 @@ func peelTrailingAtSite(prefix, afterAt string) (string, bool) {
 }
 
 func (m *Matcher) matchBuiltinStem(stem string, allowSuffixStrip bool) *MatchResult {
+	// Studios reuse the same date IDs for different movies, so keep a studio written as its website.
+	stem = studioDomainDatedRegex.ReplaceAllString(stem, "$1$2-$3$4")
 	stem = leadingDomainAtPrefixRegex.ReplaceAllString(stem, "")
 	if loc := leadingAtPrefixRegex.FindStringIndex(stem); loc != nil {
 		prefix, afterAt := stem[:loc[1]], stem[loc[1]:]
@@ -286,10 +291,20 @@ func findValidBuiltinSubmatch(s string, pattern *regexp.Regexp) ([]int, int, int
 	return nil, 0, 0
 }
 
+func isCatalogLabelID(id string) bool {
+	m := hyphenLabelIDRegex.FindStringSubmatch(id)
+	return m != nil && !separatedStopwords[strings.ToLower(m[1])] && isKnownCatalogSeries(m[1])
+}
+
 func (m *Matcher) matchBuiltinRegex(filename string, allowSuffixStrip bool) *MatchResult {
 	loc, start, end := findValidBuiltinSubmatch(filename, m.builtinPattern)
 	if loc == nil || builtinMatchConflictsWithContentID(filename, start, end) {
 		return nil
+	}
+	if bareDatedIDRegex.MatchString(filename[start:end]) {
+		if later := m.matchBuiltinRegex(filename[end:], allowSuffixStrip); later != nil && isCatalogLabelID(later.ID) {
+			return later
+		}
 	}
 	result := &MatchResult{ID: normalizeBuiltinID(loc, filename[start:end]), MatchedBy: matchedByBuiltin}
 	if loc[8] < 0 {

@@ -379,6 +379,65 @@ func TestCountryRestrictionStopsSearchAndDetail(t *testing.T) {
 	}
 }
 
+func TestLoginPageStopsDetailLookup(t *testing.T) {
+	const signIn = `<nav class="panel form-panel auth-page"><div class="panel-block"><form action="/auth/signin"><input type="password"></form></div></nav>`
+	const loginPage = `<html><head><title>Sign in | JavDB</title></head><body><article class="message is-warning">This content requires login to view</article>` + signIn + `</body></html>`
+	newSite := func(t *testing.T, pages map[string]string) (*scraper, *[]string, *atomic.Int32) {
+		var requests []string
+		var solverRequests atomic.Int32
+		solver := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+			solverRequests.Add(1)
+			http.Error(w, "unexpected solver", 500)
+		}))
+		t.Cleanup(solver.Close)
+		s := newScraper(&models.ScraperSettings{Enabled: true, UseFlareSolverr: true}, nil, models.FlareSolverrConfig{Enabled: true, URL: solver.URL, Timeout: 1})
+		s.RateLimiter = ratelimit.NewLimiter(0)
+		s.Client = resty.New().SetTransport(rtFunc(func(req *http.Request) (*http.Response, error) {
+			requests = append(requests, req.URL.Path)
+			return htmlResp(req, 200, pages[req.URL.Path]), nil
+		}))
+		t.Cleanup(func() { require.NoError(t, s.Close()) })
+		return s, &requests, &solverRequests
+	}
+	requireLogin := func(t *testing.T, err error) {
+		t.Helper()
+		se, ok := models.AsScraperError(err)
+		require.True(t, ok, "got %v", err)
+		require.Equal(t, models.ScraperErrorKindBlocked, se.Kind)
+		require.False(t, se.Retryable || se.Temporary)
+		require.Equal(t, "JavDB requires sign-in for this title", se.Message)
+	}
+
+	t.Run("search", func(t *testing.T) {
+		s, requests, solverRequests := newSite(t, map[string]string{"/search": searchPage("FC2-1234567"), "/v/fc21234567": loginPage})
+		res, err := s.Search(context.Background(), "FC2-PPV-1234567")
+		require.Nil(t, res)
+		requireLogin(t, err)
+		assert.Equal(t, []string{"/search", "/v/fc21234567"}, *requests)
+		assert.Zero(t, solverRequests.Load())
+	})
+	t.Run("direct URL", func(t *testing.T) {
+		s, requests, solverRequests := newSite(t, map[string]string{"/v/AbC12": loginPage})
+		res, err := s.ScrapeURL(context.Background(), "https://javdb.com/v/AbC12")
+		require.Nil(t, res)
+		requireLogin(t, err)
+		assert.Equal(t, []string{"/v/AbC12"}, *requests)
+		assert.Zero(t, solverRequests.Load())
+	})
+	t.Run("ID that looks like a video code still searches", func(t *testing.T) {
+		s, _, _ := newSite(t, map[string]string{"/v/ABC123": loginPage, "/search": searchPage("ABC-123"), "/v/abc123": detailPage("ABC-123")})
+		res, err := s.Search(context.Background(), "ABC123")
+		require.NoError(t, err)
+		assert.Equal(t, "ABC-123", res.ID)
+	})
+	t.Run("sign-in panel beside real content", func(t *testing.T) {
+		s, _, _ := newSite(t, map[string]string{"/search": searchPage("ABC-123") + signIn, "/v/abc123": detailPage("ABC-123") + signIn})
+		res, err := s.Search(context.Background(), "ABC-123")
+		require.NoError(t, err)
+		assert.Equal(t, "ABC-123", res.ID)
+	})
+}
+
 func TestCountryRestrictionAfterSearchOrSparseDetail(t *testing.T) {
 	for _, mode := range []string{"search detail", "sparse retry"} {
 		t.Run(mode, func(t *testing.T) {
@@ -763,6 +822,21 @@ func TestDetailIdentityMatchesQuery(t *testing.T) {
 			}
 			assert.Equal(t, tc.want, detailIdentityMatchesQuery(res, tc.query))
 		})
+	}
+}
+
+func TestSearchMatchesFC2Spellings(t *testing.T) {
+	for _, query := range []string{"FC2-PPV-1234567", "FC2-1234567"} {
+		for _, cards := range [][]string{{"FC2-1234567"}, {"FC2-7654321", "FC2-1234567"}, {"FC2-PPV-1234567"}} {
+			want := cards[len(cards)-1]
+			res, err := digitSeriesJDB(query, cards, want).Search(context.Background(), query)
+			require.NoError(t, err, "%s %v", query, cards)
+			assert.Equal(t, want, res.ID)
+			assert.Equal(t, "https://javdb.test/v/"+slugOf(want), res.SourceURL)
+		}
+		res, err := digitSeriesJDB(query, []string{"FC2-1234568"}, "FC2-1234568").Search(context.Background(), query)
+		require.Error(t, err)
+		assert.Nil(t, res)
 	}
 }
 

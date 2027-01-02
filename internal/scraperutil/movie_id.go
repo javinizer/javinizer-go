@@ -9,6 +9,7 @@ var (
 	dmmChannelPrefixRe = regexp.MustCompile(`^[hn]_\d+`)
 	separatedIDRe      = regexp.MustCompile(`^(\d*)([a-z]+\d*)[-_ ]+(\d+)[-_ ]?([a-z]{0,3})$`)
 	compactIDRe        = regexp.MustCompile(`^(\d*)([a-z]+)(\d+)([a-z]{0,3})$`)
+	fc2PPVRe           = regexp.MustCompile(`^(?:fc2[-_ ]*)?ppv[-_ ]*(\d{5,10})$`)
 )
 
 const dmmNumberWidth = 5
@@ -39,6 +40,10 @@ type movieID struct {
 
 func parseMovieID(id string) (movieID, bool) {
 	id = strings.ToLower(strings.TrimSpace(id))
+	// FC2-PPV-1234567, PPV-1234567 and FC2-1234567 name the same FC2 article.
+	if m := fc2PPVRe.FindStringSubmatch(id); m != nil {
+		return movieID{series: "fc2", number: trimNumber(m[1])}, true
+	}
 	var parsed movieID
 	if p := dmmChannelPrefixRe.FindString(id); p != "" {
 		parsed.prefix = strings.ReplaceAll(p, "_", "")

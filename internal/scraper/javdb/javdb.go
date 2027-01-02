@@ -27,6 +27,7 @@ const (
 
 var (
 	errCountryRestricted = errors.New("JavDB restricts access from the country of this connection")
+	errLoginRequired     = errors.New("JavDB requires sign-in for this title")
 
 	nonAlphaNumRegex          = regexp.MustCompile(`[^A-Za-z0-9]+`)
 	runtimeRegex              = regexp.MustCompile(`(\d+)`)
@@ -291,6 +292,9 @@ func (s *scraper) findDetailSelectionCtx(ctx context.Context, id string) (string
 				}
 			} else {
 				match = idMatchRank(c, targetID)
+				if match == idMatchNone && scraperutil.MatchMovieID(c, id) == scraperutil.MovieIDExact {
+					match = idMatchNormalized
+				}
 			}
 			if match > bestMatch {
 				bestMatch = match
@@ -371,7 +375,10 @@ func (s *scraper) sessionFetchOptions(directOnly bool) scraperutil.SessionFetchO
 		RedactURL:    scraperutil.RedactSourceURL,
 		CheckBlocked: func(pageHTML string) error {
 			if isCountryRestrictionPage(pageHTML) {
-				return countryRestrictionError()
+				return blockedError(errCountryRestricted)
+			}
+			if isLoginPage(pageHTML) {
+				return blockedError(errLoginRequired)
 			}
 			return nil
 		},
@@ -398,10 +405,10 @@ func (s *scraper) fetchPageDirectCtx(ctx context.Context, targetURL string) (str
 	return scraperutil.FetchSessionPage(ctx, targetURL, s.sessionFetchOptions(true))
 }
 
-func countryRestrictionError() error {
+func blockedError(cause error) error {
 	return &models.ScraperError{
 		Scraper: "JavDB", Kind: models.ScraperErrorKindBlocked, StatusCode: 200,
-		Message: errCountryRestricted.Error(), Cause: errCountryRestricted,
+		Message: cause.Error(), Cause: cause,
 	}
 }
 
@@ -415,6 +422,13 @@ func isCountryRestrictionPage(page string) bool {
 	doc.Find("p, div, section, article, header, footer, h1, h2, h3, h4, h5, h6, li, td, th").PrependHtml(" ").AppendHtml(" ")
 	text := strings.ToLower(strings.Join(strings.Fields(doc.Text()), " "))
 	return strings.Contains(text, "due to copyright restrictions, access to this site is prohibited in the country where your internet is located")
+}
+
+// isLoginPage reports whether page is the sign-in form that JavDB serves in place of members-only titles, such as FC2.
+func isLoginPage(page string) bool {
+	doc, err := goquery.NewDocumentFromReader(strings.NewReader(page))
+	return err == nil && doc.Find(".auth-page input[type='password']").Length() > 0 &&
+		doc.Find(".movie-panel-info, .movie-list").Length() == 0
 }
 
 func hasDetailMetadata(result *models.ScraperResult, fallbackID string) bool {
