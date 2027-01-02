@@ -127,7 +127,7 @@ packaging step (`scripts/package-app-linux.sh`) runs `linuxdeploy` with AppImage
 
 - **macOS**: Xcode Command Line Tools (for the WebKit/Obj-C toolchain). The
   `build-app-darwin` target passes `CGO_LDFLAGS="-framework UniformTypeIdentifiers"`,
-  which Wails v2.12.0 needs on macOS 15+ SDKs (it references `UTType` without
+  which Wails v2 needs on macOS 15+ SDKs (it references `UTType` without
   linking the framework).
 - **Windows**: the `build-app-windows` target uses `CGO_ENABLED=1` (Wails v2
   requires CGO for `go-webview2`). Cross-compiling from macOS needs a mingw
